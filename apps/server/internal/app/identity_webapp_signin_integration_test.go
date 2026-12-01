@@ -22,7 +22,7 @@ import (
 // with a password sign-in and a remembered consent gets a code. A session opened before 2.0
 // (migration 00055 left its local_authenticated_at NULL) got login_required on every silent
 // request, so the web app fell back to the provider's sign-in form inside the app's view. With
-// the authentication time the backfill (migration 00157) gives it — its created_at — it signs in.
+// the authentication time the backfill (migration 00159) gives it — its created_at — it signs in.
 func TestIdentityWebAppSilentSignInWithBearer(t *testing.T) {
 	f := identitySetup(t, "optional")
 	_, base := identityHTTP(t)
@@ -108,7 +108,7 @@ func TestIdentityWebAppSilentSignInWithBearer(t *testing.T) {
 	if got := silent(); got != "login_required" {
 		t.Fatalf("legacy session: %s, want login_required (the CBF-209 fallback)", got)
 	}
-	// What migration 00157 gives it: the time the session was opened by the password sign-in.
+	// What migration 00159 gives it: the time the session was opened by the password sign-in.
 	if _, err := testDB.Pool.Exec(ctx, `UPDATE sessions SET local_authenticated_at=created_at WHERE id=$1`, sid); err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestLegacySessionLocalAuthBackfill (CBF-209, migration 00157): a live local session of an
+// TestLegacySessionLocalAuthBackfill (CBF-209, migration 00159): a live local session of an
 // account with a password, opened before 2.0, gets its created_at as the local authentication
 // time; a session that already has one keeps it; guests, bots, accounts without a password,
 // MCP and recovery sessions, revoked and expired sessions stay NULL. Down keeps the data.
@@ -36,7 +36,7 @@ func TestLegacySessionLocalAuthBackfill(t *testing.T) {
 	revoked := session(member, "revoked_at=now()")
 	expired := session(member, "expires_at=now()-interval '1 minute'")
 	guestS, botS, nopassS := session(guest, ""), session(bot, ""), session(nopass, "")
-	if err := d.MigrateTo(ctx, 156); err != nil {
+	if err := d.MigrateTo(ctx, 158); err != nil {
 		t.Fatal(err)
 	}
 	// Sessions of the 2.x era: a password sign-in already recorded, an MCP session, a recovery one.
@@ -49,7 +49,7 @@ func TestLegacySessionLocalAuthBackfill(t *testing.T) {
 	mustIdentitySQL(t, d, `INSERT INTO workspaces(id,slug,name,owner_id) VALUES($1,'cbf209','W',$2)`, ws, member)
 	recovery := uuid.New()
 	mustIdentitySQL(t, d, `INSERT INTO sessions(id,user_id,refresh_token_hash,expires_at,authority_kind,authority_workspace_id,recovery_authenticated_at) VALUES($1,$2,'recovery',now()+interval '5 minutes','recovery',$3,now())`, recovery, member, ws)
-	if err := d.MigrateTo(ctx, 157); err != nil {
+	if err := d.MigrateTo(ctx, 159); err != nil {
 		t.Fatal(err)
 	}
 	at := func(id uuid.UUID) *time.Time {
@@ -75,7 +75,7 @@ func TestLegacySessionLocalAuthBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = p.DownTo(ctx, 156); err != nil {
+	if _, err = p.DownTo(ctx, 158); err != nil {
 		t.Fatal(err)
 	}
 	if got := at(legacy); got == nil || !got.Equal(opened) {
