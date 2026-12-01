@@ -476,6 +476,9 @@ function takeDeepLink(): Promise<string | null> {
   // A wiki page (owner 14.10): /wiki/<page id>.
   const wiki = /^\/wiki\/([0-9a-fA-F-]{36})\/?$/.exec(location.pathname);
   if (wiki?.[1]) return Promise.resolve(`${location.origin}/wiki/${wiki[1]}`);
+  // A canvas (owner 23.10): /canvas/<item id> (`/c/<code>` is the public page, not this).
+  const canvas = /^\/canvas\/([0-9a-fA-F-]{36})\/?$/.exec(location.pathname);
+  if (canvas?.[1]) return Promise.resolve(`${location.origin}/canvas/${canvas[1]}`);
   // A Disk item (CBF-20): /disk/<item id>.
   const disk = /^\/disk\/([0-9a-fA-F-]{36})\/?$/.exec(location.pathname);
   if (disk?.[1]) return Promise.resolve(`${location.origin}/disk/${disk[1]}`);
@@ -716,7 +719,7 @@ export function createWebPlatform(): Platform {
     capture: {
       // The browser shows its own picker on getDisplayMedia().
       listSources: () => Promise.resolve([]),
-      selectSource: () => Promise.resolve(),
+      selectSource: () => Promise.resolve({ ok: true as const }),
     },
     ptt: {
       setBinding: (b) => {

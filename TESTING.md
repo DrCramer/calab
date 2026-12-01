@@ -519,7 +519,7 @@ Mac (лучше Retina + второй монитор), 2 клиента (2.6) в
 | S.6 | А: «Начать стрим» | У А свой стрим в PiP/stage с бейджем «Вы стримите», без регулятора звука, «Свернуть в угол» и pop-out работают. У Б — как раньше, «1 смотрит» у А считает только Б. А: «Остановить стрим» — плитка исчезает |
 | S.7 | Б: stage → «На весь экран»; затем Esc; снова — ⌃⌘F; снова — «Свернуть». Pop-out → «На весь экран» | Окно уходит в отдельный Space на своём мониторе, видно только видео + полоса (имя, «1080p · N fps», звук, «Свернуть»); через 2 с без мыши полоса и курсор скрыты. Каждый выход возвращает прежний размер окна и раскладку. Pop-out — то же для своего окна |
 
-### 2.15 Запись встреч, клиент R.1–R.5 (ADR-0025, ADR-0169, ветка `feat/recording-client`)
+### 2.15 Запись встреч, клиент R.1–R.6 (ADR-0025, ADR-0169, ADR-0170, ветка `feat/recording-client`)
 Авто: `pnpm -F @calaba/desktop exec vitest run --config e2e-support/vitest.config.ts` (мок: pairing, start/stop, карточка UPLOADING → PROCESSING → DONE) и `pnpm -F @calaba/desktop e2e:visual -g "settings-gptunnel|chat-recording-card|voice-room-recording"`. Руками — сервер из 3.19 (dev-LiveKit + egress), 2 клиента (2.6), А — владелец.
 | # | Проверка | Ожидается |
 |---|---|---|
@@ -528,6 +528,7 @@ Mac (лучше Retina + второй монитор), 2 клиента (2.6) в
 | R.3 | Оба в комнате; Б: «Запись встречи». Затем В входит в комнату | У всех «● REC» + таймер на карточке, у А/Б пилюля «● Запись» и звук старта (тумблер в «Звуки»), у А тост «Началась запись…»; В — тост «Идёт запись встречи (начал: Б)» |
 | R.4 | А: «…» → «Остановить запись»; подождать обработку | REC пропал, звук стопа, тосты с причиной; в чате комнаты карточка «Встреча записана · N мин»: «Загрузка…» → «Обработка…» → «Готово» + «Открыть в GPTunneL». Настройки комнаты → «Медиа» → выключить «Разрешить запись» во время записи — стоп с тостом «её запретили в настройках комнаты», пункт меню «Запрещено» |
 | R.5 | Имена спикеров (ADR-0169): А и Б в комнате (новые клиенты), запись ~1 мин, говорят по очереди по 10–15 с, один раз — одновременно; стоп, дождаться «Готово» | «Полный транскрипт»: у реплик аватар и имя А/Б вместо «Спикер N»; поиск по «Б» находит реплики Б; «.txt» — `[м:сс] Имя: …`; в БД `room_recording_speech` есть строки А и Б. «Удалить запись» — строки и `speakers_json` пропали. Звонок на номер из комнаты во время записи — его реплики подписаны номером |
+| R.6 | Саммари с именами (ADR-0170, GPTunneL с удержанием): как R.5, стоп, дождаться «Готово» (≈ 1,5–2 мин после стопа) | Саммари в карточке называет А и Б по именам, как транскрипт; абонент — именем контакта или «Абонент по телефону», без номера. Авто: `go test -race -tags integration ./internal/app -run TestRecordingSummarySpeakers` |
 
 ### 2.16 Стикеры ST.1–ST.5 (ADR-0030)
 Авто: `go test -race -tags integration ./internal/app -run Sticker` (права, WebP, лимиты, события), `go test ./internal/stickers`, мок — `vitest --config e2e-support/vitest.config.ts`, снимки — `e2e:visual -g "sticker"`, `e2e:visual:mobile -g m-sticker-picker`. Файлы для руками: `apps/server/internal/stickers/testdata/*.webp` (`big.webp` 600×600 — должен отклоняться).
@@ -2497,3 +2498,12 @@ Expected: the task / board / room / wiki / Disk / meeting opens in the app (anot
 4. iOS Release archive and exported IPA: production APNs, matching version in app/extensions, existing widget/app groups retained.
 5. Device acceptance: allow badges; background app receives two DMs and one mention → 3; read one on desktop → 2, read all → no badge; logout → no badge. Repeat with app killed and with badge permission disabled.
 6. Simulator push only verifies OS payload behavior; APNs acceptance, Focus and locked-device delivery require a physical device. Both native binary and shared web/API rollout are required.
+
+## Доска людей (ADR-0171)
+1. Настройки доски → «Основное» → «Порядок работы»: включить «Только люди» и «Оценка и срок до начала работы». В шапке доски — метка «Только люди».
+2. Человек создаёт задачу и комментирует её — как обычно.
+3. Агент через MCP (личный OAuth или бот «от имени»): `create_task` без `parent` и `comment_task` к этой задаче — ошибка инструмента `HUMANS_ONLY`; `create_task` с `parent: <ключ>` — подзадача создана, комментарий к ней проходит с пометкой «через MCP».
+4. Бот с правом «Управлять доской» выключает «Только люди» — `403 HUMANS_ONLY`.
+5. Задачу без оценки перетащить в «В работе» — тост «оцените её в баллах», статус прежний; с оценкой без срока — «укажите срок»; с обоими — переходит. Подзадачу — без проверки.
+6. В колонках канбана и группах списка рядом с числом задач — сумма оценок «△ N».
+7. Интеграционно: `go test -tags integration -run 'TestHumansOnlyBoard|TestPlanRequired' ./internal/app/`.

@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Recording is the fake's view of one recording.
@@ -29,6 +31,16 @@ type Recording struct {
 	Status, Error                              string
 	Puts                                       int // accepted chunks
 	Deleted                                    bool
+	DeferSummary                               bool          // defer_summary of the create (ADR-0170)
+	SpeakerPosts                               int           // POST …/speakers calls (any answer)
+	Speakers                                   *SpeakersBody // the accepted speaker labels; nil = none yet
+}
+
+// SpeakersBody is the body of POST …/speakers (ADR-0170 §4).
+type SpeakersBody struct {
+	Labels   []string `json:"labels"`
+	Speakers [][2]int `json:"speakers"`
+	Remarks  [][2]int `json:"remarks"`
 }
 
 // Segment is a transcript remark as GPTunneL gives it (speaker nil = unknown).
@@ -70,6 +82,13 @@ type Server struct {
 	ResultCalls  int       // result calls answered
 	PageSize     int       // transcript pages are at most this long (0 = as asked)
 	DeleteCalled int       // DELETE /recordings/:id calls
+
+	// speaker names (ADR-0170): with HoldSummary a recording created with defer_summary stays at
+	// a "summarizing" status of Statuses (speakers_wanted) until POST …/speakers is accepted;
+	// without it the fake is an older GPTunneL that ignores the flag.
+	HoldSummary    bool
+	SpeakersErrors []int    // the next POST …/speakers answer these statuses, one per call
+	SpeakersBodies []string // every POST …/speakers body as sent
 }
 
 // New starts a fake. Close it when done.
@@ -219,7 +238,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 					rec.Error = s.FailError
 				}
 			}
-			rec.Polls++
+			if !s.held(rec) { // a held summary stays where it is
+				rec.Polls++
+			}
 			writeJSON(w, 200, s.status(rec))
 		case sub == "" && r.Method == http.MethodDelete:
 			rec.Deleted = true
@@ -235,6 +256,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, s.result(rec))
 		case sub == "transcript" && r.Method == http.MethodGet:
 			s.transcript(w, r, rec)
+		case sub == "speakers" && r.Method == http.MethodPost:
+			s.speakers(w, r, rec)
 		default:
 			fail(w, 405, "bad_request", "method")
 		}
@@ -282,6 +305,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, token string) {
 		SizeBytes   int64  `json:"size_bytes"`
 		DurationSec int64  `json:"duration_sec"`
 		StartedAt   string `json:"started_at"`
+		Defer       bool   `json:"defer_summary"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ClientID == "" || req.SizeBytes <= 0 ||
 		(req.Mime != "video/mp4" && req.Mime != "audio/mpeg") || (req.Kind != "video" && req.Kind != "audio") {
@@ -299,7 +323,8 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, token string) {
 	s.seq++
 	id := fmt.Sprintf("rec-%d", s.seq)
 	s.recs[id] = &Recording{ID: id, ClientID: req.ClientID, Title: req.Title, Kind: req.Kind, Mime: req.Mime,
-		Size: req.SizeBytes, DurationSec: req.DurationSec, StartedAt: req.StartedAt, Token: token, Status: "uploading"}
+		Size: req.SizeBytes, DurationSec: req.DurationSec, StartedAt: req.StartedAt, Token: token, Status: "uploading",
+		DeferSummary: req.Defer}
 	s.byCID[req.ClientID] = id
 	writeJSON(w, 200, map[string]any{"id": id, "offset": 0})
 }
@@ -359,8 +384,112 @@ func (s *Server) status(rec *Recording) map[string]any {
 	if rec.Error != "" {
 		e = rec.Error
 	}
-	return map[string]any{"id": rec.ID, "status": rec.Status, "error": e, "offset": len(rec.Data),
+	out := map[string]any{"id": rec.ID, "status": rec.Status, "error": e, "offset": len(rec.Data),
 		"web_url": s.WebBase + "/meetings/" + rec.ID}
+	if s.HoldSummary {
+		out["speakers_wanted"] = s.held(rec)
+	}
+	return out
+}
+
+// held: the summary waits for speaker names (ADR-0170 §1, §3).
+func (s *Server) held(rec *Recording) bool {
+	return s.HoldSummary && rec.DeferSummary && rec.Status == "summarizing" && rec.Speakers == nil
+}
+
+// speakers is POST …/speakers (ADR-0170 §4), with its validation.
+func (s *Server) speakers(w http.ResponseWriter, r *http.Request, rec *Recording) {
+	rec.SpeakerPosts++
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 256<<10+1))
+	if err != nil {
+		fail(w, 400, "bad_request", "body")
+		return
+	}
+	s.SpeakersBodies = append(s.SpeakersBodies, string(raw))
+	if len(s.SpeakersErrors) > 0 {
+		code := s.SpeakersErrors[0]
+		s.SpeakersErrors = s.SpeakersErrors[1:]
+		fail(w, code, "injected", "injected")
+		return
+	}
+	if len(raw) > 256<<10 {
+		fail(w, 413, "too_large", "body")
+		return
+	}
+	// As GPTunneL's speakersSchema (routes/meetings/index.ts) and submitSpeakerNames
+	// (services/meetings/recordings.ts).
+	var b SpeakersBody
+	if err := json.Unmarshal(raw, &b); err != nil || b.Labels == nil || b.Speakers == nil || b.Remarks == nil ||
+		len(b.Labels) > 200 || len(b.Speakers) > 1000 {
+		fail(w, 400, "bad_request", "body")
+		return
+	}
+	for i, l := range b.Labels {
+		if len(utf16.Encode([]rune(l))) > 64*4 || strings.ContainsFunc(l, jsControl) {
+			fail(w, 400, "bad_request", "label: control characters or too long")
+			return
+		}
+		l = strings.Join(strings.FieldsFunc(l, jsSpace), " ") // .replace(/\s+/g, ' ').trim()
+		if n := utf8.RuneCountInString(l); n < 1 || n > 64 {
+			fail(w, 400, "bad_request", "label: must be 1..64 characters")
+			return
+		}
+		b.Labels[i] = l
+	}
+	for _, pairs := range [][][2]int{b.Speakers, b.Remarks} {
+		seen := map[int]bool{}
+		for _, p := range pairs {
+			if p[0] < 0 || seen[p[0]] || p[1] < 0 || p[1] >= len(b.Labels) {
+				fail(w, 400, "bad_request", "pairs")
+				return
+			}
+			seen[p[0]] = true
+		}
+	}
+	for _, p := range b.Speakers {
+		if p[0] > 999 {
+			fail(w, 400, "bad_request", "speaker number")
+			return
+		}
+	}
+	// The transcript is stored on entering summarizing; without one nothing is accepted.
+	if s.Transcript != nil && (rec.Status == "summarizing" || rec.Status == "done") {
+		for _, p := range b.Remarks {
+			if p[0] >= len(s.Transcript) {
+				fail(w, 400, "bad_request", "remarks: index out of the transcript")
+				return
+			}
+		}
+		if s.held(rec) {
+			rec.Speakers, rec.Polls = &b, rec.Polls+1 // released: the next poll moves on
+			writeJSON(w, 200, s.status(rec))
+			return
+		}
+	}
+	switch {
+	case rec.Speakers != nil: // the first answer wins
+	case rec.Status == "uploading" || rec.Status == "uploaded" || rec.Status == "transcribing":
+		fail(w, 409, "not_ready", "Transcript is not ready yet")
+		return
+	default:
+		fail(w, 409, "too_late", "Summary no longer waits for speaker names")
+		return
+	}
+	writeJSON(w, 200, s.status(rec))
+}
+
+// jsControl is GPTunneL's CONTROL_CHARS: /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.
+func jsControl(r rune) bool {
+	return r <= 0x1f || (r >= 0x7f && r <= 0x9f) || r == 0x2028 || r == 0x2029
+}
+
+// jsSpace is JavaScript's \s.
+func jsSpace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', ' ', 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
+		return true
+	}
+	return r >= 0x2000 && r <= 0x200a
 }
 
 func nullable(v string) any {
@@ -392,7 +521,7 @@ func (s *Server) result(rec *Recording) map[string]any {
 }
 
 func (s *Server) transcript(w http.ResponseWriter, r *http.Request, rec *Recording) {
-	if rec.Status != "done" || s.Transcript == nil {
+	if (rec.Status != "done" && rec.Status != "summarizing") || s.Transcript == nil {
 		fail(w, 409, "not_ready", "no transcript yet")
 		return
 	}
