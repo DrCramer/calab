@@ -1502,6 +1502,12 @@ test('m-boards-task', async ({ page }) => {
   const panel = page.getByTestId('task-panel');
   await expect(panel.getByTestId('assignee-row')).toHaveCount(2);
   await checkpoint(page, 'm-boards-task');
+  // CBF-207: the header «⋯» opens above the full-screen task panel, every item visible.
+  await panel.getByTestId('panel-more').tap();
+  await expect(page.getByRole('menu').getByTestId('panel-archive')).toBeVisible();
+  await checkpoint(page, 'm-boards-task-more');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
   // «Скачать» on a description's attachment: always visible on the phone (no hover).
   await expect(panel.getByTestId('task-attachment-download')).toBeVisible();
   await panel.getByTestId('task-attachment').scrollIntoViewIfNeeded();
@@ -2980,6 +2986,8 @@ test('m-disk-root', async ({ page }) => {
   const root = page.getByTestId('phone-disk');
   await expect(root.getByTestId('disk-row')).toHaveCount(9);
   await expect(root.getByTestId('disk-row').first()).toContainText('Дизайн');
+  // CBF-214: with several workspaces the root names whose Disk it is.
+  await expect(root.getByTestId('phone-disk-workspace')).toHaveText('Команда Calab');
   await checkpoint(page, 'm-disk-root');
   // CBF-20: a file without a viewer opens its card (a sheet), not a download.
   await root.getByTestId('disk-row').filter({ hasText: 'Бюджет 2026.xlsx' }).getByTestId('disk-row-open').tap();
@@ -3010,6 +3018,15 @@ test('m-disk-folder', async ({ page }) => {
   await expect(folder.getByTestId('phone-header')).toContainText('Проекты');
   await expect(folder.getByTestId('disk-row')).toHaveCount(1);
   await checkpoint(page, 'm-disk-folder');
+  // CBF-214: a top-level folder says where it is («Диск»), a nested one has its own name and the path; «‹» goes one folder up.
+  await expect(folder.getByTestId('phone-header')).toContainText('Диск');
+  await folder.getByTestId('disk-row').filter({ hasText: 'Q4' }).getByTestId('disk-row-open').tap();
+  const nested = page.getByTestId('phone-disk-folder');
+  await expect(nested.getByTestId('phone-header')).toContainText('Q4');
+  await expect(nested.getByTestId('phone-header')).toContainText('Диск › Проекты');
+  await checkpoint(page, 'm-disk-folder-nested');
+  await page.getByTestId('phone-back').tap();
+  await expect(page.getByTestId('phone-disk-folder').getByTestId('phone-header')).toContainText('Проекты');
   // CBF-201: a public link on the open folder — the mark «Доступна по ссылке» under the header.
   await folder.getByTestId('phone-disk-more').tap();
   await page.getByTestId('disk-open-link').tap();

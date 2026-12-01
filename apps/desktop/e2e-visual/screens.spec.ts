@@ -3748,6 +3748,28 @@ test('stream-picker', async ({ open, win, mock, shot }) => {
   await win.getByRole('button', { name: 'Показать экран' }).first().click();
   await expect(win.getByTestId('stream-source').first()).toBeVisible();
   await checkpoint(shot, 'stream-picker');
+  // Linux Wayland (CBF-219): no sources grid, the system's portal dialog picks after «Начать стрим».
+  await win.keyboard.press('Escape');
+  await expect(win.getByTestId('stream-picker')).toHaveCount(0);
+  await win.evaluate(() => {
+    (window as unknown as { __calabaVisualPortal?: boolean }).__calabaVisualPortal = true;
+  });
+  await win.getByRole('button', { name: 'Показать экран' }).first().click();
+  await expect(win.getByText('Система покажет свой выбор', { exact: true })).toBeVisible();
+  await expect(win.getByTestId('stream-source')).toHaveCount(0);
+  await expect(win.getByRole('button', { name: 'Начать стрим' })).toBeEnabled();
+  await checkpoint(shot, 'stream-picker-portal');
+  // No xdg-desktop-portal / PipeWire: the error toast (mediaErr.screen.noPortal).
+  await win.getByTestId('stream-picker').getByRole('button', { name: 'Отмена' }).click();
+  await expect(win.getByTestId('stream-picker')).toHaveCount(0);
+  await win.evaluate(() =>
+    (window as unknown as { __calabaToast?: (k: string, t: string) => void }).__calabaToast?.(
+      'error',
+      'Для показа экрана в Linux (Wayland) нужны xdg-desktop-portal и PipeWire — установите их и перезапустите Calab',
+    ),
+  );
+  await expect(win.getByTestId('toast')).toHaveCount(1);
+  await checkpoint(shot, 'toast-no-portal', { axe: false }); // the voice main view has pre-existing label-content-name-mismatch hits (header buttons)
 });
 
 test('stream-picker-screens', async ({ open, win, mock, shot }) => {
@@ -4882,6 +4904,21 @@ test('boards-task', async ({ open, win, mock, shot }) => {
   await expect(panel.getByTestId('assignee-row')).toHaveCount(2);
   await expect(panel.locator('[data-message-id]')).toHaveCount(2);
   await checkpoint(shot, 'boards-task');
+
+  // CBF-207: the header «⋯» (and the «Перенести» submenu) opens above the task view / phone panel, whole.
+  await panel.getByTestId('panel-more').click();
+  const more = win.getByRole('menu');
+  await expect(more).toBeVisible();
+  await expect(more.getByTestId('panel-archive')).toBeVisible();
+  await checkpoint(shot, 'boards-task-more', { axe: false });
+  // The seed has a second board («Маркетинг») the owner manages, so «Перенести в…» is there; the
+  // pointer stays on it (keepPointer) or settle's mouse move would close the submenu before the shot.
+  await more.getByRole('menuitem').filter({ hasText: 'Перенести' }).hover();
+  await expect(win.getByRole('menu')).toHaveCount(2);
+  await expect(win.getByRole('menuitem').filter({ hasText: 'Маркетинг' })).toBeVisible();
+  await checkpoint(shot, 'boards-task-more-move', { axe: false, keepPointer: true });
+  await win.keyboard.press('Escape');
+  await expect(win.getByRole('menu')).toHaveCount(0);
 
   // ADR-0103 (owner 15.10: a click on a task attachment did nothing): attach a PDF, click its
   // chip — the PDF viewer, not a dead link; Esc brings the task back.
