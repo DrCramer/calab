@@ -1,7 +1,7 @@
 import { type FileMeta, type Message, type PermissionBits } from '@calaba/protocol';
 import * as ContextMenu from '../../components/radix/context-menu';
-import { AlertCircle, Clock3, Download, FileText, RotateCw } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { AlertCircle, Check, Clock3, Download, FileText, RotateCw } from 'lucide-react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { Avatar } from '../../components/Avatar';
 import { Tip, cx } from '../../components/ui';
 import { t, useLocale } from '../../i18n';
@@ -23,9 +23,12 @@ import { dropFailed, retrySend, setEmbedsHidden, toggleReaction } from '../../se
 import { messageById, useMessages, type ChatMessage, type PendingUpload } from '../../stores/messages';
 import { Ticks } from './ReadReceipts';
 import { useSession } from '../../stores/session';
+import { keepsCardWithoutPreview } from '../../lib/ownBoardLink';
+import { linkOrigins } from '../../services/links';
 import { useUi } from '../../stores/ui';
 import { memberName, useFormerInfo, useResolveUnknown, useWorkspaces } from '../../stores/workspaces';
 import { useChatView } from './chatView';
+import { selState, useChatSelect } from './chatSelect';
 import { ReactionTip } from './ReactionTip';
 import { userColorIndex, type RowMeta } from './grouping';
 import { LinkPreview } from './LinkPreview';
@@ -40,13 +43,14 @@ import { MessageMenu } from './MessageMenu';
 import { MemberContextMenu } from '../people/MemberContextMenu';
 import { openProfile } from '../people/actions';
 import { ProfileTarget } from '../../components/ProfileTarget';
-import { automationCardOf, birthdayCardOf, recordingCardOf, roomIconCardOf, systemPreview } from '../../lib/recording';
+import { automationCardOf, autorecordSkippedCardOf, birthdayCardOf, recordingCardOf, roomIconCardOf, systemPreview } from '../../lib/recording';
 import { AutomationCardView } from '../boards/AutomationCard';
 import { RecordingCardView } from './RecordingCard';
 import { BirthdayCardView } from './BirthdayCard';
 import { AchievementCardView } from './AchievementCard';
 import { RoomIconLine } from './RoomIconLine';
 import { ContactSharedLine } from './ContactSharedLine';
+import { AutorecordSkippedLine } from './AutorecordSkippedLine';
 import { contactSharedCardOf } from '../../lib/contactRequest';
 import { achievementCardOf } from '../../lib/achievements';
 import { CallLogRow } from '../call/CallBits';
@@ -95,6 +99,8 @@ export function MentionChip({ workspaceId, v, own }: { workspaceId: string; v: s
 export const isImage = (f: FileMeta): boolean => isImageAttachment(f);
 
 export interface RowProps {
+  /** No web (OpenGraph) previews for this feed's links: task comments (CBF-238). Our own cards stay. */
+  noPreview?: boolean;
   c: ChatMessage;
   meta: RowMeta;
   own: boolean;
@@ -105,7 +111,7 @@ export interface RowProps {
 }
 
 /** One feed row: optional date / «new» pills, avatar column (others), the bubble. */
-export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, roomId, perms, highlighted }: RowProps): ReactNode {
+export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, roomId, perms, highlighted, noPreview }: RowProps): ReactNode {
   // Memo row: re-render on a language / clock format switch too (ADR-0022, docs/09 #73).
   useLocale();
   useTimeFormat();
@@ -117,7 +123,31 @@ export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, 
   // Phone: a left swipe replies (Telegram iOS) — whoever may reply from the menu.
   const mobile = useMobile();
   const reply = useCallback(() => useUi.getState().setReply(roomId, m.id), [roomId, m.id]);
-  const { ref: swipeRef, icon: swipeIcon, active: swiping, handlers: swipeHandlers } = useReplySwipe(mobile && c.status === 'sent' && can(perms, 'SEND_MESSAGES'), reply);
+  // Selection mode (CBF-199): a primitive per row — 0 off, 1 not picked, 2 picked.
+  const sel = useChatSelect(selState(roomId, m.id));
+  const { ref: swipeRef, icon: swipeIcon, active: swiping, handlers: swipeHandlers } = useReplySwipe(mobile && sel === 0 && c.status === 'sent' && can(perms, 'SEND_MESSAGES'), reply);
+  const sent = c.status === 'sent';
+  // In the mode a click / tap anywhere on the row toggles it (Shift: a range); ⌘/Ctrl-click on
+  // the message itself (not a link or a button) starts it.
+  const onClickCapture = useCallback(
+    (e: ReactMouseEvent) => {
+      if (!sent) return;
+      const st = useChatSelect.getState();
+      if (st.roomId === roomId) {
+        // A text drag that ends on the row is not a pick.
+        const ts = window.getSelection();
+        if (ts && !ts.isCollapsed && e.currentTarget.contains(ts.anchorNode)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        st.toggle(roomId, m.id, e.shiftKey);
+      } else if ((e.metaKey || e.ctrlKey) && !(e.target instanceof Element && e.target.closest('a, button, input, textarea, [role="button"]'))) {
+        e.preventDefault();
+        e.stopPropagation();
+        st.start(roomId, m.id);
+      }
+    },
+    [sent, roomId, m.id],
+  );
   return (
     <div className={rowLane(own, meta.first)} data-message-id={c.key} data-day-start={meta.day ? '1' : undefined}>
       {meta.day ? <DatePill date={toDate(m.createdAt)} /> : null}
@@ -125,12 +155,18 @@ export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, 
       <div
         ref={swipeRef}
         {...swipeHandlers}
+        onClickCapture={onClickCapture}
+        data-selected={sel === 2 ? '' : undefined}
         className={cx(
           rowInner(own, highlighted),
+          // The mode: the whole row is the target; the hover action bar stays out of the way.
+          sel > 0 && sent && 'cursor-pointer select-none [&_[data-testid=message-actions]]:hidden',
+          sel === 2 && 'bg-[var(--color-bubble-highlight)] shadow-[0_0_0_4px_var(--color-bubble-highlight)]',
           // the browser never pans the feed sideways: a horizontal move is the reply swipe's
           mobile && 'touch-pan-y',
         )}
       >
+        {sel > 0 && sent ? <SelectBox on={sel === 2} own={own} /> : null}
         {!own ? (
           // Phone: under a bubble with inline buttons the avatar stays beside the bubble itself (top),
           // not at the bottom of the buttons where it reads as a stray one.
@@ -144,13 +180,33 @@ export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, 
             className={cx(!!m.inlineKeyboard?.rows.length && !m.forward && c.status === 'sent' && 'mobile:self-start')}
           />
         ) : null}
-        <Bubble c={c} meta={meta} own={own} name={name} workspaceId={workspaceId} roomId={roomId} perms={perms} />
+        <Bubble c={c} meta={meta} own={own} name={name} workspaceId={workspaceId} roomId={roomId} perms={perms} noPreview={noPreview} />
         {swiping ? <ReplySwipeIcon icon={swipeIcon} /> : null}
       </div>
       {c.status === 'failed' ? <FailedLine c={c} workspaceId={workspaceId} roomId={roomId} /> : null}
     </div>
   );
 });
+
+/** The round check at the row's left edge in the selection mode (the row itself is the click target). */
+function SelectBox({ on, own }: { on: boolean; own: boolean }): ReactNode {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      aria-label={t('chat.select.row')}
+      data-testid="select-box"
+      className={cx(
+        'tap-hit grid size-5 shrink-0 cursor-pointer place-items-center self-center rounded-full border-2 transition-colors duration-[var(--motion-fast)] mobile:size-6',
+        own && 'mr-auto',
+        on ? 'border-accent bg-accent text-accent-fg' : 'border-[var(--color-label-secondary)] text-transparent',
+      )}
+    >
+      <Check className="size-3.5 mobile:size-4" strokeWidth={3.5} aria-hidden />
+    </button>
+  );
+}
 
 /**
  * The pieces of a feed row shared with comment rows (CommentRow.tsx: canvas and meeting comments
@@ -252,8 +308,10 @@ export const SystemRow = memo(function SystemRow({ c, meta, workspaceId, perms, 
   const icon = roomIconCardOf(c.msg);
   // A contact shared with a bot (ADR-0100): a centred service line in the DM.
   const contact = contactSharedCardOf(c.msg);
+  // The autorecord found no free slot (ADR-0181 §2): a centred service line in the room.
+  const skipped = autorecordSkippedCardOf(c.msg);
   return (
-    <div className={cx('px-4', meta.day || meta.isNew || card || bday || ach || call || auto || icon || contact ? 'pt-2' : '')} data-message-id={c.key} data-day-start={meta.day ? '1' : undefined}>
+    <div className={cx('px-4', meta.day || meta.isNew || card || bday || ach || call || auto || icon || contact || skipped ? 'pt-2' : '')} data-message-id={c.key} data-day-start={meta.day ? '1' : undefined}>
       {meta.day ? <DatePill date={toDate(c.msg.createdAt)} /> : null}
       {meta.isNew ? <NewMessagesPill /> : null}
       {card ? (
@@ -286,6 +344,10 @@ export const SystemRow = memo(function SystemRow({ c, meta, workspaceId, perms, 
       ) : contact ? (
         <div className={cx('rounded-[var(--radius-card)]', highlighted && 'row-highlight')}>
           <ContactSharedLine card={contact} authorId={c.msg.authorId} workspaceId={workspaceId} />
+        </div>
+      ) : skipped ? (
+        <div className={cx('rounded-[var(--radius-card)]', highlighted && 'row-highlight')}>
+          <AutorecordSkippedLine />
         </div>
       ) : (
         <div className="h-px" aria-hidden />
@@ -360,7 +422,9 @@ function Bubble({
   workspaceId,
   roomId,
   perms,
+  noPreview,
 }: {
+  noPreview?: boolean | undefined;
   c: ChatMessage;
   meta: RowMeta;
   own: boolean;
@@ -381,13 +445,15 @@ function Bubble({
   const words = useChatView((s) => s.searchHits?.words);
   const highlight = useMemo(() => (hit && words?.length ? { words, current: hit === 2 } : undefined), [hit, words]);
   // Hidden previews (Message.embeds_hidden) are not rendered at all, for everyone.
-  const link = useMemo(() => (m.embedsHidden ? null : firstLink(nodes)), [nodes, m.embedsHidden]);
+  const firstUrl = useMemo(() => (m.embedsHidden ? null : firstLink(nodes)), [nodes, m.embedsHidden]);
   // A wiki page link of this server (owner 14.10): the page card in place of the web preview.
-  const wikiPage = useMemo(() => (link ? firstWikiPage(nodes) : null), [link, nodes]);
+  const wikiPage = useMemo(() => (firstUrl ? firstWikiPage(nodes) : null), [firstUrl, nodes]);
   // A canvas link of this server (owner 23.10): the same card, a canvas tile.
-  const canvasItem = useMemo(() => (link && !wikiPage ? firstCanvas(nodes) : null), [link, wikiPage, nodes]);
+  const canvasItem = useMemo(() => (firstUrl && !wikiPage ? firstCanvas(nodes) : null), [firstUrl, wikiPage, nodes]);
   // A Disk file link of this server (CBF-20): the compact chip in place of the web preview.
-  const diskItem = useMemo(() => (link && !wikiPage && !canvasItem ? firstDiskItem(nodes) : null), [link, wikiPage, canvasItem, nodes]);
+  const diskItem = useMemo(() => (firstUrl && !wikiPage && !canvasItem ? firstDiskItem(nodes) : null), [firstUrl, wikiPage, canvasItem, nodes]);
+  // Task comments (CBF-238): a web link stays a plain link, no card and no unfurl request.
+  const link = firstUrl && noPreview && !keepsCardWithoutPreview(!!(wikiPage || canvasItem || diskItem), firstUrl, linkOrigins()) ? null : firstUrl;
   const canHideEmbed = c.status === 'sent' && (own || can(perms, 'MANAGE_MESSAGES'));
   const bar = useActionBar(hasMessageActions(c));
   const images = m.attachments.filter(isImage);
@@ -519,7 +585,7 @@ function Bubble({
         ) : null}
         {link && hasText ? (
           <div className="px-3 pb-1">
-            {wikiPage ? <WikiLinkCard pageId={wikiPage} /> : canvasItem ? <CanvasLinkCard itemId={canvasItem} /> : diskItem ? <DiskLinkChip itemId={diskItem} workspaceId={workspaceId} sharedBy={m.authorId} /> : <LinkPreview url={link} onHide={canHideEmbed ? () => void setEmbedsHidden(m, true) : undefined} />}
+            {wikiPage ? <WikiLinkCard pageId={wikiPage} /> : canvasItem ? <CanvasLinkCard itemId={canvasItem} /> : diskItem ? <DiskLinkChip itemId={diskItem} workspaceId={workspaceId} sharedBy={m.authorId} /> : <LinkPreview url={link} cardsOnly={noPreview} onHide={canHideEmbed ? () => void setEmbedsHidden(m, true) : undefined} />}
           </div>
         ) : null}
         {rows.length ? (

@@ -2,6 +2,8 @@ import { Fragment, memo, type ReactNode } from 'react';
 import { CodeBlock } from './CodeBlock';
 import { splitHits } from './highlight';
 import { parseMarkdown, type MdNode } from './parse';
+import { Spoiler } from './Spoiler';
+import { leaveToBrowser } from '../newTab';
 import { openContentLink as open } from '../../services/contentLink';
 import { useLocale } from '../../i18n';
 
@@ -48,6 +50,16 @@ function render(nodes: MdNode[], mention: MentionRenderer, key = '', hl?: MdHigh
         return <em key={k}>{render(n.c, mention, `${k}.`, hl)}</em>;
       case 's':
         return <s key={k}>{render(n.c, mention, `${k}.`, hl)}</s>;
+      case 'u':
+        return <u key={k}>{render(n.c, mention, `${k}.`, hl)}</u>;
+      case 'spoiler':
+        return <Spoiler key={k}>{render(n.c, mention, `${k}.`, hl)}</Spoiler>;
+      case 'quote':
+        return (
+          <blockquote key={k} className="md-quote">
+            {render(n.c, mention, `${k}.`, hl)}
+          </blockquote>
+        );
       case 'link':
         return (
           <a
@@ -55,6 +67,7 @@ function render(nodes: MdNode[], mention: MentionRenderer, key = '', hl?: MdHigh
             href={n.href}
             title={n.href}
             onClick={(e) => {
+              if (leaveToBrowser(e)) return;
               e.preventDefault();
               open(n.href);
             }}

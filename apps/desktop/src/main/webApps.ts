@@ -23,28 +23,35 @@ import { safeFileName } from '../shared/fileName';
 import { IPC, type WebAppNavAction, type WebAppNavState, type WebAppSignInAsk } from '../shared/ipc';
 import { apiSession } from './apiTransport';
 import { isAppSession, markAppSession } from './appSessions';
-import { currentServerUrl, getAccessToken } from './auth';
+import { currentServerUrl, getAccess } from './auth';
 import { markFromInternet } from './downloads';
 import { editMenuItems } from './contextMenuModel';
 import { mainStrings } from './strings';
 import { hideTip } from './tipOverlay';
 import { navShortcut } from './webAppKeys';
+import { APP_ORIGINS } from './ownLink';
+import { ownOrigins } from '../shared/ownLink';
 import {
+  classifySignIn,
   dropLru,
   mayNavigate,
   mayNavigateFrame,
   consentRequest,
+  errorCode,
+  LogThrottle,
   originOf,
   partitionOf,
   permissionCheck,
   permissionDecision,
+  providerError,
   resolveWithRemembered,
   sameEndpoint,
   signInAllowed,
   signInAnswer,
+  siteSilentAnswer,
+  tokenReceivers,
   touchLru,
   windowOpenDecision,
-  workspaceSignIn,
   type AskKind,
   type Remembered,
   type WorkspaceSignIn,
@@ -74,7 +81,7 @@ interface Entry {
   signIns: number[];
   /** A sign-in is being answered: a second request of the site waits for it, not a second dialog. */
   signingIn: boolean;
-  /** The user refused the sign-in dialog: until the view goes, the site signs in its own way. */
+  /** The user said «Deny» in the sign-in dialog (not a timeout): until the view goes, the site signs in its own way. */
   signInRefused: boolean;
   failed: string;
   crashed: boolean;
@@ -374,6 +381,17 @@ export function installWebAppGuards(): void {
 // ---------------------------------------------------------------- sign-in with the Calab session
 
 /**
+ * Refusals the site itself can repeat (it keeps sending its view to a sign-in Calab leaves to it):
+ * one line per app and reason a minute, with the count of the lines dropped since (CBF-209).
+ */
+const leftLog = new LogThrottle();
+function logLeft(e: Entry, reason: string, extra: Record<string, unknown> = {}, level: 'info' | 'warn' = 'info'): void {
+  const t = leftLog.take(`${e.appId}:${reason}`, Date.now());
+  if (!t) return;
+  log[level]('[webapp] calab sign-in left to the site', { appId: e.appId, reason, ...extra, ...(t.dropped ? { dropped: t.dropped } : {}) });
+}
+
+/**
  * ADR-0159: the app's site sends the user to «Sign in with Calab» of the app's own workspace.
  * Instead of the Calab sign-in form inside the site's isolated session, main asks the provider
  * with the Calab session it holds: a remembered consent gives a code at once, otherwise the user
@@ -383,23 +401,38 @@ export function installWebAppGuards(): void {
  */
 function interceptSignIn(e: Entry, url: string, prevent: () => void): void {
   const server = currentServerUrl();
-  const req = server ? workspaceSignIn(url, server, e.workspaceId, e.home) : null;
-  if (!req || e.signInRefused) return;
+  // Candidates: the session's server and, for a cloud server, its aliases — a session kept on
+  // app.calab.ru since 1.7 is asked by sites whose issuer is app.calab.io. Whether the token may go
+  // there is decided with the token itself (answerSignIn, tokenReceivers; CBF-209).
+  const c = classifySignIn(url, server ? ownOrigins([server], APP_ORIGINS) : [], e.workspaceId, e.home);
+  if (!c) return;
+  // Every refusal is logged with its reason: the site's fallback (the provider's own sign-in form
+  // in the view) looks the same whatever the cause (CBF-209).
+  if ('skip' in c) {
+    logLeft(e, c.skip, { server: originOf(server), provider: originOf(url) });
+    return;
+  }
+  const req = c.signIn;
+  if (e.signInRefused) {
+    logLeft(e, 'denied_earlier');
+    return;
+  }
   if (e.signingIn) {
     prevent();
     return;
   }
   const now = Date.now();
   if (!signInAllowed(e.signIns, now)) {
-    log.warn('[webapp] calab sign-in repeated too often: left to the site', { appId: e.appId });
+    logLeft(e, 'too_often', {}, 'warn');
     return;
   }
   e.signIns = [...e.signIns.filter((t) => now - t < 60_000), now];
   e.signingIn = true;
   prevent();
-  void answerSignIn(e, server, req)
+  void answerSignIn(e, req)
     .catch((err: unknown) => {
-      log.warn('[webapp] calab sign-in failed', { appId: e.appId, err: err instanceof Error ? err.message : String(err) });
+      // The kind of error only: a message may carry a URL with the code or state (CBF-209).
+      log.warn('[webapp] calab sign-in left to the site', { appId: e.appId, reason: 'error', error: errorCode(err) });
       return null;
     })
     .then((answer) => {
@@ -411,10 +444,43 @@ function interceptSignIn(e: Entry, url: string, prevent: () => void): void {
 
 const SIGN_IN_TIMEOUT_MS = 15_000;
 
-async function answerSignIn(e: Entry, server: string, req: WorkspaceSignIn): Promise<string | null> {
-  const token = await getAccessToken();
-  if (!token) return null;
+/** The issuer the session's server names for the workspace (its OIDC discovery document); null if unknown. */
+async function workspaceIssuer(ses: Session, serverUrl: string, workspaceId: string): Promise<string | null> {
+  try {
+    const url = new URL(`/oidc/workspaces/${encodeURIComponent(workspaceId)}/.well-known/openid-configuration`, serverUrl);
+    const res = await ses.fetch(url.toString(), { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(SIGN_IN_TIMEOUT_MS) });
+    if (!res.ok) {
+      await res.arrayBuffer().catch(() => undefined);
+      return null;
+    }
+    const doc = (await res.json()) as unknown;
+    const issuer = doc && typeof doc === 'object' ? (doc as Record<string, unknown>)['issuer'] : null;
+    return typeof issuer === 'string' ? issuer : null;
+  } catch {
+    return null;
+  }
+}
+
+async function answerSignIn(e: Entry, req: WorkspaceSignIn): Promise<string | null> {
+  const refused = (reason: string, extra: Record<string, unknown> = {}): null => {
+    log.info('[webapp] calab sign-in left to the site', { appId: e.appId, reason, ...extra });
+    return null;
+  };
+  // The token and its server in one read: an account switch in between must not send one
+  // account's token where the other account's server sent the site (CBF-209).
+  const access = await getAccess();
+  if (!access) return refused('no_session');
+  const { token } = access;
   const ses = apiSession();
+  // The token goes only to the session's server or to the issuer it names for this workspace —
+  // not to every alias the build knows (CBF-209). The document is public: no token, no cookies.
+  // The document is read only when the site's provider is not the session's server itself.
+  const own = tokenReceivers(access.serverUrl, null, e.workspaceId).includes(req.provider);
+  const issuer = own ? null : await workspaceIssuer(ses, access.serverUrl, e.workspaceId);
+  if (!own && !tokenReceivers(access.serverUrl, issuer, e.workspaceId).includes(req.provider))
+    return refused('other_server', { server: originOf(access.serverUrl), provider: req.provider, issuer: issuer === null ? 'unknown' : originOf(issuer) });
+  // Everything goes to the provider's own origin (the site's issuer: the session's server or the issuer it names).
+  const server = req.provider;
   // net.fetch rejects a manual redirect («Redirect was cancelled»): the provider answers with a
   // 303, so its Location is read from net.request's redirect event and the request is dropped.
   // The session keeps the Set-Cookie of that answer (the consent request's browser binding).
@@ -443,14 +509,29 @@ async function answerSignIn(e: Entry, server: string, req: WorkspaceSignIn): Pro
       r.on('error', () => done(null));
       r.end();
     });
-  const answer = signInAnswer(await authorize(req.silent, false), server, req.redirectUri);
-  log.info('[webapp] calab sign-in', { appId: e.appId, answer: answer.kind });
-  if (answer.kind === 'code') return answer.url;
+  if (req.mode === 'silent') {
+    // The site's own prompt=none (OIDC): the provider's answer goes back to the site as it is —
+    // a code or its error (login_required, consent_required…), never a dialog or a form.
+    const location = await authorize(req.silent, false);
+    const back = siteSilentAnswer(location, server, req.redirectUri);
+    const kind = signInAnswer(location, server, req.redirectUri).kind;
+    log.info('[webapp] calab sign-in', { appId: e.appId, mode: req.mode, answer: !back ? 'none' : kind === 'code' ? 'code' : providerError(location, server) });
+    return back;
+  }
+  if (req.mode === 'auto') {
+    const location = await authorize(req.silent, false);
+    const answer = signInAnswer(location, server, req.redirectUri);
+    log.info('[webapp] calab sign-in', { appId: e.appId, answer: answer.kind });
+    if (answer.kind === 'code') return answer.url;
+    // The provider's error code only (login_required, interaction_required…): the server logs why.
+    if (answer.kind !== 'consent') return refused('provider', { error: providerError(location, server) });
+  }
+  // consent_required, or the site's prompt=consent (OIDC: ask even with a remembered consent).
   // A consent is asked only about what the user is looking at.
-  if (answer.kind !== 'consent' || !inForeground(e.view.webContents, e.appId)) return null;
+  if (!inForeground(e.view.webContents, e.appId)) return refused('not_in_foreground');
   // The consent request is bound to the API session's cookie jar (its browser binding).
   const handle = consentRequest(await authorize(req.interactive, true), server);
-  if (!handle) return null;
+  if (!handle) return refused('no_consent_request');
   const post = async (what: 'bind' | 'decision', body: object): Promise<Record<string, unknown> | null> => {
     const res = await ses.fetch(new URL(`/api/oauth/requests/${encodeURIComponent(handle)}/${what}`, server).toString(), {
       method: 'POST',
@@ -460,33 +541,44 @@ async function answerSignIn(e: Entry, server: string, req: WorkspaceSignIn): Pro
       // Each call its own time: the dialog between bind and decision waits for the person.
       signal: AbortSignal.timeout(SIGN_IN_TIMEOUT_MS),
     });
+    if (!res.ok) log.info('[webapp] calab sign-in consent request failed', { appId: e.appId, step: what, status: res.status });
     const json = res.ok ? ((await res.json()) as unknown) : (await res.arrayBuffer().catch(() => undefined), null);
     return json && typeof json === 'object' ? (json as Record<string, unknown>) : null;
   };
   const shown = await post('bind', { csrfToken: handle });
   const csrf = shown?.['csrfToken'];
-  if (!shown || typeof csrf !== 'string') return null;
-  const allow = await askSignIn(shown, hostOf(req.redirectUri));
-  if (!allow) e.signInRefused = true;
+  if (!shown || typeof csrf !== 'string') return refused('bind_failed');
+  // The site's prompt=consent from a client with refresh: the dialog decides with allowRefresh
+  // false, which would replace the person's refresh grants of that client on every device. Its
+  // own request goes to the provider's page, where the person can allow refresh (CBF-209 review).
+  if (req.mode === 'consent' && shown['refreshRequested'] === true) return refused('refresh_client');
+  const said = await askSignIn(shown, hostOf(req.redirectUri));
+  const allow = said === true;
+  // Only the person's own «Deny» is remembered. A dialog nobody answered (two minutes away from
+  // the computer, the page reloaded under it) is not a refusal: the site's next request asks again
+  // instead of leaving the provider's own form in the app until Calab restarts (CBF-209).
+  if (said === false) e.signInRefused = true;
   const decided = await post('decision', { csrfToken: csrf, allow, allowRefresh: false });
   const redirect = decided?.['redirectUrl'];
-  log.info('[webapp] calab sign-in consent', { appId: e.appId, allow });
-  return typeof redirect === 'string' && sameEndpoint(redirect, req.redirectUri) ? redirect : null;
+  log.info('[webapp] calab sign-in consent', { appId: e.appId, allow, answered: said !== null });
+  if (typeof redirect !== 'string' || !sameEndpoint(redirect, req.redirectUri)) return refused('decision_failed');
+  return redirect;
 }
 
 /** How long the Calab dialog waits for an answer: then it closes and counts as «Deny». */
 const ASK_TIMEOUT_MS = 120_000;
 
-let pendingAsk: { id: string; settle: (allow: boolean) => void } | null = null;
+let pendingAsk: { id: string; settle: (allow: boolean | null) => void } | null = null;
 
 /**
  * The consent in a Calab dialog of the main window (renderer: features/webapps/AppSignIn). The
- * renderer only shows the server's texts and returns «Allow» / «Deny»; no answer in two minutes,
- * no main window, or a second ask while one is open — «Deny».
+ * renderer only shows the server's texts and returns «Allow» / «Deny». Null — nobody answered (two
+ * minutes, no main window, the page showing the dialog gone, a second ask while one is open): the
+ * provider is told «Deny» all the same, only an explicit `true` allows.
  */
-function askSignIn(shown: Record<string, unknown>, site: string): Promise<boolean> {
+function askSignIn(shown: Record<string, unknown>, site: string): Promise<boolean | null> {
   const win = getMainWindow();
-  if (!win || win.isDestroyed() || pendingAsk) return Promise.resolve(false);
+  if (!win || win.isDestroyed() || pendingAsk) return Promise.resolve(null);
   const text = (k: string): string => {
     const v = shown[k];
     return typeof v === 'string' ? v.slice(0, 200) : '';
@@ -501,8 +593,8 @@ function askSignIn(shown: Record<string, unknown>, site: string): Promise<boolea
     scopes,
   };
   return new Promise((resolve) => {
-    const timer = setTimeout(() => settle(false), ASK_TIMEOUT_MS);
-    const settle = (allow: boolean): void => {
+    const timer = setTimeout(() => settle(null), ASK_TIMEOUT_MS);
+    const settle = (allow: boolean | null): void => {
       if (pendingAsk?.id !== ask.id) return;
       pendingAsk = null;
       clearTimeout(timer);
@@ -517,6 +609,11 @@ function askSignIn(shown: Record<string, unknown>, site: string): Promise<boolea
 /** The person's answer from the main window's dialog; an unknown or stale id is ignored. */
 export function answerSignInAsk(id: string, allow: boolean): void {
   if (pendingAsk?.id === id) pendingAsk.settle(allow);
+}
+
+/** The page that showed the dialog is gone (reloaded, crashed): nobody can answer it any more. */
+function dropSignInAsk(): void {
+  pendingAsk?.settle(null);
 }
 
 // ---------------------------------------------------------------- views
@@ -637,6 +734,9 @@ function follow(win: BrowserWindow): void {
   // Our page reloaded (a server change, ⌘R in dev) or crashed: it no longer shows an app.
   win.webContents.on('did-navigate', hideApp);
   win.webContents.on('render-process-gone', hideApp);
+  // …and its sign-in dialog went with it: the app's view must not wait two minutes for an answer.
+  win.webContents.on('did-navigate', dropSignInAsk);
+  win.webContents.on('render-process-gone', dropSignInAsk);
   win.on('closed', () => {
     for (const id of [...entries.keys()]) destroy(id);
     shown = null;

@@ -1,6 +1,6 @@
 import { RoomType, type FileMeta, type PermissionBits } from '@calaba/protocol';
 import * as ContextMenu from '../../components/radix/context-menu';
-import { CheckCheck, ChevronDown, Copy, CornerUpLeft, Download, Flag, Forward, Link2, ListPlus, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
+import { CheckCheck, CheckSquare, ChevronDown, Copy, CornerUpLeft, Download, Flag, Forward, Link2, ListPlus, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { TICKS_READ, useReadReceipt } from '../../stores/readReceipts';
 import { ReadersList } from './ReadReceipts';
@@ -23,6 +23,7 @@ import { useUi } from '../../stores/ui';
 import { myBotIds } from '../../stores/bots';
 import { useSession } from '../../stores/session';
 import { useChatView } from './chatView';
+import { useChatSelect } from './chatSelect';
 import { QUICK_REACTIONS } from './emoji';
 import { canToggleReaction } from './reactionLimit';
 import { mayEditMessage } from './editable';
@@ -31,7 +32,7 @@ import { openReport } from '../people/ReportDialog';
 /** macOS menu look (opaque popover, 28 px rows, accent highlight). */
 export const menuBox = 'mat-popover anim-in z-[var(--z-modal-popover)] min-w-56 rounded-[var(--radius-card)] p-1';
 export const menuItem =
-  'flex h-8 cursor-default items-center gap-2 rounded-[6px] px-2.5 text-body text-fg outline-none data-[disabled]:opacity-40 data-[highlighted]:bg-accent-strong data-[highlighted]:text-accent-fg';
+  'flex h-8 cursor-default items-center gap-2 whitespace-nowrap rounded-[6px] px-2.5 text-body text-fg outline-none data-[disabled]:opacity-40 data-[highlighted]:bg-accent-strong data-[highlighted]:text-accent-fg';
 
 /** Text selected inside this message, if any (copy copies the selection first, like Telegram). */
 export function selectionWithin(key: string): string {
@@ -132,6 +133,11 @@ export function MessageMenu({ c, own, roomId, workspaceId, perms, image }: { c: 
         <ContextMenu.Item className={menuItem} onSelect={() => openForward(roomId, m.id)} data-testid="message-forward">
           <Forward className="size-4" aria-hidden /> {t('chat.forward')}
         </ContextMenu.Item>
+        {c.status === 'sent' ? (
+          <ContextMenu.Item className={menuItem} onSelect={() => useChatSelect.getState().start(roomId, m.id)} data-testid="message-select">
+            <CheckSquare className="size-4" aria-hidden /> {t('chat.select')}
+          </ContextMenu.Item>
+        ) : null}
         {m.content && c.status === 'sent' ? <CreateTaskItem roomId={roomId} messageId={m.id} text={m.content} /> : null}
         {canPin ? (
           <ContextMenu.Item className={menuItem} onSelect={() => void setPinned(m, !pinned)}>

@@ -325,6 +325,8 @@ export function matchCond(t: Task, c: Cond, ctx: MatchCtx): boolean {
       return setMatch(t.labelIds, c, ctx, true);
     case TaskField.MILESTONE:
       return setMatch(t.milestoneId ? [t.milestoneId] : [], c, ctx);
+    case TaskField.PROJECT: // ADR-0175
+      return setMatch(t.projectId ? [t.projectId] : [], c, ctx);
     case TaskField.PARENT:
       return setMatch(t.parentId ? [t.parentId] : [], c, ctx);
     case TaskField.RELEASE: // board task #101
@@ -374,6 +376,18 @@ export function matchTask(t: Task, f: FilterState, ctx: MatchCtx): boolean {
   const conds = activeConds(f);
   if (conds.length === 0) return true;
   return f.any ? conds.some((c) => matchCond(t, c, ctx)) : conds.every((c) => matchCond(t, c, ctx));
+}
+
+/**
+ * How many of `tasks` pass each candidate condition, in one pass (CBF-230): the counter next to a
+ * value in the «Добавить фильтр» search, over the tasks loaded on the board.
+ */
+export function countConds(tasks: readonly Task[], conds: readonly Cond[], ctx: MatchCtx): number[] {
+  const out = conds.map(() => 0);
+  for (const t of tasks) {
+    for (let i = 0; i < conds.length; i++) if (matchCond(t, conds[i] as Cond, ctx)) out[i] = (out[i] as number) + 1;
+  }
+  return out;
 }
 
 /** Completed / cancelled — hidden unless «Показывать завершённые». */

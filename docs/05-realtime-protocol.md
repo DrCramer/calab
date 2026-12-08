@@ -342,9 +342,12 @@ POST   /api/checklist-items/{id}/convert             → 201 ConvertChecklistIte
 PUT    /api/tasks/{id}/watchers {user_id}            наблюдатель (ADR-0076): редактор задачи; DELETE …/watchers?user_id= — редактор или сам
 PUT    /api/tasks/{id}/subscription {muted}          · PUT /api/tasks/{id}/read — снять «непрочитано»
 GET    /api/tasks/{id}/activity?before&limit&only    лента: сообщения комнаты задачи и журнал вперемешку, новые первыми (id — uuidv7); only=journal — только журнал (с comment*), only=comments — только сообщения (ADR-0091)
+GET    /api/tasks/{id}/status-spans               периоды задачи в каждом статусе (created / status / moved_board журнала, подряд идущие одинаковые склеены), старые первыми; to пусто = текущий
 GET    /api/t/{KEY-N}[?workspace_id=]                задача по ключу среди пространств вызывающего (TaskResponse + board)
 GET    /api/me/tasks?workspace_id&scope=assigned|lead|created|subscribed&open=1&cursor
 GET    /api/me/task-notices?before&limit             ListTaskNoticesResponse — история моих уведомлений о задачах (ADR-0141): от новых к старым, курсор before (id — uuidv7; следующая страница — before=next_before, а не id последней записи: страница может быть пустой при has_more, если её задачи мне больше не видны), только задачи, которые я вижу сейчас, ключ и заголовок — текущие; хранится 90 дней; TaskNotice.id в живом TASK_UPDATE — id той же записи
+GET    /api/me/task-notices?unread=1             то же, только непрочитанные (ADR-0176): запись непрочитана, пока задачу не открыли после неё (task_subscribers.seen_at); у записи unread и board_name
+POST   /api/me/inbox/read                            InboxRead {task_ids ≤ 100 | all} → InboxRead {task_ids}: мои непрочитанные задачи (и закрытые) становятся прочитанными (ADR-0176), INBOX_READ в мои сессии; боты могут
 GET    /api/workspaces/{id}/tasks/search?q&limit&state  ключ и слова по видимым доскам (тот же разбор, что /api/search, ADR-0062); state=open|done|all (по умолчанию all) — по типу статуса completed/cancelled; ключ в любом написании (`doc532`, `doc 532`, `doc_532`, `док-532`, раскладка ЙЦУКЕН), голый номер `532` — карточки `*-532` всех досок; точное совпадение ключа первым (docs/09 #88)
 ```
 
@@ -359,7 +362,7 @@ GET    /api/workspaces/{id}/tasks/search?q&limit&state  ключ и слова �
 
 Бот — пользователь (`User.is_bot`) без email и пароля; права — только роли и переопределения комнат, как у людей (встроенная роль всегда `member`: `admin`/`guest` боту → `422`). Тот же REST и gateway, что у клиента; публичная документация — `docs/19-bot-api.md` (фаза 2).
 
-- **Токен** `calab_bot_<bot_user_id>_<секрет 43 символа base64url>` в `Authorization: Bearer …` и в `IDENTIFY`. В БД — `sha256(секрета)`, проверка при каждом запросе (кэш Valkey ≤ 30 с, при смене токена перезаписывается). `token_id` (перевыпускается с токеном) — «сессия» бота: identity LiveKit `<bot_id>:<token_id>`, одно устройство gateway, отзыв = маркер `auth:revoked:<token_id>` → REST `401`, сокет `4010`, участник LiveKit удаляется. Неверный токен — `401` / `4004`.
+- **Токен** `calab_bot_<bot_user_id>_<секрет 43 символа base64url>` в `Authorization: Bearer …` и в `IDENTIFY`. В БД — `sha256(секрета)`, проверка при каждом запросе (кэш Valkey ≤ 30 с, при смене токена перезаписывается). `token_id` (перевыпускается с токеном) — «сессия» бота: identity LiveKit `<bot_id>:<token_id>` с атрибутом участника `calab.bot=1` из токена (по нему рекордер ADR-0181 пропускает ботов), одно устройство gateway, отзыв = маркер `auth:revoked:<token_id>` → REST `401`, сокет `4010`, участник LiveKit удаляется. Неверный токен — `401` / `4004`.
 - **Маршруты.** Каждый маршрут сервера классифицирован в `internal/app/botroutes.go` (`public` / `allow` / `deny`); тест обходит все маршруты mux, маршрут без решения для бота закрыт. Закрыто (`403 FORBIDDEN`, `reason: "BOT_NOT_ALLOWED"`): сессии, пароль, почта, подтверждение, статус и настройки профиля (`PATCH /api/me` — только `displayName`/`avatarFileId`), заметки, создание/поиск/вступление в пространства, все инвайты и ссылки в комнату (в т.ч. `POST /api/room-invites/{code}/join` и `logout` с токеном бота), уведомления, архив DM, превью ссылок, управление записью встреч (старт/стоп/повтор/удаление), суперадминка, управление ботами. Открыто: сообщения, реакции, закрепы, поиск, файлы, полный транскрипт доступной записи (`VIEW_ROOM`, включая пересланную карточку, ADR-0033), комнаты/категории/роли/участники/баны (по правам), DM, голос (`/join`, стрим, камера, модерация — по правам), `/api/bots/me*`, подсказки команд.
 - **Лимиты:** `rl:bot:req:` — `BOT_RATE_PER_SEC` (30, burst 30) запросов на бота, `rl:bot:msg:` — `BOT_MESSAGES_PER_MIN` (20) сообщений на бота во всех комнатах и DM (сверх обычного 5/5 с на комнату); `429` + `Retry-After`. Ботов в пространстве — ключ тарифа `bots` (free 2, team 20): `409 CONFLICT`, `reason: "PLAN_LIMIT"`, `used`/`limit`.
 - **Присутствие:** онлайн, пока есть сокет gateway или были REST-запросы за последние 2 × heartbeat (webhook-боты); клиент показывает ботов отдельной секцией по `User.is_bot`.
@@ -484,7 +487,14 @@ GET    /api/me/blocked-bots                      ListBlockedBotsResponse; POST /
 
 ```
 POST   /api/auth/register              RegisterRequest → 201 RegisterResponse   (attribution: utm_*/yclid/ym_client_id первого открытия, ADR-0135)
-POST   /api/auth/login                 LoginRequest → LoginResponse          (rate-limit по IP)
+POST   /api/auth/login                 LoginRequest → LoginResponse          (rate-limit по IP; аккаунт с 2FA: 401 TWO_FACTOR_REQUIRED + ApiError.twoFactorChallenge, сессии нет — ADR-0178)
+POST   /api/auth/login/two-factor      LoginTwoFactorRequest{challenge, code, deviceName} → LoginResponse (TOTP или резервный код; 422 CODE_INVALID | CODE_EXPIRED; 429 — 5 кодов / 15 мин на аккаунт)
+GET    /api/me/two-factor              TwoFactorStatus{enabled, confirmedAt, recoveryCodesLeft, requiredBy[]}
+POST   /api/me/two-factor/setup        → TwoFactorSetupResponse{secret, otpauthUri} (свежий local/reauth; 409 TWO_FACTOR_ALREADY_ENABLED)
+POST   /api/me/two-factor/confirm      TwoFactorCodeRequest{code} → TwoFactorConfirmResponse{recoveryCodes[10], status}; остальные сессии отзываются (TWO_FACTOR_ENABLED)
+POST   /api/me/two-factor/recovery-codes  TwoFactorCodeRequest{code: TOTP} → TwoFactorConfirmResponse (новые коды)
+POST   /api/me/two-factor/disable      DisableTwoFactorRequest{password, code} → TwoFactorStatus; 409 TWO_FACTOR_REQUIRED_BY_WORKSPACE
+DELETE /api/admin/users/{id}/two-factor   204 — сброс оператором (ProductAdmin со свежим входом), все сессии отозваны (TWO_FACTOR_RESET)
 POST   /api/auth/refresh               RefreshRequest → RefreshResponse      (ротация; повтор старого токена = отзыв сессии)
 POST   /api/auth/logout                LogoutRequest{allSessions, refreshToken?} → 204   (сессия — по access-токену, иначе по refresh из тела или cookie)
 GET    /api/version                    GetVersionResponse {product "Calab", version, commit, license "BUSL-1.1", commercialLicense, attribution "Powered by GPTunneL", url} — публичный
@@ -502,7 +512,8 @@ POST   /api/workspaces                 CreateWorkspaceRequest → 201         (�
 GET    /api/workspaces                 ListWorkspacesResponse               (мои)
 GET    /api/workspaces/discover        DiscoverWorkspacesResponse           (open, где я не участник)
 GET    /api/workspaces/{id}            GetWorkspaceResponse
-PATCH  /api/workspaces/{id}            UpdateWorkspaceRequest                (MANAGE_WORKSPACE; включая медиа-дефолты)
+PATCH  /api/workspaces/{id}            UpdateWorkspaceRequest                (MANAGE_WORKSPACE; включая медиа-дефолты; requireTwoFactor — ещё свежий local/reauth и своя 2FA в этой сессии, ADR-0178)
+GET    /api/workspaces/{id}/two-factor/summary   WorkspaceTwoFactorSummary{membersTotal, membersWithout, userIdsWithout[]} (MANAGE_WORKSPACE)
 DELETE /api/workspaces/{id}            204                                   (только owner)
 POST   /api/workspaces/{id}/join       JoinWorkspaceResponse                 (только open-workspace)
 GET    /api/workspaces/{id}/invites    ListInvitesResponse                   (MANAGE_WORKSPACE)

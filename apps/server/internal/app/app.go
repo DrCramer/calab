@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -30,6 +31,8 @@ import (
 	"github.com/calaba/calaba/server/internal/calls"
 	"github.com/calaba/calaba/server/internal/canvas"
 	"github.com/calaba/calaba/server/internal/config"
+	"github.com/calaba/calaba/server/internal/conversations"
+	"github.com/calaba/calaba/server/internal/crr"
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/db/sqlc"
 	"github.com/calaba/calaba/server/internal/directory"
@@ -143,6 +146,9 @@ type App struct {
 	Mail      *mail.Service
 	// Recording: meeting recording and GPTunneL (ADR-0025).
 	Recording *recording.Service
+	// CRR: the policy of automatic recording (ADR-0181); Conversations: mode A's pipeline.
+	CRR           *crr.Policy
+	Conversations *conversations.Service
 	// Search: unified search (ADR-0062).
 	Search *search.Service
 	// Bots: bots and the Bot API (ADR-0031), with the webhook worker.
@@ -214,6 +220,7 @@ func (a *App) Run(ctx context.Context) {
 	}
 	go a.Mail.Run(ctx) // returns at once without mail
 	go a.Recording.Run(ctx)
+	go a.Conversations.Run(ctx)             // continuous recording (ADR-0181): leases, recognition, summaries, retention
 	go a.Recording.BackfillTranscripts(ctx) // one-shot: transcript_text of results stored before 00064
 	go a.Bots.Run(ctx)                      // bot webhook deliveries
 	go a.BoardWebhooks.Run(ctx)
@@ -281,6 +288,20 @@ func New(d Deps) *App {
 	planSvc := plans.New(d.DB, d.Redis, free, team, biz)
 	planSvc.SetBilling(plans.Billing{Seats: d.Seats, Enabled: d.Config.Billing.Enabled,
 		Enforced: d.Config.Billing.Enabled && d.Config.Billing.EnforcementEnabled})
+	// Continuous room recording (ADR-0181): the deployment switches and the Business plan gate
+	// behind Room.recording_mode and the workspace key.
+	crrOn, crrWorkspaces := d.Config.CRR()
+	crrPolicy := crr.NewPolicy(crr.NewGate(crrOn, crrWorkspaces), planSvc)
+	meetingSpeech, _ := d.Config.CRRMeetingSpeechMode() // validated by config.Validate
+	// Mode A's pipeline (ADR-0181 stage 3b): recorder agents and leases, phrase intake,
+	// recognition, conversations, summaries, retention.
+	convSvc := conversations.New(conversations.Config{
+		AgentToken: d.Config.RecorderAgentToken, Gap: d.Config.CRRConversationGap,
+		ASR: d.Config.CRRASROn(), ASRURL: d.Config.CRRASRURL, ASRModel: d.Config.CRRASRModel, ASRKey: d.Config.CRRASRAPIKey,
+		ASRConcurrency: d.Config.CRRASRConcurrency, ASRMaxLag: d.Config.CRRASRMaxLag,
+		SummaryModel: d.Config.CRRSummaryModel, Zone: boards.DueZone(d.Config.TasksDueTZ),
+		MeetingSpeech: meetingSpeech != config.MeetingSpeechOff,
+	}, d.DB, d.Redis, d.Blob, crrPolicy, voice.Store{C: d.Redis})
 	base := d.Events
 	if base == nil {
 		base = events.Redis{C: d.Redis}
@@ -303,6 +324,12 @@ func New(d Deps) *App {
 			IdentityTransientGrace: d.Config.IdentityTransientGrace,
 		}, d.DB, d.Redis, lk, base)
 		rtcSvc.Plans = planSvc
+		rtcSvc.CRR = crrPolicy
+		rtcSvc.OnVoiceChange = convSvc.VoiceChanged // who heard what (ADR-0181 §6.4)
+		key, secret := d.Config.LiveKitAPIKey, d.Config.LiveKitAPISecret
+		convSvc.Token = func(room, agent string) (string, error) {
+			return rtc.RecorderToken(key, secret, room, agent, conversations.RecorderTokenTTL)
+		}
 		pub = rtc.SyncPublisher{Publisher: base, S: rtcSvc}
 	}
 
@@ -314,7 +341,10 @@ func New(d Deps) *App {
 	}
 	botSvc := bots.New(d.DB, d.Redis, nil, planSvc, []byte(d.Config.JWTSecret), whOpts)
 	botSvc.PublicURL = d.Config.PublicAppURL
+	botSvc.CRR = crrPolicy
 	pub = bots.Publisher{Publisher: pub, S: botSvc}
+	pub = conversations.Publisher{Publisher: pub, S: convSvc} // a recording setting changed: lease now
+	convSvc.Events = pub                                      // ROOM_CONVERSATION (ADR-0181 §11)
 	botSvc.SetEvents(pub)
 
 	sender, err := mailSender(d)
@@ -349,7 +379,7 @@ func New(d Deps) *App {
 	botPerSec, botMsgsPerMin := d.Config.BotLimits()
 	authSvc.BotLimiter = redisx.NewRateLimiter(d.Redis, "rl:bot:req:", botPerSec, float64(botPerSec*60))
 	authSvc.OnEmailVerified = func(ctx context.Context, u sqlc.User) []uuid.UUID {
-		return workspaces.AcceptEmailInvites(ctx, d.DB, planSvc, pub, u)
+		return workspaces.AcceptEmailInvites(ctx, d.DB, planSvc, crrPolicy, pub, u)
 	}
 	if rtcSvc != nil {
 		rtcSvc.Revoked = authSvc.IsRevoked
@@ -376,6 +406,8 @@ func New(d Deps) *App {
 	recSvc := recording.New(recCfg, d.DB, d.Redis, egress, gptunnel.New(d.Config.GPTunnelAPIURL), pub)
 	recSvc.KeepAudio = time.Duration(d.Config.RecordingKeepDays) * 24 * time.Hour
 	recSvc.SetSpeakerNames(d.Config.SpeakerNames())
+	recSvc.SetMeetingSpeech(meetingSpeech) // the recorder's speech times (ADR-0181 addendum 2026-12-08)
+	recSvc.CRR = crrPolicy
 	recSvc.PlanInactive = func(ctx context.Context, ws uuid.UUID) bool {
 		l, err := planSvc.Lapsed(ctx, ws)
 		return err == nil && l
@@ -383,6 +415,7 @@ func New(d Deps) *App {
 	billingRT.onLapsed = recSvc.StopPlanInactive // the restricted mode ends a running meeting recording
 	if rtcSvc != nil {
 		rtcSvc.OnEgress = recSvc.HandleEgress
+		rtcSvc.OnPersonJoined = recSvc.PersonJoined // meeting autorecord (ADR-0181 §2)
 	}
 	authLimiter := redisx.NewRateLimiter(d.Redis, "rl:auth:", d.Config.AuthRateBurst, d.Config.AuthRatePerMinute)
 	accountLimiter := redisx.NewRateLimiter(d.Redis, "rl:login-acct:", d.Config.LoginAccountBurst, float64(d.Config.LoginAccountBurst)/15) // N per 15 min
@@ -403,6 +436,7 @@ func New(d Deps) *App {
 		ShutdownSpread:     5 * time.Second,
 		AllowedOrigins:     d.Config.AllowedOrigins(),
 		Plans:              planSvc,
+		CRR:                crrPolicy,
 		PlanContact:        d.Config.PlanContact(),
 		BillingSelfServe:   d.Config.Billing.Enabled && d.Config.Billing.SelfServe,
 		MaxFileMB:          uint32(d.Config.MaxFileSizeMB), //nolint:gosec // config validates 1..MaxFileSizeCapMB
@@ -452,6 +486,7 @@ func New(d Deps) *App {
 	rp, ds, op := wireIdentity(d, mux, authSvc, planSvc.CheckActive)
 	ah.Public(mux)
 	ah.Private(mux, private)
+	ah.TwoFactorRoutes(mux, private) // ADR-0178
 	pushSvc.Routes(mux, private)
 	account.New(d.DB, authSvc, ah, pub, planSvc).Routes(mux, private) // ADR-0153
 	userHandlers := users.NewHandlers(d.DB, pub, hub)
@@ -469,8 +504,8 @@ func New(d Deps) *App {
 		Mail: mailSvc, PublicURL: d.Config.PublicAppURL,
 		Lookup: redisx.NewRateLimiter(d.Redis, "rl:invite-lookup:", 20, 20), // 20 per minute
 		Send:   redisx.NewRateLimiter(d.Redis, "rl:invite-send:", 20, 0.5),  // 20 at once, 30 per hour
-	}).WithFiles(filesSvc).WithVoice(voice.Store{C: d.Redis}.Rooms).WithEmailGate(authSvc.EmailGate()).Routes(mux, private)
-	roomHandlers := rooms.NewHandlers(d.DB, pub).WithPlans(planSvc)
+	}).WithFiles(filesSvc).WithVoice(voice.Store{C: d.Redis}.Rooms).WithEmailGate(authSvc.EmailGate()).WithAuth(authSvc).WithCRR(crrPolicy).Routes(mux, private)
+	roomHandlers := rooms.NewHandlers(d.DB, pub).WithPlans(planSvc).WithCRR(crrPolicy)
 	roomHandlers.PublicURL = d.Config.PublicAppURL
 	roomHandlers.Temp = rooms.TempLimits{
 		MaxTTL:       time.Duration(d.Config.TempRoomMaxTTLDays) * 24 * time.Hour,
@@ -478,6 +513,7 @@ func New(d Deps) *App {
 	}
 	roomHandlers.EmailGate = authSvc.EmailGate()
 	roomHandlers.System = messages.NewSystem(d.DB, pub) // the room picture's system message (ADR-0092)
+	roomHandlers.Conversations = convSvc                // a deleted room's recorded conversations (ADR-0181 §12.1)
 	roomHandlers.Routes(mux, private)
 	roomHandlers.CategoryRoutes(mux, private)
 	msgHandlers := messages.NewHandlers(d.DB, pub, msgLimiter)
@@ -555,6 +591,7 @@ func New(d Deps) *App {
 	canvasSvc.LinkReadLimit = redisx.NewRateLimiter(d.Redis, "rl:canvas-link:", 60, 60)    // ADR-0127 wave 5: the public name, 60 per minute per IP
 	canvasSvc.LinkSyncLimit = redisx.NewRateLimiter(d.Redis, "rl:canvas-link-ws:", 20, 10) // … the anonymous socket's connects: 20 at once, 10 per minute per IP
 	canvasSvc.Billing = planSvc
+	canvasSvc.Files = filesSvc
 	canvasSvc.Plans = planSvc
 	canvasSvc.EnableSync(d.Redis, authSvc, func(origin string, cookie bool) bool { return gateway.OriginAllowed(origin, cookie, allowed) }, ysync.Config{})
 	canvasSvc.Routes(mux, private)
@@ -564,6 +601,7 @@ func New(d Deps) *App {
 	guestSvc := guests.NewService(d.DB, authSvc, pub, d.Blob,
 		redisx.NewRateLimiter(d.Redis, "rl:guest:", 5, 5.0/60), d.Config.AllowedOrigins()) // 5 guests/h per IP
 	guestSvc.Plans = planSvc
+	guestSvc.CRR = crrPolicy
 	guestSvc.Present = hub.Present // the guest-membership sweep skips connected users (ADR-0098)
 	guestSvc.Routes(mux, private)
 	admin := plans.NewAdmin(d.DB, planSvc, pub, redisx.NewRateLimiter(d.Redis, "rl:admin:", 60, 60)) // 60 per minute
@@ -688,6 +726,20 @@ func New(d Deps) *App {
 	aiSvc := ai.New(d.DB, d.Redis, []byte(d.Config.JWTSecret), d.Config.GPTunnelAIURL, unfurlPolicy(d))
 	aiSvc.Plans = planSvc // CBF-69: AI features are Business only
 	aiSvc.Routes(mux, private)
+	// Conversation summaries (ADR-0181 §5.4) only through GPTunneL (the owner's decision
+	// 07.12.2026): a workspace whose AI integration is another provider, not ready, or without
+	// AI in the plan keeps the transcript only — a transcript never goes to another provider.
+	convSvc.Summarize = func(ctx context.Context, ws uuid.UUID, system, transcript string) (string, string, error) {
+		out, model, err := aiSvc.CompleteGPTunnel(ctx, ws, "crr_summary", d.Config.CRRSummaryModel,
+			[]ai.Message{{Role: "system", Content: system}, {Role: "user", Content: transcript}})
+		if errors.Is(err, ai.ErrNotReady) || errors.Is(err, ai.ErrPlanRequired) || errors.Is(err, ai.ErrNotGPTunnel) {
+			return "", "", conversations.ErrNoAI
+		}
+		return out, model, err
+	}
+	convSvc.Reserve, convSvc.NoRoom = filesSvc.ReserveWorkspace, files.IsQuotaError
+	convSvc.Routes(mux)
+	convSvc.ArchiveRoutes(mux, private) // reading the archive (ADR-0181 stage 3c)
 	// Smart tasks (CBF-68): the boards' «Создать умную задачу» calls the workspace's model.
 	boardSvc.AI = aiSvc
 	boardSvc.SmartUserLimit = redisx.NewRateLimiter(d.Redis, "rl:smart-task:", 10, 5)         // 10 at once, then 5 per minute per person
@@ -734,7 +786,7 @@ func New(d Deps) *App {
 	)
 	mcpHandler.API = h
 	return &App{SSO: rp, Directory: ds, OAuth: op, Handler: h, Auth: authSvc, Gateway: hub, Files: filesSvc, Guests: guestSvc, RTC: rtcSvc, Plans: planSvc, Mail: mailSvc,
-		Recording: recSvc, Search: searchSvc, Bots: botSvc, Birthdays: bdSvc, Achievements: achSvc, Calls: callSvc, Push: pushSvc, Calendar: calSvc, CalDAV: cdSvc, Boards: boardSvc, BoardWebhooks: boardHooks, Disk: diskSvc, Office: officeSvc, Wiki: wikiSvc, Canvas: canvasSvc, Rooms: roomHandlers, SIP: sipSvc, IVR: ivrHub, SIPReg: sipregHub, billing: billingRT, metrika: metrikaSvc, redis: d.Redis, identityDB: d.DB, Routes: mux.patterns,
+		Recording: recSvc, CRR: crrPolicy, Conversations: convSvc, Search: searchSvc, Bots: botSvc, Birthdays: bdSvc, Achievements: achSvc, Calls: callSvc, Push: pushSvc, Calendar: calSvc, CalDAV: cdSvc, Boards: boardSvc, BoardWebhooks: boardHooks, Disk: diskSvc, Office: officeSvc, Wiki: wikiSvc, Canvas: canvasSvc, Rooms: roomHandlers, SIP: sipSvc, IVR: ivrHub, SIPReg: sipregHub, billing: billingRT, metrika: metrikaSvc, redis: d.Redis, identityDB: d.DB, Routes: mux.patterns,
 		dueTZ: boards.DueZone(d.Config.TasksDueTZ), Mailbox: mailboxSvc}
 }
 

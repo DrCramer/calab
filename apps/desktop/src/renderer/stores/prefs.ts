@@ -121,6 +121,8 @@ export interface Prefs {
   onboarded: boolean;
   /** This device already offered native notifications (including an explicit Later choice). */
   nativeNotifyOffered: boolean;
+  /** Web only (ADR-0173): «Уведомления при закрытой вкладке» — Web Push subscription of this browser. */
+  webPush: boolean;
   /** The onboarding step shown last (features/onboarding/steps.ts): a relaunch resumes there. empty = from the start. */
   onboardingStep: string;
   /** AFK: minutes without input before presence becomes idle; 0 = off (docs/09 #34). */
@@ -142,7 +144,7 @@ export interface Prefs {
    * preselect of the next visit while both markets are open. A hint only — the server decides.
    */
   billingMarket: Record<string, 'global' | 'ru'>;
-  /** «Гости · N» in the members column, per workspace: the viewer's choice; unset = open up to 5 guests (ADR-0098 §3). */
+  /** «Гости — N» in the members column, per workspace: the viewer's choice; unset = open up to 5 guests (ADR-0098 §3). */
   guestsOpen: Record<string, boolean>;
   /** «Виброотклик» (phone only, lib/haptics.ts): ticks on taps, toggles, swipe thresholds, long-press menus. */
   haptics: boolean;
@@ -208,6 +210,7 @@ const DEFAULTS: Prefs = {
   personalBitrateKbps: null,
   onboarded: false,
   nativeNotifyOffered: false,
+  webPush: false,
   onboardingStep: '',
   afkMinutes: 10,
   soundboardVolume: 1,

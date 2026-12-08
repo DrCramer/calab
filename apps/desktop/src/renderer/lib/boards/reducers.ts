@@ -1,4 +1,4 @@
-import type { Board, BoardCategory, Task, TaskActivity, TaskChecklist } from '@calaba/protocol';
+import type { Board, BoardCategory, BoardFavoriteFolder, BoardPlacement, Task, TaskActivity, TaskChecklist } from '@calaba/protocol';
 import { putChecklist, putChecklists } from './checklists';
 import { mergeMilestones } from './milestones';
 import { byPosition } from './position';
@@ -26,6 +26,10 @@ export interface BoardsData {
   activityGone: Readonly<Record<string, readonly string[]>>;
   /** Board categories by id (ADR-0058 §1; READY + BOARD_CATEGORY_*). */
   categories: Readonly<Record<string, BoardCategory>>;
+  /** My own folders in «Избранное» by id (ADR-0180; READY + BOARD_FAVORITE_UPDATE layouts). */
+  favFolders: Readonly<Record<string, BoardFavoriteFolder>>;
+  /** My own pinned board projects by project id (ADR-0184; READY + BOARD_PROJECT_FAVORITE_UPDATE). */
+  projectFavs: Readonly<Record<string, ProjectFav>>;
   /** Task id → its checklists by position: only tasks opened in the panel (GET /tasks/{id}). */
   checklists: Readonly<Record<string, readonly TaskChecklist[]>>;
   /**
@@ -41,7 +45,20 @@ export interface CheckCounts {
   done: number;
 }
 
-export const EMPTY_DATA: BoardsData = { boards: {}, tasks: {}, columns: {}, roomTask: {}, unread: {}, activity: {}, activityGone: {}, categories: {}, checklists: {}, checkCounts: {} };
+/** One of my pinned board projects (ADR-0184): the project, its workspace and my place for it. */
+export interface ProjectFav {
+  projectId: string;
+  workspaceId: string;
+  position: number;
+}
+
+/** The wire shape of a pin (BoardProjectFavorite) as a plain structural type. */
+export interface ProjectFavLike {
+  projectId: string;
+  position: number;
+}
+
+export const EMPTY_DATA: BoardsData = { boards: {}, tasks: {}, columns: {}, roomTask: {}, unread: {}, activity: {}, activityGone: {}, categories: {}, favFolders: {}, projectFavs: {}, checklists: {}, checkCounts: {} };
 
 const EMPTY_IDS: readonly string[] = [];
 
@@ -81,7 +98,131 @@ export function upsertBoard(d: BoardsData, board: Board, event = false): Partial
     const mine = prev.views.filter((v) => !v.shared);
     next = { ...board, myOpenTasks: prev.myOpenTasks, views: [...board.views.filter((v) => v.shared), ...mine] };
   }
-  return { boards: { ...d.boards, [board.id]: next } };
+  // My star, its place and my hidden mark (CBF-242, ADR-0180) change only by my own toggles, their
+  // events (BOARD_FAVORITE_UPDATE, BOARD_HIDDEN_UPDATE) and READY: BOARD_* events carry the zero
+  // values, and an answer must not undo a toggle still in flight.
+  if (prev && (next.favorite !== prev.favorite || next.favoritePosition !== prev.favoritePosition || next.favoriteFolderId !== prev.favoriteFolderId || next.hidden !== prev.hidden || next.placement !== prev.placement)) {
+    next = { ...next, favorite: prev.favorite, favoritePosition: prev.favoritePosition, favoriteFolderId: prev.favoriteFolderId, hidden: prev.hidden, placement: prev.placement };
+  }
+  // A pin of a project the board no longer lists (deleted — the server drops the row by cascade,
+  // without an event of mine) stops existing here too (ADR-0184). Only the projects that LEFT the
+  // board (were on prev, are not on next): the union would drop every pin of the board on every
+  // GET /api/boards/{id} after READY.
+  let projectFavs = d.projectFavs;
+  if (prev) {
+    const nextIds = new Set(next.projects.map((p) => p.id));
+    const gone = new Set(prev.projects.filter((p) => !nextIds.has(p.id)).map((p) => p.id));
+    let changed = false;
+    const keep: Record<string, ProjectFav> = {};
+    for (const [id, f] of Object.entries(d.projectFavs)) {
+      if (gone.has(id)) {
+        changed = true;
+        continue;
+      }
+      keep[id] = f;
+    }
+    if (changed) projectFavs = keep;
+  }
+  return { boards: { ...d.boards, [board.id]: next }, ...(projectFavs !== d.projectFavs ? { projectFavs } : {}) };
+}
+
+/**
+ * My star on a board (CBF-242); `position` — its place at the root of my «Избранное» (ADR-0180),
+ * kept when omitted; a star or unstar takes the board out of a folder. Unknown board or no change: nothing.
+ */
+export function setFavorite(d: BoardsData, boardId: string, on: boolean, position?: number): Partial<BoardsData> {
+  const b = d.boards[boardId];
+  const pos = position ?? b?.favoritePosition ?? 0;
+  if (!b || (b.favorite === on && b.favoritePosition === pos && !b.favoriteFolderId)) return {};
+  return { boards: { ...d.boards, [boardId]: { ...b, favorite: on, favoritePosition: pos, favoriteFolderId: '' } } };
+}
+
+/**
+ * My whole «Избранное» of a workspace (ADR-0180, a BOARD_FAVORITE_UPDATE layout or my own change):
+ * the folders replace the workspace's, the placed boards are starred there, the workspace's other
+ * boards unstarred.
+ */
+export function setFavoriteLayout(
+  d: BoardsData,
+  workspaceId: string,
+  folders: readonly BoardFavoriteFolder[],
+  placed: ReadonlyMap<string, { folderId: string; position: number }>,
+): Partial<BoardsData> {
+  const out: Partial<BoardsData> = {};
+  const old = Object.values(d.favFolders).filter((f) => f.workspaceId === workspaceId);
+  const same = old.length === folders.length && folders.every((f) => {
+    const o = d.favFolders[f.id];
+    return o && o.workspaceId === workspaceId && o.name === f.name && o.position === f.position;
+  });
+  if (!same) {
+    const next: Record<string, BoardFavoriteFolder> = {};
+    for (const [id, f] of Object.entries(d.favFolders)) if (f.workspaceId !== workspaceId) next[id] = f;
+    for (const f of folders) next[f.id] = f;
+    out.favFolders = next;
+  }
+  let boards: Record<string, Board> | null = null;
+  for (const b of Object.values(d.boards)) {
+    if (b.workspaceId !== workspaceId) continue;
+    const p = placed.get(b.id);
+    const favorite = !!p;
+    const favoritePosition = p?.position ?? b.favoritePosition;
+    const favoriteFolderId = p?.folderId ?? '';
+    if (b.favorite === favorite && b.favoritePosition === favoritePosition && b.favoriteFolderId === favoriteFolderId) continue;
+    boards ??= { ...d.boards };
+    boards[b.id] = { ...b, favorite, favoritePosition, favoriteFolderId };
+  }
+  if (boards) out.boards = boards;
+  return out;
+}
+
+/**
+ * All my placements of a workspace's boards (ADR-0180, BOARD_PLACEMENT_UPDATE or my own change):
+ * the listed boards get theirs, the workspace's other boards follow the shared layout again.
+ */
+export function setPlacements(d: BoardsData, workspaceId: string, list: readonly BoardPlacement[]): Partial<BoardsData> {
+  const at = new Map(list.map((p) => [p.boardId, p]));
+  let boards: Record<string, Board> | null = null;
+  for (const b of Object.values(d.boards)) {
+    if (b.workspaceId !== workspaceId) continue;
+    const p = at.get(b.id);
+    const cur = b.placement;
+    if (!p && !cur) continue;
+    if (p && cur && p.categoryId === cur.categoryId && p.folderId === cur.folderId && p.position === cur.position) continue;
+    boards ??= { ...d.boards };
+    const { placement: _old, ...rest } = b;
+    boards[b.id] = p ? { ...rest, placement: p } : rest;
+  }
+  return boards ? { boards } : {};
+}
+
+/** READY / the boards list: my folders of a workspace replace what was known for it (ADR-0180). */
+export function setWorkspaceFavFolders(d: BoardsData, workspaceId: string, list: readonly BoardFavoriteFolder[]): Partial<BoardsData> {
+  const favFolders: Record<string, BoardFavoriteFolder> = {};
+  for (const [id, f] of Object.entries(d.favFolders)) if (f.workspaceId !== workspaceId) favFolders[id] = f;
+  for (const f of list) favFolders[f.id] = f;
+  return { favFolders };
+}
+
+/** A folder renamed (my own change; the layout event follows). */
+export function renameFavFolder(d: BoardsData, folderId: string, name: string): Partial<BoardsData> {
+  const f = d.favFolders[folderId];
+  if (!f || f.name === name) return {};
+  return { favFolders: { ...d.favFolders, [folderId]: { ...f, name } } };
+}
+
+/** A workspace's pinned projects from READY or the event: they replace what was known for it. */
+export function setWorkspaceProjectFavs(d: BoardsData, workspaceId: string, list: readonly ProjectFavLike[]): Partial<BoardsData> {
+  const projectFavs: Record<string, ProjectFav> = {};
+  for (const [id, f] of Object.entries(d.projectFavs)) if (f.workspaceId !== workspaceId) projectFavs[id] = f;
+  for (const f of list) projectFavs[f.projectId] = { projectId: f.projectId, workspaceId, position: f.position };
+  return { projectFavs };
+}
+
+/** I hid a board from my sidebar or showed it again (ADR-0180); unknown board or no change: nothing. */
+export function setHidden(d: BoardsData, boardId: string, on: boolean): Partial<BoardsData> {
+  const b = d.boards[boardId];
+  if (!b || b.hidden === on) return {};
+  return { boards: { ...d.boards, [boardId]: { ...b, hidden: on } } };
 }
 
 /** A workspace's boards from READY: others of that workspace go (not visible any more). */
@@ -104,7 +245,11 @@ export function removeBoard(d: BoardsData, boardId: string): Partial<BoardsData>
   const roomTask: Record<string, string> = {};
   for (const [id, t] of Object.entries(d.tasks)) if (t.boardId !== boardId) tasks[id] = t;
   for (const [room, id] of Object.entries(d.roomTask)) if (tasks[id]) roomTask[room] = id;
-  return { boards: without(d.boards, boardId), columns: without(d.columns, boardId), tasks, roomTask };
+  // The pins of its projects go with the board (the row cannot render; READY replaces the rest).
+  const gone = new Set(d.boards[boardId]?.projects.map((p) => p.id) ?? []);
+  const projectFavs: Record<string, ProjectFav> = {};
+  for (const [id, f] of Object.entries(d.projectFavs)) if (!gone.has(id)) projectFavs[id] = f;
+  return { boards: without(d.boards, boardId), columns: without(d.columns, boardId), tasks, roomTask, projectFavs };
 }
 
 // ------------------------------------------------------------------ tasks

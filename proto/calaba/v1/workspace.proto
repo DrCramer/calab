@@ -67,6 +67,20 @@ message Workspace {
   // above it (ADR-0164). The client checks a file against it before uploading (CBF-191); the
   // server decides (413 FILE_TOO_LARGE with limit).
   uint32 max_file_mb = 20;
+  // Members must use two-factor authentication (ADR-0178 §8): a person's session without it gets
+  // no data of the workspace (IDENTITY_ACCESS_REASON_TWO_FACTOR_REQUIRED). Changed by
+  // UpdateWorkspaceRequest.require_two_factor.
+  bool require_two_factor = 21;
+  // Continuous room recording (ADR-0181 §6, §7). crr_enabled: the workspace key (the owner alone
+  // switches it, Business only); crr_default_new_rooms: public permanent voice rooms without their
+  // own setting are recorded; crr_audio_keep_days / crr_text_keep_days: retention of the audio and
+  // the text (text 0 = forever; audio never longer than text); meeting_autorecord: temporary rooms
+  // record their meetings by default (ADR-0181 §2).
+  bool crr_enabled = 22;
+  bool crr_default_new_rooms = 23;
+  uint32 crr_audio_keep_days = 24;
+  uint32 crr_text_keep_days = 25;
+  bool meeting_autorecord = 26;
 }
 
 message WorkspaceSuspension {
@@ -105,6 +119,17 @@ message WorkspaceMember {
   // MANAGE_INTEGRATIONS in the telephony settings; a change sends WORKSPACE_MEMBER_UPDATE.
   // Guests never have one.
   string extension = 9;
+  // The member's department (ADR-0174): an id from WorkspaceSnapshot.departments (GET
+  // …/departments). Empty = none. Set by MANAGE_MEMBERS; guests and bots have none.
+  string department_id = 10;
+}
+
+// A department of the workspace (ADR-0174): the members column groups people by it. At most 100
+// per workspace; the name is unique within the workspace ignoring case.
+message Department {
+  string id = 1;
+  string workspace_id = 2;
+  string name = 3; // 1..64 characters
 }
 
 // A badge of the workspace's library (docs/09 #82): a small square picture an admin puts next to
@@ -186,6 +211,44 @@ message UpdateWorkspaceRequest {
   // delegable by roles). A change writes a workspace journal entry (WorkspaceAuditEntry).
   optional bool owner_sees_private = 12;
   optional uint32 default_join_leave_sound_max = 13; // 0..99 (0 = no join/leave cues)
+  // ADR-0178 §9: MANAGE_WORKSPACE, a person's session (403 BOT_NOT_ALLOWED / ON_BEHALF_ROUTE for a
+  // bot) and a password confirmation within 5 minutes (POST /api/auth/local/reauth; else 403
+  // RECENT_AUTH_REQUIRED). Turning it on needs the caller's own confirmed factor and this
+  // session's mark (409 CONFLICT reason TWO_FACTOR_NOT_ENABLED). A change writes a workspace
+  // journal entry and re-evaluates every session of the workspace at once.
+  optional bool require_two_factor = 14;
+  // Recording settings (ADR-0181 §6, §7). A request carrying only these needs no MANAGE_WORKSPACE.
+  // crr_enabled: the workspace owner only (403 OWNER_ONLY); switching it on needs a plan with
+  // continuous recording and the deployment allowing it (409 CRR_NOT_AVAILABLE) and fixes the
+  // permanent voice rooms that follow the workspace to «off». crr_default_new_rooms,
+  // meeting_autorecord and the retention: MANAGE_RECORDINGS. crr_audio_keep_days 1..3650,
+  // crr_text_keep_days 0 (forever) or 1..3650, audio not longer than text (422). Every change
+  // writes room_recording_policy_log; voice rooms whose recording_mode changed come as ROOM_UPDATE.
+  optional bool crr_enabled = 15;
+  optional bool crr_default_new_rooms = 16;
+  optional uint32 crr_audio_keep_days = 17;
+  optional uint32 crr_text_keep_days = 18;
+  optional bool meeting_autorecord = 19;
+}
+
+// One entry of the recording journal (ADR-0181 §6.6). kind: "workspace_key", "default_new_rooms",
+// "retention", "meeting_autorecord" (the workspace's), "room" (Room.continuous_recording),
+// "room_meeting_autorecord", "grant" (VIEW_CONVERSATIONS given or taken). before / after: JSON of
+// the changed values (absent = none).
+message RecordingPolicyLogEntry {
+  string id = 1;
+  string room_id = 2;  // empty = the workspace
+  string actor_id = 3; // empty = account deleted
+  string kind = 4;
+  string before = 5;
+  string after = 6;
+  google.protobuf.Timestamp at = 7;
+}
+
+// GET /api/workspaces/{id}/recording-log?before=<id>&limit=<1..100, default 50>: the workspace
+// owner or VIEW_JOURNALS (403 otherwise; never guests); newest first.
+message ListRecordingPolicyLogResponse {
+  repeated RecordingPolicyLogEntry entries = 1;
 }
 
 // The workspace journal of private-access decisions (addendum 2026-10-14): the owner switching
@@ -198,6 +261,9 @@ enum WorkspaceAuditKind {
   // «Сделать меня владельцем»: subject_type / subject_id name the item, previous_owner_id the
   // former member who owned it.
   WORKSPACE_AUDIT_KIND_TAKE_OVER = 3;
+  // Workspace.require_two_factor switched on / off (ADR-0178 §9).
+  WORKSPACE_AUDIT_KIND_TWO_FACTOR_REQUIRED_ON = 4;
+  WORKSPACE_AUDIT_KIND_TWO_FACTOR_REQUIRED_OFF = 5;
 }
 
 message WorkspaceAuditEntry {
@@ -562,6 +628,48 @@ message SetMemberBadgeResponse {
   WorkspaceMember member = 1;
 }
 
+// ---- Departments (ADR-0174). The list is for any member (guests and bots too); the rest needs
+// MANAGE_MEMBERS (ADR-0048), without the role hierarchy. A change of the list goes to every member
+// as WORKSPACE_DEPARTMENTS_UPDATE with the whole list; a member's department as
+// WORKSPACE_MEMBER_UPDATE. ----
+
+// GET /api/workspaces/{id}/departments → the departments, by name (case-insensitive).
+message ListDepartmentsResponse {
+  repeated Department departments = 1;
+}
+
+// POST /api/workspaces/{id}/departments → 201. 409 CONFLICT reason DEPARTMENT_EXISTS: the name
+// is taken (ignoring case); reason DEPARTMENT_LIMIT: 100 departments already.
+message CreateDepartmentRequest {
+  string name = 1; // 1..64 characters after trimming
+}
+
+message CreateDepartmentResponse {
+  Department department = 1;
+}
+
+// PATCH /api/workspaces/{id}/departments/{department_id}: 409 DEPARTMENT_EXISTS as above.
+// DELETE /api/workspaces/{id}/departments/{department_id} → 204: its members are left without a
+// department (WORKSPACE_MEMBER_UPDATE for each, then WORKSPACE_DEPARTMENTS_UPDATE).
+message UpdateDepartmentRequest {
+  string name = 1;
+}
+
+message UpdateDepartmentResponse {
+  Department department = 1;
+}
+
+// PUT /api/workspaces/{id}/members/{user_id}/department: department_id of this workspace, ""
+// clears. 422 on department_id for an unknown department or a guest target, 403 for a bot
+// target. → WORKSPACE_MEMBER_UPDATE.
+message SetMemberDepartmentRequest {
+  string department_id = 1;
+}
+
+message SetMemberDepartmentResponse {
+  WorkspaceMember member = 1;
+}
+
 // ---- Camera backgrounds of the workspace (ADR-0035). The list is for any member (guests too);
 // the rest needs MANAGE_WORKSPACE. Every change goes to every member of the workspace:
 // BACKGROUND_CREATE / BACKGROUND_UPDATE / BACKGROUND_DELETE. ----
@@ -657,4 +765,13 @@ message SetWorkspaceAppPositionRequest {
 
 message SetWorkspaceAppPositionResponse {
   repeated WorkspaceApp apps = 1; // all apps of the workspace, by position
+}
+
+// GET /api/workspaces/{id}/two-factor/summary (MANAGE_WORKSPACE, ADR-0178 §9, §11): the people of
+// the workspace (no bots, no room-link guest accounts) without a confirmed factor — the warning
+// before turning Workspace.require_two_factor on and the mark in the member list.
+message WorkspaceTwoFactorSummary {
+  uint32 members_total = 1;
+  uint32 members_without = 2;
+  repeated string user_ids_without = 3;
 }

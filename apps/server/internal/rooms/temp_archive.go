@@ -124,7 +124,7 @@ func (h *Handlers) restoreTemp(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	pb := pbconv.Room(room, pbconv.WorkspaceDefaults(ws), ovs)
+	pb := pbconv.Room(room, pbconv.WorkspaceDefaults(ws), ovs, h.crr.EnvOf(ctx, ws))
 	h.events.Workspace(ctx, ws.ID, &v1.DispatchEvent{Event: &v1.DispatchEvent_RoomCreate{RoomCreate: &v1.RoomCreate{Room: pb}}})
 	httpx.Write(w, http.StatusOK, &v1.RestoreTempRoomResponse{Room: pb})
 	return nil
@@ -181,7 +181,7 @@ func (h *Handlers) makePermanent(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	pb := pbconv.Room(room, pbconv.WorkspaceDefaults(ws), ovs)
+	pb := pbconv.Room(room, pbconv.WorkspaceDefaults(ws), ovs, h.crr.EnvOf(ctx, ws))
 	var ev *v1.DispatchEvent
 	if acc.Archived { // it left every list when archived: it appears again
 		ev = &v1.DispatchEvent{Event: &v1.DispatchEvent_RoomCreate{RoomCreate: &v1.RoomCreate{Room: pb}}}

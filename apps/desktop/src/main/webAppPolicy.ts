@@ -146,14 +146,37 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** What a code request must carry to be one the provider can answer (OIDC, PKCE S256). */
 const REQUIRED = ['client_id', 'redirect_uri', 'response_type', 'scope', 'state', 'nonce', 'code_challenge', 'code_challenge_method'];
 
+/**
+ * How the site shaped its request (OIDC Core §3.1.2.1 `prompt`, CBF-209):
+ * - `auto` — no prompt: silently first, the Calab dialog on consent_required;
+ * - `silent` — the site's own `prompt=none`: never a dialog or a form, every answer of the
+ *   provider (code or error) goes back to the site as it is;
+ * - `consent` — the site's `prompt=consent`: the Calab dialog even with a remembered consent.
+ * The site's `max_age` stays in every request: the provider compares it with the session's time.
+ */
+export type SignInMode = 'auto' | 'silent' | 'consent';
+
 export interface WorkspaceSignIn {
-  /** The site's request with `prompt=none` added: answered silently or with consent_required. */
+  mode: SignInMode;
+  /** The site's request with `prompt=none` set: answered silently or with consent_required. */
   silent: string;
   /** The site's request as it is: opens a consent request when none is remembered. */
   interactive: string;
   /** Where the answer may go: the client's redirect_uri (the app's own origin). */
   redirectUri: string;
+  /**
+   * The provider's origin (the site's issuer): the session's server or one of its aliases. Every
+   * request of the answer — authorize, bind, decision — goes there: the consent request's cookie
+   * and the strict Origin check of bind / decision belong to that origin (CBF-209).
+   */
+  provider: string;
 }
+
+/**
+ * Why a navigation to a provider's authorize endpoint was left to the site. Logged by main
+ * (CBF-209): otherwise the fallback is silent — the view just shows the provider's sign-in form.
+ */
+export type SignInSkip = 'no_app' | 'other_server' | 'other_workspace' | 'not_code_flow' | 'site_options' | 'fresh_auth' | 'redirect_elsewhere';
 
 function parseUrl(raw: string, base?: string): URL | null {
   try {
@@ -163,32 +186,105 @@ function parseUrl(raw: string, base?: string): URL | null {
   }
 }
 
+const AUTHORIZE_PATH = /^\/oidc\/workspaces\/[^/]+\/authorize$/;
+
 /**
  * A top-level navigation of app `workspaceId`'s view to «Sign in with Calab» of the same
  * workspace on our own server (ADR-0159): Calab answers it with the session it already has.
- * Anything else — another server, another workspace, a client whose redirect_uri is not the
- * app's own origin (a site must not sign in as another app), a request the site shaped itself
- * (prompt, max_age, hints) or a malformed one — returns null and loads as before.
+ * `servers` are our origins: the session's server and, when it is one of them, the deployment's
+ * aliases (ownLink.ts ownOrigins) — a session kept on `app.calab.ru` since 1.7 answers a site whose
+ * issuer is `app.calab.io` (CBF-209). Anything else — another server, another workspace, a client
+ * whose redirect_uri is not the app's own origin (a site must not sign in as another app), hints
+ * and request objects the site added, a request that needs a sign-in after it (`prompt=login`,
+ * `max_age=0`: a bearer never is one — the provider's own form asks, `fresh_auth`) or a malformed
+ * one — loads as before: `skip` says why for an address of a provider's authorize endpoint, null
+ * for any other navigation. `servers` only pick the candidates: the token goes to the provider only
+ * if it is the session's server or the issuer that server names (tokenReceivers, CBF-209).
  */
-export function workspaceSignIn(target: string, serverUrl: string, workspaceId: string, home: string): WorkspaceSignIn | null {
+export function classifySignIn(
+  target: string,
+  servers: readonly string[],
+  workspaceId: string,
+  home: string,
+): { signIn: WorkspaceSignIn } | { skip: SignInSkip } | null {
   const url = parseUrl(target);
-  const server = parseUrl(serverUrl);
+  if (!url || !AUTHORIZE_PATH.test(url.pathname)) return null;
   const app = parseUrl(home);
-  if (!url || !server || !app || !UUID.test(workspaceId)) return null;
-  if (url.protocol !== 'https:' || url.origin !== server.origin || url.username || url.password || url.hash) return null;
-  if (url.pathname !== `/oidc/workspaces/${workspaceId}/authorize`) return null;
+  if (!app || !UUID.test(workspaceId)) return { skip: 'no_app' };
+  const ours = servers.some((s) => {
+    const server = parseUrl(s);
+    return server?.protocol === 'https:' && server.origin === url.origin;
+  });
+  if (url.protocol !== 'https:' || !ours || url.username || url.password || url.hash) return { skip: 'other_server' };
+  if (url.pathname !== `/oidc/workspaces/${workspaceId}/authorize`) return { skip: 'other_workspace' };
   const q = url.searchParams;
   const keys = [...q.keys()];
-  if (new Set(keys).size !== keys.length) return null;
-  if (!REQUIRED.every((k) => q.get(k))) return null;
-  if (q.get('response_type') !== 'code' || q.get('code_challenge_method') !== 'S256') return null;
-  if (['prompt', 'max_age', 'id_token_hint', 'login_hint', 'request', 'request_uri'].some((k) => q.has(k))) return null;
+  if (new Set(keys).size !== keys.length) return { skip: 'not_code_flow' };
+  if (['id_token_hint', 'login_hint', 'request', 'request_uri'].some((k) => q.has(k))) return { skip: 'site_options' };
+  const prompt = sitePrompt(q);
+  if (!prompt) return { skip: 'site_options' };
+  if (prompt === 'fresh_auth') return { skip: 'fresh_auth' };
+  if (!REQUIRED.every((k) => q.get(k))) return { skip: 'not_code_flow' };
+  if (q.get('response_type') !== 'code' || q.get('code_challenge_method') !== 'S256') return { skip: 'not_code_flow' };
   const redirect = parseUrl(q.get('redirect_uri') ?? '');
-  if (!redirect || redirect.origin !== app.origin || redirect.username || redirect.password || redirect.hash) return null;
-  if (redirect.protocol !== 'https:' && !validateAppUrl(`http://${redirect.host}/`).ok) return null;
+  if (!redirect || redirect.origin !== app.origin || redirect.username || redirect.password || redirect.hash) return { skip: 'redirect_elsewhere' };
+  if (redirect.protocol !== 'https:' && !validateAppUrl(`http://${redirect.host}/`).ok) return { skip: 'redirect_elsewhere' };
   const silent = new URL(url);
   silent.searchParams.set('prompt', 'none');
-  return { silent: silent.toString(), interactive: url.toString(), redirectUri: redirect.toString() };
+  return { signIn: { mode: prompt, silent: silent.toString(), interactive: url.toString(), redirectUri: redirect.toString(), provider: url.origin } };
+}
+
+/**
+ * The site's `prompt` / `max_age` (OIDC Core §3.1.2.1, the provider's rule in oauthprovider
+ * parseAuthorize): the mode, `fresh_auth` when the request needs a sign-in after it (`login`,
+ * `max_age=0`), null for what the provider refuses anyway (unknown or repeated values, `none`
+ * with others, a malformed max_age) — the site's request then goes as it is.
+ */
+function sitePrompt(q: URLSearchParams): SignInMode | 'fresh_auth' | null {
+  const maxAge = q.get('max_age');
+  if (maxAge !== null && !/^\d{1,9}$/.test(maxAge)) return null;
+  const values = (q.get('prompt') ?? '').split(/\s+/).filter(Boolean);
+  if (new Set(values).size !== values.length || values.some((v) => v !== 'none' && v !== 'login' && v !== 'consent')) return null;
+  if (values.includes('none') && values.length > 1) return null;
+  if (values.includes('login') || (maxAge !== null && Number(maxAge) === 0)) return 'fresh_auth';
+  if (values.includes('none')) return 'silent';
+  return values.includes('consent') ? 'consent' : 'auto';
+}
+
+/**
+ * Who may receive the Calab token for a sign-in (CBF-209): the session's server and the issuer
+ * its discovery document names for the workspace (oauthprovider metadata: always the provider's
+ * public origin) — exact https origins, read with the token, never from the site's address. The
+ * deployment's alias list (APP_ORIGINS) only picks which navigations to look at.
+ */
+export function tokenReceivers(sessionServer: string, issuer: unknown, workspaceId: string): string[] {
+  const out: string[] = [];
+  const server = parseUrl(sessionServer);
+  if (server?.protocol === 'https:' && !server.username && !server.password) out.push(server.origin);
+  const iss = typeof issuer === 'string' ? parseUrl(issuer) : null;
+  if (
+    iss?.protocol === 'https:' &&
+    !iss.username &&
+    !iss.password &&
+    !iss.search &&
+    !iss.hash &&
+    iss.pathname === `/oidc/workspaces/${workspaceId}` &&
+    !out.includes(iss.origin)
+  )
+    out.push(iss.origin);
+  return out;
+}
+
+/** The site's own prompt=none: the provider's redirect to the redirect_uri, code or error, as it is. */
+export function siteSilentAnswer(location: string | null, serverUrl: string, redirectUri: string): string | null {
+  const to = location ? parseUrl(location, serverUrl) : null;
+  return to && sameEndpoint(to.toString(), redirectUri) ? to.toString() : null;
+}
+
+/** classifySignIn's answer, null when the navigation is left to the site. */
+export function workspaceSignIn(target: string, servers: readonly string[], workspaceId: string, home: string): WorkspaceSignIn | null {
+  const c = classifySignIn(target, servers, workspaceId, home);
+  return c && 'signIn' in c ? c.signIn : null;
 }
 
 export type SignInAnswer = { kind: 'code'; url: string } | { kind: 'consent' } | { kind: 'fallback' };
@@ -203,6 +299,13 @@ export function signInAnswer(location: string | null, serverUrl: string, redirec
   if (!to || !sameEndpoint(to.toString(), redirectUri)) return { kind: 'fallback' };
   if (to.searchParams.get('code') && !to.searchParams.has('error')) return { kind: 'code', url: to.toString() };
   return to.searchParams.get('error') === 'consent_required' ? { kind: 'consent' } : { kind: 'fallback' };
+}
+
+/** For the log: the provider's OAuth error code in its answer (never the code or state). */
+export function providerError(location: string | null, serverUrl: string): string {
+  if (!location) return 'no_answer';
+  const err = parseUrl(location, serverUrl)?.searchParams.get('error') ?? '';
+  return /^[a-z_]{1,40}$/.test(err) ? err : 'unexpected';
 }
 
 /** The consent request a non-silent authorize opened: its handle, only on our own server. */
@@ -227,6 +330,47 @@ export const SIGN_IN_PER_MINUTE = 3;
 
 export function signInAllowed(recent: readonly number[], now: number): boolean {
   return recent.filter((t) => now - t < 60_000).length < SIGN_IN_PER_MINUTE;
+}
+
+/**
+ * At most one log line per key a window (CBF-209): a site that keeps sending its view to a
+ * sign-in Calab leaves to it (another server, a refusal earlier…) must not flood the log. `take`
+ * says whether to log now and how many lines of that key were dropped since the last one.
+ */
+export class LogThrottle {
+  private readonly last = new Map<string, { at: number; dropped: number }>();
+  constructor(
+    private readonly windowMs = 60_000,
+    private readonly maxKeys = 256,
+  ) {}
+
+  take(key: string, now: number): { dropped: number } | null {
+    const e = this.last.get(key);
+    if (e && now - e.at < this.windowMs) {
+      e.dropped++;
+      return null;
+    }
+    this.last.delete(key);
+    // The oldest key goes first (a Map keeps insertion order): the map stays bounded.
+    if (this.last.size >= this.maxKeys) {
+      const oldest = this.last.keys().next().value;
+      if (oldest !== undefined) this.last.delete(oldest);
+    }
+    this.last.set(key, { at: now, dropped: 0 });
+    return { dropped: e?.dropped ?? 0 };
+  }
+}
+
+/**
+ * For the log: what kind of error, never its message (CBF-209) — a message may carry a URL with a
+ * code or state, a header, a token. The error's name and a Node / Chromium code (ECONNRESET,
+ * ERR_…) when they look like identifiers.
+ */
+export function errorCode(err: unknown): string {
+  if (!(err instanceof Error)) return typeof err;
+  const name = /^[A-Za-z]{1,40}$/.test(err.name) ? err.name : 'Error';
+  const code = (err as { code?: unknown }).code;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? `${name}:${code}` : name;
 }
 
 // ---------------------------------------------------------------- LRU of live views

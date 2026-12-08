@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -31,6 +32,7 @@ import (
 	v1 "github.com/calaba/calaba/server/gen/calaba/v1"
 	"github.com/calaba/calaba/server/internal/auth"
 	"github.com/calaba/calaba/server/internal/buildinfo"
+	"github.com/calaba/calaba/server/internal/crr"
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/db/sqlc"
 	"github.com/calaba/calaba/server/internal/events"
@@ -83,10 +85,16 @@ type Service struct {
 	wake   chan struct{}
 	token  string       // this instance's worker lock token
 	phone  *PhoneConfig // phone call recording (ADR-0131, SetPhone); nil = off
+	// autoBusy / autoWG: the autostarts running in this process (auto.go).
+	autoBusy sync.Map
+	autoWG   sync.WaitGroup
 	// journal: the call journal hears of a phone recording's progress (ADR-0137; SetJournal).
 	journal JournalSink
 	// namesOff: RECORDING_SPEAKER_NAMES=off (SetSpeakerNames) — transcripts keep speaker numbers.
 	namesOff atomic.Bool
+	// meetingSpeech: CRR_MEETING_SPEECH (SetMeetingSpeech) — off, shadow or on: whether the
+	// recorder's speech times name the speakers (ADR-0181 addendum 2026-12-08).
+	meetingSpeech atomic.Value
 
 	// Tunables (tests shorten them).
 	Tick         time.Duration // worker loop period
@@ -94,6 +102,7 @@ type Service struct {
 	Lease        time.Duration // a claimed job is not picked again for this long
 	MaxDuration  time.Duration // auto-stop: 2 min under GPTunneL's 4 h, the stop takes a few seconds
 	EmptyTimeout time.Duration // auto-stop when nobody is in the call (2 min)
+	AloneTimeout time.Duration // auto-stop of an autorecord when one person is alone in the call (10 min, ADR-0181 §2)
 	UploadFor    time.Duration // give up retrying an upload after this (24 h)
 	PollFor      time.Duration // give up polling GPTunneL after this (2 h)
 	PollMin      time.Duration // first status poll after the upload, and the shortest interval (20 s)
@@ -104,7 +113,10 @@ type Service struct {
 	StorageWait       time.Duration   // an ended recording waits for a bucket that does not answer (30 min)
 	KeepAudio         time.Duration   // audio attachments of done recordings (RECORDING_KEEP_DAYS, 30 days)
 	ResultBackoff     []time.Duration // waits between result attempts; past the last one it gives up
-	Now               func() time.Time
+	// AutoRetry spaces the meeting autorecord attempts of a room (ADR-0181 §2: no slot → again
+	// in a minute), across all instances.
+	AutoRetry time.Duration
+	Now       func() time.Time
 	// OnStarted is told about every recording that started (the calendar links it to the
 	// room's meeting, ADR-0038 §6); nil = nobody.
 	OnStarted func(ctx context.Context, rec sqlc.RoomRecording)
@@ -112,6 +124,9 @@ type Service struct {
 	// amendment 1): its recordings stop (Maintain, StopWorkspace). nil = never. An unreadable
 	// plan keeps recording: the start route is closed by the identity gate anyway.
 	PlanInactive func(ctx context.Context, workspace uuid.UUID) bool
+	// CRR is the deployment's side of the recording rule (CRR_ENABLED, CRR_WORKSPACES) the
+	// meeting autorecord reads (ADR-0181 §2, §10); nil = no autorecord.
+	CRR *crr.Policy
 }
 
 // StopPlanInactive stops the running recordings of a workspace that just entered the restricted
@@ -135,6 +150,15 @@ func (s *Service) StopPlanInactive(ctx context.Context, workspace uuid.UUID) {
 // StopPlanInactive is RoomRecording.stop_reason of a recording stopped by the restricted mode.
 const StopPlanInactive = "plan_inactive"
 
+// StopAlone is RoomRecording.stop_reason of a meeting autorecord stopped because one person was
+// alone in the call for AloneTimeout (ADR-0181 §2).
+const StopAlone = "alone"
+
+// StopAutoOff is RoomRecording.stop_reason of a meeting autorecord stopped because the room's
+// «Записывать встречу» was switched off (or the deployment switch went off) during the call
+// (ADR-0181 §2; mode A stops at once as well, §6.5).
+const StopAutoOff = "autorecord_off"
+
 // New creates the service. eg nil = recording unavailable (start answers 503).
 func New(cfg Config, d *db.DB, r rueidis.Client, eg rtc.Egress, gpt *gptunnel.Client, ev events.Publisher) *Service {
 	if cfg.MaxConcurrent < 1 {
@@ -153,11 +177,12 @@ func New(cfg Config, d *db.DB, r rueidis.Client, eg rtc.Egress, gpt *gptunnel.Cl
 		wake:   make(chan struct{}, 1),
 		token:  uuid.NewString(),
 		Tick:   5 * time.Second, LockTTL: 30 * time.Second, Lease: 15 * time.Minute,
-		MaxDuration: gptunnel.MaxDuration - 2*time.Minute, EmptyTimeout: 2 * time.Minute,
+		MaxDuration: gptunnel.MaxDuration - 2*time.Minute, EmptyTimeout: 2 * time.Minute, AloneTimeout: autoAlone,
 		UploadFor: 24 * time.Hour, PollFor: 2 * time.Hour, PollMin: 20 * time.Second, KeepFiles: 7 * 24 * time.Hour,
 		SpeakersAfterStop: 75 * time.Second,
 		KeepAudio:         30 * 24 * time.Hour, ResultBackoff: defaultResultBackoff, StorageWait: 30 * time.Minute,
-		Now: time.Now,
+		AutoRetry: time.Minute,
+		Now:       time.Now,
 	}
 }
 
@@ -449,12 +474,27 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) error {
 	if _, ok := started[room.ID]; !ok {
 		return httpx.Conflict("nobody is in the call")
 	}
-	id, err := uuid.NewV7()
+	me := uid(r)
+	upd, err := s.begin(ctx, room, acc.WorkspaceID, &me)
 	if err != nil {
 		return err
 	}
-	me := uid(r)
+	pb := pbconv.RoomRecording(upd)
+	httpx.Write(w, http.StatusOK, &v1.StartRecordingResponse{Recording: pb})
+	return nil
+}
+
+// begin starts the recording of a voice room: the row under the server-wide lock (one active
+// recording per room, RECORDING_MAX_CONCURRENT for the whole server — errAlready / errLimit),
+// then the egress, ROOM_RECORDING ACTIVE and OnStarted. by nil = the system (meeting autorecord,
+// ADR-0181 §2). The caller has checked the room, the pairing and that a call is running. The
+// advisory lock and the partial unique index make it safe across API instances.
+func (s *Service) begin(ctx context.Context, room sqlc.Room, wsID uuid.UUID, by *uuid.UUID) (sqlc.RoomRecording, error) {
 	var rec sqlc.RoomRecording
+	id, err := uuid.NewV7()
+	if err != nil {
+		return rec, err
+	}
 	err = s.db.Tx(ctx, func(q *sqlc.Queries) error {
 		if err := q.LockRecordings(ctx); err != nil {
 			return err
@@ -472,7 +512,7 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) error {
 			return errLimit.WithDetails("", uint64(n), uint64(s.cfg.MaxConcurrent)) //nolint:gosec // small non-negative counts
 		}
 		rec, err = q.InsertRecording(ctx, sqlc.InsertRecordingParams{
-			ID: id, WorkspaceID: acc.WorkspaceID, RoomID: room.ID, StartedBy: &me, File: recordingFile(acc.WorkspaceID, id),
+			ID: id, WorkspaceID: wsID, RoomID: room.ID, StartedBy: by, Auto: by == nil, File: recordingFile(wsID, id),
 		})
 		if db.UniqueViolation(err) != "" {
 			return errAlready
@@ -480,21 +520,21 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) error {
 		return err
 	})
 	if err != nil {
-		return err
+		return rec, err
 	}
-	fail := func(cause error) error {
+	fail := func(cause error) (sqlc.RoomRecording, error) {
 		if _, err := db.GuardValue(context.WithoutCancel(ctx), s.db, func(guarded *sqlc.Queries) (sqlc.RoomRecording, error) {
 			return guarded.MarkRecordingFailed(context.WithoutCancel(ctx), sqlc.MarkRecordingFailedParams{ID: rec.ID, Error: "recorder_failed", StopReason: "egress"})
 		}); err != nil {
 			slog.WarnContext(ctx, "recording: mark failed", "recording", rec.ID, "err", err)
 		}
-		return httpx.Unavailable(cause)
+		return rec, httpx.Unavailable(cause)
 	}
 	out, err := s.store.output(rec.File)
 	if err != nil {
 		return fail(err)
 	}
-	info, err := s.eg.StartAudioRecording(ctx, voice.RoomName(acc.WorkspaceID, room.ID), out)
+	info, err := s.eg.StartAudioRecording(ctx, voice.RoomName(wsID, room.ID), out)
 	if err != nil {
 		slog.WarnContext(ctx, "recording: start egress", "room", room.ID, "err", err)
 		return fail(err)
@@ -505,20 +545,26 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		// The egress runs but the row is lost: stop it (reconcile would do it too).
 		s.stopEgress(context.WithoutCancel(ctx), info.EgressID, "start_not_stored", "start", "recording", rec.ID, "err", err)
-		return err
+		return rec, err
 	}
 	if upd.StoppedAt != nil {
 		// Stopped while the egress was starting (the stop had no egress id to send yet).
 		s.stopEgress(context.WithoutCancel(ctx), info.EgressID, upd.StopReason, "start: stopped while starting", "recording", upd.ID)
 	}
-	slog.InfoContext(ctx, "recording started", "recording", upd.ID, "room", room.ID, "egress", info.EgressID, "by", me)
-	pb := pbconv.RoomRecording(upd)
-	s.publish(ctx, pb)
+	slog.InfoContext(ctx, "recording started", "recording", upd.ID, "room", room.ID, "egress", info.EgressID, "by", startedBy(by))
+	s.publish(ctx, pbconv.RoomRecording(upd))
 	if s.OnStarted != nil {
 		s.OnStarted(context.WithoutCancel(ctx), upd)
 	}
-	httpx.Write(w, http.StatusOK, &v1.StartRecordingResponse{Recording: pb})
-	return nil
+	return upd, nil
+}
+
+// startedBy is the starter for the log: a user id, or "auto" for the system.
+func startedBy(by *uuid.UUID) string {
+	if by == nil {
+		return "auto"
+	}
+	return by.String()
 }
 
 func (s *Service) stop(w http.ResponseWriter, r *http.Request) error {

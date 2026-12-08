@@ -87,6 +87,7 @@ enum BoardFeature {
   BOARD_FEATURE_FORMS = 14;      // intake forms: creating / editing, and opening one
   BOARD_FEATURE_AUTOMATIONS = 15; // rules: creating / enabling / testing; enabled rules pause
   BOARD_FEATURE_GIT_LINKS = 16;  // the Git section and badge of a task (client only)
+  BOARD_FEATURE_PROJECTS = 17;   // Task.project_id and creating projects (ADR-0175)
 }
 
 // The scale of Task.estimate (ADR-0058 §3). Writes outside the scale are 422 (field
@@ -187,6 +188,55 @@ message BoardMilestone {
   int32 position = 4;
 }
 
+// The lifecycle of a board project (ADR-0175).
+enum BoardProjectStatus {
+  BOARD_PROJECT_STATUS_UNSPECIFIED = 0; // never sent; = BACKLOG in a create request
+  BOARD_PROJECT_STATUS_BACKLOG = 1;
+  BOARD_PROJECT_STATUS_PLANNED = 2;
+  BOARD_PROJECT_STATUS_STARTED = 3; // «In progress»
+  BOARD_PROJECT_STATUS_COMPLETED = 4;
+  BOARD_PROJECT_STATUS_CANCELLED = 5;
+}
+
+// The tasks of a project by the type of their status (ADR-0175 §5): live tasks and archived
+// completed / cancelled ones (auto-archive does not take progress back); archived unfinished
+// tasks are left out.
+message BoardProjectProgress {
+  uint32 backlog = 1;
+  uint32 unstarted = 2;
+  uint32 started = 3;
+  uint32 completed = 4;
+  uint32 cancelled = 5;
+}
+
+// A project of a board (ADR-0175): a group of the board's tasks (Task.project_id) with a
+// description, a status, a lead and dates; ≤ 500 per board, no limit of tasks in a project.
+// Board.projects carries them without description and progress; GET
+// /api/boards/{id}/projects carries both.
+message BoardProject {
+  string id = 1;
+  string board_id = 2;
+  string name = 3;          // 1..80 characters, unique per board (case-insensitive)
+  string description = 4;   // ≤ 10000 characters, markdown-lite; empty in Board.projects
+  BoardProjectStatus status = 5;
+  string lead_id = 6;       // a member of the workspace; empty = none
+  string start_on = 7;
+  string target_on = 8;
+  int32 position = 9;       // order in the board's list, ascending
+  BoardProjectProgress progress = 10; // GET /api/boards/{id}/projects only
+  string created_by = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+// ADR-0184: a project of the recipient's own «Проекты» group of the boards column
+// (board_project_favorites), with its place in the person's own order of the workspace. The
+// name, status and the rest come from Board.projects of the snapshot.
+message BoardProjectFavorite {
+  string project_id = 1;
+  int32 position = 2; // ascending; compare within one workspace only
+}
+
 // A saved view (ADR-0042 §3): shared ones are seen by everyone who sees the board and edited
 // with MANAGE_BOARD; personal ones only by their author.
 message BoardView {
@@ -285,6 +335,53 @@ message Board {
   // or PATCH) only with an estimate and a due date (409 CONFLICT, reason "PLAN_REQUIRED", field
   // "estimate" or "dueOn"). Rules and Git events are not held. Off by default.
   bool plan_required = 35;
+  // Projects of the board (ADR-0175), by position, without description and progress.
+  repeated BoardProject projects = 36;
+  // CBF-242: the recipient's own star (board_favorites). Set in READY and the REST answers to
+  // the caller; false in BOARD_* events (keep the known value). Changes come as
+  // BOARD_FAVORITE_UPDATE on the recipient's user channel; nobody else ever sees it.
+  bool favorite = 37;
+  // ADR-0180: the place of a starred board in the recipient's own favourite order (smaller
+  // first; compare within a workspace only). Recipient-only like favorite; 0 in BOARD_* events.
+  int32 favorite_position = 38;
+  // ADR-0180: the recipient hid the board from their sidebar (board_hidden). Recipient-only like
+  // favorite; changes come as BOARD_HIDDEN_UPDATE on the recipient's user channel.
+  bool hidden = 39;
+  // ADR-0180: the recipient's own folder in «Избранное» holding this starred board ("" = the
+  // section root; favorite_position is then the place inside the folder). Recipient-only like
+  // favorite; "" in BOARD_* events.
+  string favorite_folder_id = 40;
+  // ADR-0180: where the recipient put the board in their own column (BoardPlacement); unset =
+  // the shared layout (category_id, position). Recipient-only like favorite; unset in BOARD_* events.
+  BoardPlacement placement = 41;
+  // CBF-248, ADR-0182: «Показывать название задач этой доски в связях тем, у кого нет доступа».
+  // True (the default) = a person who sees a task related to a task of this board, but not that
+  // task, gets its key, title and status in TaskResponse.locked_related; false = nothing of it.
+  bool relation_titles = 42;
+}
+
+// ADR-0180: a person's own place of a board in the column, over the shared layout: a shared
+// category, a top-level folder of theirs, or neither (the boards without a category), and the
+// place there (smaller first; boards the person never moved keep their shared position).
+message BoardPlacement {
+  string board_id = 1;
+  string category_id = 2; // "" with folder_id "" = the boards without a category
+  string folder_id = 3;   // a top-level BoardFavoriteFolder of the person
+  int32 position = 4;
+}
+
+// ADR-0180: a person's own folder in «Избранное» of the boards sidebar of a workspace; nobody
+// else ever sees it. Its boards are the starred ones with Board.favorite_folder_id = id.
+message BoardFavoriteFolder {
+  string id = 1;
+  string workspace_id = 2;
+  string name = 3; // 1..100 characters
+  // The place among the section root's items: folders and root boards (favorite_position) share
+  // one order, smaller first; a top-level folder: its place among the top-level folders.
+  int32 position = 4;
+  // ADR-0180: a group of the column next to the shared categories (boards come into it by
+  // BoardPlacement), not a folder inside «Избранное».
+  bool top_level = 5;
 }
 
 // Whether the approval holds the status changes of a board's tasks (ADR-0160).
@@ -430,13 +527,16 @@ message Task {
   // Releases (board task #101): one per environment the task was deployed to (the first release
   // of that environment that carried it), newest first. In every task form.
   repeated TaskRelease releases = 48;
+  // The task's project (ADR-0175): a project of the same board; empty = none.
+  string project_id = 49;
 }
 
 // One entry of the task journal (ADR-0042 §1): written on every change, never edited.
 // kind: "created" | "status" | "assignees" | "priority" | "labels" | "dates" | "estimate" |
 // "parent" | "milestone" | "relation" | "title" | "description" | "archived" | "restored" |
 // "moved_board" | "attachments" | "approvers" | "approval" | "approvals_reset" | "checklist" |
-// "git" | "milestones" (ADR-0063, see TaskMilestoneResponse) | "watchers" (ADR-0076). before / after
+// "git" | "milestones" (ADR-0063, see TaskMilestoneResponse) | "watchers" (ADR-0076) | "project"
+// (ADR-0175, {"project_id", "name"}). before / after
 // hold the changed fields (e.g. {"status_id": "…", "status_type": "started"},
 // {"assignees": [{"user_id": …}]}). Approvals (ADR-0049): "approvers" — {"user_ids": […],
 // "required": n} before and after; "approval" — after {"user_id", "state": "pending" |
@@ -508,7 +608,8 @@ message TaskActivityItem {
 // pending («Ждут моего согласования»); EMPTY / NOT_EMPTY: nobody's / somebody's vote pending.
 // BOARD (ADR-0139): board ids with IS / IS_NOT (the cross-board task search).
 // RELEASE (board task #101): release ids with IS / ANY_OF / IS_NOT / NONE_OF; EMPTY / NOT_EMPTY:
-// in no release / in some release.
+// in no release / in some release. PROJECT (ADR-0175): project ids with IS / ANY_OF / IS_NOT /
+// NONE_OF; EMPTY / NOT_EMPTY: in no project / in some project.
 enum TaskField {
   TASK_FIELD_UNSPECIFIED = 0;
   TASK_FIELD_STATUS = 1;
@@ -535,6 +636,7 @@ enum TaskField {
   TASK_FIELD_APPROVER_PENDING = 22;
   TASK_FIELD_BOARD = 23;
   TASK_FIELD_RELEASE = 24;
+  TASK_FIELD_PROJECT = 25;
 }
 
 // Operations. IS / ANY_OF: one of values (LABEL IS: all of values); IS_NOT / NONE_OF: none of
@@ -578,6 +680,11 @@ message TaskFilter {
 // (archived ones instead with archived=1, MANAGE_BOARD on them). Guests: 403.
 message ListBoardsResponse {
   repeated Board boards = 1;
+  // ADR-0180: the caller's own folders in «Избранное» of the workspace (not with ?archived=1).
+  repeated BoardFavoriteFolder favorite_folders = 2;
+  // ADR-0184: the caller's own pinned projects of the workspace (not with ?archived=1): only
+  // projects of boards they see; the client drops the ones no longer in Board.projects.
+  repeated BoardProjectFavorite board_project_favorites = 3;
 }
 
 // POST /api/workspaces/{id}/boards → 201 BoardResponse (CREATE_BOARDS, ADR-0048). The creator gets a
@@ -636,6 +743,8 @@ message UpdateBoardRequest {
   // ADR-0171 (MANAGE_BOARD): «Только люди» and «Оценка и срок до начала работы».
   optional bool humans_only = 17;
   optional bool plan_required = 18;
+  // CBF-248, ADR-0182 (MANAGE_BOARD): «Показывать название задач этой доски в связях».
+  optional bool relation_titles = 19;
 }
 
 // PUT /api/boards/{id}/position (MANAGE_BOARD): the new index in the list; others shift
@@ -718,6 +827,62 @@ message UpdateBoardMilestoneRequest {
   optional int32 position = 3;
 }
 
+// ---- projects (ADR-0175) ----
+
+// GET /api/boards/{id}/projects (VIEW_BOARD): every project of the board by position, with
+// description and progress.
+message ListBoardProjectsResponse {
+  repeated BoardProject projects = 1;
+}
+
+// POST /api/boards/{id}/projects (EDIT_TASKS, ≤ 500) → 201 BoardResponse. Errors: 422 name /
+// description / leadId (a member of the workspace, not a guest) / startOn / targetOn
+// (YYYY-MM-DD, target not before start); 409 CONFLICT reason BOARD_PROJECT_LIMIT |
+// BOARD_PROJECT_EXISTS (the name, case-insensitive) | FEATURE_DISABLED.
+message CreateBoardProjectRequest {
+  string name = 1;
+  string description = 2;
+  BoardProjectStatus status = 3; // UNSPECIFIED = BACKLOG
+  string lead_id = 4;
+  string start_on = 5;
+  string target_on = 6;
+  optional int32 position = 7;
+}
+
+// PATCH /api/boards/{id}/projects/{project_id} (EDIT_TASKS) → BoardResponse. Unset fields are
+// unchanged; "" clears lead_id / start_on / target_on.
+message UpdateBoardProjectRequest {
+  optional string name = 1;
+  optional string description = 2;
+  optional BoardProjectStatus status = 3;
+  optional string lead_id = 4;
+  optional string start_on = 5;
+  optional string target_on = 6;
+  optional int32 position = 7;
+}
+
+// DELETE /api/boards/{id}/projects/{project_id} (EDIT_TASKS) → BoardResponse: its tasks stay,
+// without a project (TASK_UPDATE each).
+
+// POST /api/tasks/{id}/convert-to-project (MANAGE_BOARD on the task's board) → 201
+// ConvertTaskToProjectResponse (ADR-0175 §7): a task that stood for a project (e.g. an imported
+// project task) becomes a project of its board — name = title, description, lead = the lead
+// assignee, start_on, target_on = due_on, status by the type of the task's status unless given.
+// Every subtask (live and archived) gets project_id and loses parent_id and task_milestone_id;
+// the task itself is archived. One transaction; journal "parent" and "project" on each moved
+// subtask, no notifications. Errors: 422 the task is a subtask; 409 the task is archived,
+// BOARD_PROJECT_LIMIT, BOARD_PROJECT_EXISTS (name = a project of the board: give name).
+message ConvertTaskToProjectRequest {
+  BoardProjectStatus status = 1; // UNSPECIFIED = by the task's status type
+  string name = 2;               // "" = the task title (cut to 80 characters)
+}
+
+message ConvertTaskToProjectResponse {
+  BoardProject project = 1; // with description and progress
+  uint32 moved = 2;         // subtasks moved into the project
+  Board board = 3;
+}
+
 // ---- tasks ----
 
 // GET /api/boards/{id}/tasks?filter=<TaskFilter JSON>&archived=1&updated_after=<RFC 3339>&
@@ -754,6 +919,8 @@ message CreateTaskRequest {
   repeated string attachment_ids = 14;
   repeated string approver_ids = 15;
   uint32 approval_required = 16;
+  // A project of the board (ADR-0175); empty = none, or the parent's project for a subtask.
+  string project_id = 17;
 }
 
 // POST /api/workspaces/{id}/smart-tasks → 201 CreateSmartTaskResponse (CBF-68, ADR-0118;
@@ -812,6 +979,23 @@ message TaskResponse {
   Task parent = 4;
   Board board = 5;            // GET /api/t/{key} only
   Room room = 6;              // the task room (type TASK): GET /tasks/{id} and GET /api/t/{key}
+  // CBF-248, ADR-0182: the other sides of task.relations the caller cannot open (not in
+  // related), each only when its board has relation_titles on. Being listed here is the
+  // "no access" mark; GET /tasks/{id} and GET /api/t/{key} only. Never a parent or a subtask.
+  repeated LockedTask locked_related = 7;
+}
+
+// A task the caller cannot open, as a relation row shows it (CBF-248, ADR-0182): the key, the
+// title and what draws the status icon. Nothing else of the task ever goes with it; opening it
+// stays 404.
+message LockedTask {
+  string id = 1;
+  string key = 2;
+  string title = 3;
+  string status_name = 4;
+  BoardStatusType status_type = 5;
+  uint32 status_color = 6;
+  string status_icon = 7; // BoardStatus.icon
 }
 
 // PATCH /api/tasks/{id} → TaskResponse. Unset fields are unchanged. CREATE_TASKS may edit tasks
@@ -848,6 +1032,7 @@ message UpdateTaskRequest {
   // bot on behalf of its owner); journal "approval_override". Ignored when the gate does not
   // hold the move; never applies to a move to another board (board_id).
   bool override_approval = 18;
+  optional string project_id = 19; // ADR-0175: a project of the board; "" = none
 }
 
 // PUT /api/tasks/{id}/assignees (the full list, ≤ 10; exactly one is_lead when not empty) →
@@ -927,6 +1112,24 @@ message SetTaskSubscriptionRequest {
 message TaskActivityPage {
   repeated TaskActivityItem items = 1;
   bool has_more = 2;
+}
+
+// GET /api/tasks/{id}/status-spans (any viewer of the task): the periods the task spent in its
+// statuses, oldest first — the "created" / "status" / "moved_board" journal entries open a period
+// of their after.status_id at created_at, the next entry closes it; consecutive entries of one
+// status are one period (a no-op change, an entry merged away by ADR-0081). The last span with
+// to empty is the current status. Repeats of a status stay separate periods; the client sums them.
+message TaskStatusSpansResponse {
+  repeated TaskStatusSpan spans = 1;
+}
+
+// One status period of a task: in status_id of board_id from `from` (inclusively) to `to`
+// (exclusively); to unset = the period is still open.
+message TaskStatusSpan {
+  string board_id = 1;
+  string status_id = 2;
+  google.protobuf.Timestamp from = 3;
+  google.protobuf.Timestamp to = 4;
 }
 
 // GET /api/boards/{id}/activity?since=&until=&actor=&kind=&cursor= (MANAGE_BOARD or
@@ -1326,6 +1529,123 @@ message BoardDelete {
   bool purged = 3; // false = archived (restorable by MANAGE_BOARD)
 }
 
+// CBF-242: PUT /api/boards/{id}/favorite stars a board the caller sees (VIEW_BOARD or
+// task-scoped; otherwise 404), DELETE unstars it; both idempotent, 204. The caller's own
+// sessions get BOARD_FAVORITE_UPDATE (user channel), nobody else.
+message BoardFavoriteUpdate {
+  string workspace_id = 1;
+  // A star or unstar: the board and its new state. Empty in a layout change (ADR-0180).
+  string board_id = 2;
+  bool favorite = 3;
+  // ADR-0180: a new star's place at the end of the section root.
+  int32 position = 4;
+  // ADR-0180: a change of the layout of «Избранное» (PUT …/boards/favorites, a folder created,
+  // renamed or deleted): the caller's whole section of the workspace — every folder and every
+  // starred board they see with its folder and place. Unset for a single star or unstar.
+  BoardFavoriteLayout layout = 5;
+}
+
+// ADR-0180: the whole «Избранное» of one person in one workspace and all their folders (the
+// top-level ones too, with their own positions). A board of the workspace not listed is not starred.
+message BoardFavoriteLayout {
+  message Placement {
+    string board_id = 1;
+    string folder_id = 2; // "" = the section root
+    int32 position = 3;   // the place in its folder, or among the root items
+  }
+  repeated BoardFavoriteFolder folders = 1;
+  repeated Placement boards = 2;
+}
+
+// ADR-0180: PUT /api/workspaces/{id}/boards/favorites — my «Избранное» of the workspace: the
+// section root's items in this order, each a board or a folder with its boards in order. Every
+// board must be a live board of the workspace I see, every folder mine in this workspace
+// (otherwise 422; an item is a board or a folder, never both; no id twice). A listed board not
+// starred yet is starred there (and no longer hidden). My other favourites and folders keep their
+// star and folder and follow the listed ones in their previous order. 204; my sessions get one
+// BOARD_FAVORITE_UPDATE with the whole layout.
+message SetBoardFavoritesRequest {
+  message Item {
+    string board_id = 1;
+    string folder_id = 2;
+    repeated string board_ids = 3; // the folder's boards, in order
+  }
+  repeated Item items = 1;
+}
+
+// ADR-0180: POST /api/workspaces/{id}/boards/favorite-folders → 201 BoardFavoriteFolderResponse:
+// a new folder of mine at the end of the root of «Избранное» (≤ 50 per workspace: 409 CONFLICT,
+// reason "BOARD_FAVORITE_FOLDER_LIMIT"). board_id set: that board (a live board of the workspace
+// I see, else 422) is starred into the folder in the same request. People only (bots 403).
+// PATCH /api/workspaces/{id}/boards/favorite-folders/{fid} renames it (UpdateBoardFavoriteFolder-
+// Request → BoardFavoriteFolderResponse); DELETE removes it (204): its boards stay starred at
+// the end of the root. Not mine or another workspace: 404. Each sends BOARD_FAVORITE_UPDATE with
+// the whole layout to my sessions.
+message CreateBoardFavoriteFolderRequest {
+  string name = 1;
+  string board_id = 2;
+  // A group of the column next to the categories (last among my top-level folders); board_id is
+  // then placed into it instead of being starred.
+  bool top_level = 3;
+}
+
+// ADR-0180: PUT /api/workspaces/{id}/boards/placements — where I put boards in my own column, one
+// request per drop: each listed board (a live board of the workspace I see) goes to the given
+// category of the workspace, top-level folder of mine or neither, at the given place; listed
+// top-level folders of mine get the given place. `reset_to_shared` first drops all my placements of the
+// workspace («Сбросить к общему виду»). Unlisted boards are unchanged; 422 on anything else.
+// 204; my sessions get BOARD_PLACEMENT_UPDATE (and BOARD_FAVORITE_UPDATE when folders moved).
+message SetBoardPlacementsRequest {
+  message FolderPosition {
+    string folder_id = 1;
+    int32 position = 2;
+  }
+  repeated BoardPlacement boards = 1;
+  repeated FolderPosition folders = 2;
+  bool reset_to_shared = 3;
+}
+
+// ADR-0180: all my placements in the workspace's column after a change (only boards I see);
+// boards not listed follow the shared layout. To my own sessions only.
+message BoardPlacementUpdate {
+  string workspace_id = 1;
+  repeated BoardPlacement placements = 2;
+}
+
+message UpdateBoardFavoriteFolderRequest {
+  string name = 1;
+}
+
+message BoardFavoriteFolderResponse {
+  BoardFavoriteFolder folder = 1;
+}
+
+// ADR-0180: PUT /api/boards/{id}/hidden hides a board the caller sees from their own sidebar
+// (VIEW_BOARD or task-scoped; otherwise 404), DELETE shows it again; both idempotent, 204.
+// Hiding unstars the board, starring unhides it. The caller's own sessions get
+// BOARD_HIDDEN_UPDATE (user channel), nobody else.
+message BoardHiddenUpdate {
+  string workspace_id = 1;
+  string board_id = 2;
+  bool hidden = 3;
+}
+
+// ADR-0184: PUT /api/workspaces/{id}/boards/project-favorites — my order of the pinned projects
+// of the workspace in one request: the listed projects (of live boards of the workspace I see)
+// stand in this order, a not yet pinned one is pinned there; my other pins of the workspace keep
+// theirs and follow the listed ones. 422 on a project I cannot see, of another workspace, or
+// listed twice. 204; my sessions get one BOARD_PROJECT_FAVORITE_UPDATE with the whole list.
+message SetBoardProjectFavoritesRequest {
+  repeated string project_ids = 1;
+}
+
+// ADR-0184: all my pinned projects of a workspace after a change (only projects of boards I
+// see), my order. To my own sessions only, on the user channel; nobody else ever sees it.
+message BoardProjectFavoriteUpdate {
+  string workspace_id = 1;
+  repeated BoardProjectFavorite favorites = 2;
+}
+
 message TaskCreate {
   Task task = 1;
 }
@@ -1386,9 +1706,22 @@ message TaskNoticeEntry {
   string task_title = 6;
   TaskNotice notice = 7;
   google.protobuf.Timestamp created_at = 8;
+  // The caller has not opened the task since this notice (ADR-0176): the task is unread for
+  // them (task_subscribers notified after seen) and was seen before the notice. Opening the
+  // task reads all of its notices; a notice without a subscription row is read.
+  bool unread = 9;
+  string board_name = 10;
+  // When the caller last opened the task (task_subscribers.opened_at, CBF-223); unset = never.
+  // Filled by recent-tasks only. Set by opening the task (PUT /api/tasks/{id}/read), not by
+  // «Прочитать всё» (POST /api/me/inbox/read), which only reads.
+  google.protobuf.Timestamp opened_at = 11;
+  // The task's due date now, "YYYY-MM-DD", empty = none (the «по сроку» order of «Недавние»);
+  // not the reminder date inside notice.
+  string task_due_on = 12;
 }
 
-// GET /api/me/task-notices?before=<id>&limit= — newest first. A page scans limit rows of the
+// GET /api/me/task-notices?before=<id>&limit=&unread=1 — newest first (unread=1: only the unread
+// ones, ADR-0176). A page scans limit rows of the
 // history and lists those of tasks the caller sees now, so it may hold fewer entries (even none)
 // while has_more: the next page is before=next_before, not the last entry's id.
 // GET /api/workspaces/{id}/recent-tasks (CBF-179, «Недавние» in «Мои задачи»): the same entries,
@@ -1412,6 +1745,16 @@ message InboxDismiss {
   repeated string message_ids = 1; // chat mentions: the message ids
   repeated string notice_ids = 2;  // task notices: TaskNoticeEntry.id
   repeated string task_ids = 3;    // «Недавние» rows: the task ids
+}
+
+// «Прочитать всё» of the task inbox (ADR-0176). Body of POST /api/me/inbox/read: the caller's
+// unread tasks among task_ids (up to 100), or all of them with all (up to 1000 a call, closed
+// and archived ones too), become read (task_subscribers.seen_at = now(); only the caller's own
+// rows, unknown or foreign ids are ignored). The response and the INBOX_READ event to the
+// caller's own sessions carry the task ids that were unread (all is then false).
+message InboxRead {
+  repeated string task_ids = 1;
+  bool all = 2;
 }
 
 enum TaskNoticeKind {

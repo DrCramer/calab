@@ -78,10 +78,22 @@ type args struct {
 	Emoji      string   `json:"emoji"`
 	Item       string   `json:"item"`
 	Items      []string `json:"items"`
-	Checklist  string   `json:"checklist"`
-	Related    string   `json:"related"`
-	Decision   string   `json:"decision"`
-	Reason     string   `json:"reason"`
+	// inbox: task notices (ADR-0176)
+	Unread      bool     `json:"unread"`
+	TasksBefore string   `json:"tasks_before"`
+	Read        []string `json:"read"`
+	Checklist   string   `json:"checklist"`
+	Related     string   `json:"related"`
+	Decision    string   `json:"decision"`
+	Reason      string   `json:"reason"`
+	// open_link (CBF-196)
+	URL string `json:"url"`
+	// conversation: a recorded conversation (ADR-0181 addendum)
+	Conversation string `json:"conversation"`
+	// ADR-0175: board projects (create_task, update_task, list_tasks; the project tool)
+	Project *string `json:"project"`
+	Name    string  `json:"name"`
+	Target  *string `json:"target"`
 }
 
 type tool struct {
@@ -121,7 +133,7 @@ var toolDefs = []tool{
 		"workspace": str("workspace id; default all"),
 		"limit":     map[string]any{"type": "integer", "description": "per kind, 1-20, default 10"},
 	})), find},
-	{def("read", "Read a task (with its board's statuses, labels, checklists, files, Git links, releases, approval, links), a room's recent messages (members=true: who is in it) or a person's profile. Give task, room or person.", schema(nil, map[string]any{
+	{def("read", "Read a task (with its board's statuses, labels, checklists, files, Git links, releases, approval, links), a room's recent messages (members=true: who is in it) or a person's profile. Give task, room or person. A task's answer has its url (web) and app_url (calab://) links.", schema(nil, map[string]any{
 		"task":      taskArg,
 		"workspace": wsArg,
 		"room":      str("room id (a task's comments: its room)"),
@@ -132,12 +144,13 @@ var toolDefs = []tool{
 		"before":    str("message id: older history"),
 		"full":      map[string]any{"type": "boolean", "description": "the full API object"},
 	})), read},
-	{def("create_task", "Create a task on a board, or a subtask of parent (on its board).", schema([]string{"title"}, map[string]any{
+	{def("create_task", "Create a task on a board, or a subtask of parent (on its board). Answers the task's url (web) and app_url (calab://).", schema([]string{"title"}, map[string]any{
 		"board":       str("board id or key (DEV); may be omitted with parent"),
 		"parent":      str("parent task id or key: a subtask; boards of people take only subtasks from agents"),
 		"title":       str("1-200 chars"),
 		"description": str("markdown"),
 		"status":      str("status name or id; default the board's"),
+		"project":     str("project name or id; a subtask: its parent's"),
 	})), createTask},
 	{def("comment_task", "Comment on a task; files: ids from upload_attachment (all attach or nothing is posted).", schema([]string{"task"}, map[string]any{
 		"task":      taskArg,
@@ -166,6 +179,7 @@ var toolDefs = []tool{
 		"status":    str("status names or ids, comma-separated"),
 		"assignee":  str("me, a user id, a name or a nickname"),
 		"labels":    strs("label names (any of them)"),
+		"project":   str("project name or id; none = without"),
 		"state":     map[string]any{"type": "string", "enum": []string{"open", "done", "all"}, "description": "default open"},
 		"sort":      str("default newest update first (relevance with q); updated|created|key|priority|due, -x = descending"),
 		"mine":      map[string]any{"type": "boolean", "description": "assignee me; no board/workspace: my open tasks everywhere, other filters ignored"},
@@ -185,6 +199,7 @@ var toolDefs = []tool{
 		"labels":        strs("label names: the whole set"),
 		"add_labels":    strs("label names to add"),
 		"remove_labels": strs("label names to remove"),
+		"project":       str("project name or id, empty = none"),
 	})), updateTask},
 	{def("assign", "Set who works on a task: add (default), remove or replace assignees; one is the lead.", schema([]string{"task", "users"}, map[string]any{
 		"task":      taskArg,
@@ -242,10 +257,13 @@ var toolDefs = []tool{
 		"scope":       map[string]any{"type": "string", "enum": []string{"this", "following", "all"}, "description": "with occurrence, default this"},
 		"text":        str("comment: markdown"),
 	})), eventTool},
-	{def("inbox", "What was written to me: unread DMs and messages mentioning me, newest first.", schema(nil, map[string]any{
-		"workspace": str("mentions of one workspace"),
-		"limit":     map[string]any{"type": "integer", "description": "1-50, default 20"},
-		"before":    str("message id: older mentions"),
+	{def("inbox", "My inbox, newest first: unread DMs, mentions, task notices. read= marks tasks read.", schema(nil, map[string]any{
+		"workspace":    str("mentions of one workspace"),
+		"limit":        map[string]any{"type": "integer", "description": "1-50, default 20"},
+		"before":       str("message id: older mentions"),
+		"tasks_before": str("tasks_next: older tasks"),
+		"unread":       map[string]any{"type": "boolean", "description": "unread tasks only"},
+		"read":         strs("task ids/keys or [\"all\"]"),
 	})), inbox},
 	{def("react", "Add or remove my reaction to a message.", schema([]string{"message", "emoji"}, map[string]any{
 		"message": str("message id"),
@@ -273,6 +291,40 @@ var toolDefs = []tool{
 		"decision":  map[string]any{"type": "string", "enum": []string{"approve", "reject", "withdraw"}},
 		"reason":    str("required to reject, up to 500 chars"),
 	})), approve},
+	// ADR-0175: board projects.
+	{def("project", "Board projects (groups of tasks): list with progress, create, update; convert: a task with subtasks becomes a project.", schema(nil, map[string]any{
+		"action":      map[string]any{"type": "string", "enum": []string{"list", "create", "update", "convert"}, "description": "default list"},
+		"board":       str("board id or key"),
+		"project":     str("update: name or id"),
+		"task":        str("convert: task id or key"),
+		"name":        str("convert: default the title"),
+		"description": str("markdown"),
+		"status":      map[string]any{"type": "string", "enum": []string{"backlog", "planned", "in_progress", "completed", "cancelled"}},
+		"lead":        str("a person; none = no lead"),
+		"start":       str("YYYY-MM-DD"),
+		"target":      str("YYYY-MM-DD"),
+	})), projectTool},
+	// CBF-196: a Calab link met in a task, comment or page.
+	{def("open_link", "Open a Calab link: wiki page (Markdown, subpages, its Calab links), task, message, Disk file or folder.", schema([]string{"url"}, map[string]any{
+		"url":      str("whole link: …/wiki/<id>, /t/KEY-1, /m/<room>/<msg>, /disk/<id>"),
+		"full":     map[string]any{"type": "boolean", "description": "wiki: all text (else 50000 chars); task: API object"},
+		"comments": map[string]any{"type": "integer", "description": "task: latest comments, 1-50"},
+	})), openLink},
+	// ADR-0181 addendum (2026-12-07): the archive of recorded voice conversations, read-only;
+	// only when the person allowed this agent «conversations» in Calab.
+	{def("conversations", "My recorded voice-room conversations in a period, newest first: room, time, people, the summary's first line. Needs the person's «conversations» permission for this agent.", schema(nil, map[string]any{
+		"from":      str("ISO 8601, default 7 days ago"),
+		"to":        str("default end of today"),
+		"room":      str("voice room id or name"),
+		"workspace": str("workspace id"),
+		"limit":     map[string]any{"type": "integer", "description": "1-20, default 10"},
+		"cursor":    str("next page"),
+	})), listConversations},
+	{def("conversation", "A recorded conversation: summary and remarks (time, who, text) that I may read.", schema([]string{"conversation"}, map[string]any{
+		"conversation": str("conversation id"),
+		"limit":        map[string]any{"type": "integer", "description": "remarks, 1-1000, default 300"},
+		"cursor":       str("next remarks"),
+	})), readConversation},
 }
 
 var (
@@ -491,14 +543,15 @@ func read(ctx context.Context, c *api, a args) (any, error) {
 			"id": t.GetId(), "key": t.GetKey(), "title": t.GetTitle(), "description": t.GetDescription(),
 			"status": statusName(board, t.GetStatusId()), "statuses": statuses,
 			"priority": enum(t.GetPriority().String(), "TASK_PRIORITY_"), "assignees": assignees, "lead": lead,
-			"labels": labelNames(board, t.GetLabelIds()),
-			"start":  t.GetStartOn(), "due": t.GetDueOn(), "board": compact(map[string]any{"id": board.GetId(), "key": board.GetKey(), "name": board.GetName()}),
+			"labels": labelNames(board, t.GetLabelIds()), "project": projectName(board, t.GetProjectId()),
+			"start": t.GetStartOn(), "due": t.GetDueOn(), "board": compact(map[string]any{"id": board.GetId(), "key": board.GetKey(), "name": board.GetName()}),
 			"workspace": t.GetWorkspaceId(), "room": t.GetRoomId(), "comments": t.GetCommentCount(), "subtasks": subs,
 			"created_by": t.GetCreatedBy(), "updated": ts(t.GetUpdatedAt()),
 			"git": gitLinks(t), "releases": releases(t), // ADR-0156
 			"files": fileList(t.GetAttachments()), "checklists": checklists(t), // CBF-182
 			"approval": approvalInfo(t), "links": taskLinks(tr), // CBF-188
 		}
+		taskURLs(out, c, t.GetKey()) // CBF-233: the shareable https link and the calab:// deep link
 		if p := tr.GetParent(); p != nil {
 			out["parent"] = compact(map[string]any{"id": p.GetId(), "key": p.GetKey(), "title": p.GetTitle()})
 		}
@@ -695,13 +748,19 @@ func createTask(ctx context.Context, c *api, a args) (any, error) {
 		}
 	}
 	var board *v1.Board
-	if _, err := uuid.Parse(boardID); a.Status != "" || err != nil { // a status by name, or a board by key (ADR-0156)
+	project := strings.TrimSpace(deref(a.Project))
+	if _, err := uuid.Parse(boardID); a.Status != "" || project != "" || err != nil { // a status or project by name, or a board by key (ADR-0156)
 		b, err := resolveBoard(ctx, c, boardID, a.Workspace)
 		if err != nil {
 			return nil, err
 		}
 		if a.Status != "" {
 			if req.StatusId, err = statusID(b, a.Status); err != nil {
+				return nil, err
+			}
+		}
+		if project != "" { // ADR-0175
+			if req.ProjectId, err = projectID(b, project); err != nil {
 				return nil, err
 			}
 		}
@@ -713,10 +772,24 @@ func createTask(ctx context.Context, c *api, a args) (any, error) {
 	}
 	t := tr.GetTask()
 	out := where(map[string]any{"id": t.GetId(), "key": t.GetKey(), "room": t.GetRoomId()}, t, board)
+	taskURLs(out, c, t.GetKey())
 	if board != nil {
 		out["status"] = statusName(board, t.GetStatusId())
+		out["project"] = projectName(board, t.GetProjectId())
+		out = compact(out)
 	}
 	return out, nil
+}
+
+// taskURLs adds the task's two addresses (CBF-233): `url`, the shareable https link on this
+// deployment's app origin, and `app_url`, the `calab://` deep link that opens the desktop app
+// right at the task. Agents paste these into chats and terminals — a bare key would make the
+// person go search for the task themselves.
+func taskURLs(out map[string]any, c *api, key string) {
+	if o := c.m.origin(c.outer); o != "" {
+		out["url"] = o + "/t/" + key
+	}
+	out["app_url"] = "calab://t/" + key
 }
 
 // where adds to a write tool's answer the workspace and board the write landed in (ADR-0156):

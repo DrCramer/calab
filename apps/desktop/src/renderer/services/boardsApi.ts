@@ -4,6 +4,11 @@ import {
   BoardWebhookPingResponseSchema,
   BoardWebhookResponseSchema,
   ConvertChecklistItemResponseSchema,
+  ConvertTaskToProjectRequestSchema,
+  ConvertTaskToProjectResponseSchema,
+  CreateBoardProjectRequestSchema,
+  ListBoardProjectsResponseSchema,
+  UpdateBoardProjectRequestSchema,
   CreateTaskMilestoneRequestSchema,
   TaskMilestoneResponseSchema,
   UpdateTaskMilestoneRequestSchema,
@@ -12,6 +17,12 @@ import {
   CreateTaskChecklistRequestSchema,
   ListBoardCategoriesResponseSchema,
   SetBoardOrderRequestSchema,
+  SetBoardFavoritesRequestSchema,
+  SetBoardPlacementsRequestSchema,
+  SetBoardProjectFavoritesRequestSchema,
+  BoardFavoriteFolderResponseSchema,
+  CreateBoardFavoriteFolderRequestSchema,
+  UpdateBoardFavoriteFolderRequestSchema,
   SetBoardOrderResponseSchema,
   SetBoardWebhookRequestSchema,
   TaskChecklistResponseSchema,
@@ -48,6 +59,7 @@ import {
   TaskActivityPageSchema,
   TaskApprovalRequestSchema,
   TaskFilterSchema,
+  TaskStatusSpansResponseSchema,
   TaskResponseSchema,
   TaskMentionAccessResponseSchema,
   UpdateBoardLabelRequestSchema,
@@ -97,6 +109,29 @@ export const boardsApi = {
   takeOver: (boardId: string) => call('POST', `/api/boards/${boardId}/take-over`, BoardResponseSchema),
   /** Back from the archive (MANAGE_BOARD). */
   restore: (boardId: string) => call('POST', `/api/boards/${boardId}/restore`, BoardResponseSchema),
+  /** The caller's own star (CBF-242): PUT stars, DELETE unstars; idempotent, 204. */
+  favorite: (boardId: string, on: boolean) => callEmpty(on ? 'PUT' : 'DELETE', `/api/boards/${boardId}/favorite`),
+  /** My whole «Избранное» of a workspace (ADR-0180): root items in order, each a board or a folder with its boards; 204. */
+  favoriteLayout: (workspaceId: string, items: Array<{ boardId: string } | { folderId: string; boardIds: string[] }>) =>
+    callEmpty('PUT', `/api/workspaces/${workspaceId}/boards/favorites`, body(SetBoardFavoritesRequestSchema, { items })),
+  /** My folders in «Избранное» (ADR-0180): `boardId` — star that board into the new folder. */
+  favoriteFolders: {
+    create: (workspaceId: string, name: string, boardId = '', topLevel = false) =>
+      call('POST', `/api/workspaces/${workspaceId}/boards/favorite-folders`, BoardFavoriteFolderResponseSchema, body(CreateBoardFavoriteFolderRequestSchema, { name, boardId, topLevel })),
+    rename: (workspaceId: string, folderId: string, name: string) =>
+      call('PATCH', `/api/workspaces/${workspaceId}/boards/favorite-folders/${folderId}`, BoardFavoriteFolderResponseSchema, body(UpdateBoardFavoriteFolderRequestSchema, { name })),
+    remove: (workspaceId: string, folderId: string) => callEmpty('DELETE', `/api/workspaces/${workspaceId}/boards/favorite-folders/${folderId}`),
+  },
+  /** Where I put boards in my own column (ADR-0180): one drop, top-level folder places, or «Сбросить к общему виду»; 204. */
+  placements: (workspaceId: string, init: MessageInitShape<typeof SetBoardPlacementsRequestSchema>) =>
+    callEmpty('PUT', `/api/workspaces/${workspaceId}/boards/placements`, body(SetBoardPlacementsRequestSchema, init)),
+  /** Hide a board from my sidebar or show it again (ADR-0180); idempotent, 204. */
+  hidden: (boardId: string, on: boolean) => callEmpty(on ? 'PUT' : 'DELETE', `/api/boards/${boardId}/hidden`),
+  /** My own pin of a board project (ADR-0184): PUT pins, DELETE unpins; idempotent, 204. */
+  projectFavorite: (boardId: string, projectId: string, on: boolean) => callEmpty(on ? 'PUT' : 'DELETE', `/api/boards/${boardId}/projects/${projectId}/favorite`),
+  /** My whole order of the pinned projects of a workspace (ADR-0184); 204. */
+  projectFavoriteOrder: (workspaceId: string, projectIds: readonly string[]) =>
+    callEmpty('PUT', `/api/workspaces/${workspaceId}/boards/project-favorites`, body(SetBoardProjectFavoritesRequestSchema, { projectIds: [...projectIds] })),
   /** `categoryId` set: into that category ('' = none) at `position` there (ADR-0058 §1). */
   move: (boardId: string, position: number, categoryId?: string) =>
     call('PUT', `/api/boards/${boardId}/position`, BoardResponseSchema, body(SetBoardPositionRequestSchema, { position, ...(categoryId !== undefined ? { categoryId } : {}) })),
@@ -149,6 +184,21 @@ export const boardsApi = {
       call('PATCH', `/api/boards/${boardId}/milestones/${milestoneId}`, BoardResponseSchema, body(UpdateBoardMilestoneRequestSchema, init)),
     remove: (boardId: string, milestoneId: string) => callEmpty('DELETE', `/api/boards/${boardId}/milestones/${milestoneId}`),
   },
+  /**
+   * Projects of a board (ADR-0175). `list` (VIEW_BOARD) carries description and progress; the
+   * writes (EDIT_TASKS) answer the board, whose `projects` have neither.
+   */
+  projects: {
+    list: (boardId: string, signal?: AbortSignal) => call('GET', `/api/boards/${boardId}/projects`, ListBoardProjectsResponseSchema, undefined, signal),
+    /** 409 BOARD_PROJECT_LIMIT (500) / BOARD_PROJECT_EXISTS (the name) / FEATURE_DISABLED. */
+    create: (boardId: string, init: MessageInitShape<typeof CreateBoardProjectRequestSchema>) =>
+      call('POST', `/api/boards/${boardId}/projects`, BoardResponseSchema, body(CreateBoardProjectRequestSchema, init)),
+    /** Unset fields stay; "" clears leadId / startOn / targetOn. */
+    update: (boardId: string, projectId: string, init: MessageInitShape<typeof UpdateBoardProjectRequestSchema>) =>
+      call('PATCH', `/api/boards/${boardId}/projects/${projectId}`, BoardResponseSchema, body(UpdateBoardProjectRequestSchema, init)),
+    /** Its tasks stay without a project. */
+    remove: (boardId: string, projectId: string) => call('DELETE', `/api/boards/${boardId}/projects/${projectId}`, BoardResponseSchema),
+  },
   /** Saved task searches of the caller in a workspace (ADR-0139): the left panel's named filters. */
   savedSearches: {
     list: (workspaceId: string) => call('GET', `/api/workspaces/${workspaceId}/task-searches`, ListSavedTaskSearchesResponseSchema),
@@ -186,6 +236,9 @@ export const boardsApi = {
     update: (taskId: string, init: MessageInitShape<typeof UpdateTaskRequestSchema>) =>
       call('PATCH', `/api/tasks/${taskId}`, TaskResponseSchema, body(UpdateTaskRequestSchema, init)),
     archive: (taskId: string) => call('POST', `/api/tasks/${taskId}/archive`, TaskResponseSchema),
+    /** ADR-0175 §7 (MANAGE_BOARD): the task becomes a project of its board, its subtasks move into it, it is archived. */
+    convertToProject: (taskId: string, init: MessageInitShape<typeof ConvertTaskToProjectRequestSchema> = {}) =>
+      call('POST', `/api/tasks/${taskId}/convert-to-project`, ConvertTaskToProjectResponseSchema, body(ConvertTaskToProjectRequestSchema, init)),
     restore: (taskId: string) => call('POST', `/api/tasks/${taskId}/restore`, TaskResponseSchema),
     /** The full list; exactly one lead when not empty. */
     setAssignees: (taskId: string, assignees: AssigneeInit[]) =>
@@ -221,6 +274,8 @@ export const boardsApi = {
     /** only (ADR-0091 §3): `journal` — journal entries only, `comments` — messages only; a server without it sends both. */
     activity: (taskId: string, p: { before?: string; limit?: number; only?: 'journal' | 'comments' } = {}, signal?: AbortSignal) =>
       call('GET', `/api/tasks/${taskId}/activity${qs({ before: p.before, limit: p.limit, only: p.only })}`, TaskActivityPageSchema, undefined, signal),
+    /** The periods in each status, oldest first (to empty = the open one); the «время в статусе» tooltip. */
+    statusSpans: (taskId: string, signal?: AbortSignal) => call('GET', `/api/tasks/${taskId}/status-spans`, TaskStatusSpansResponseSchema, undefined, signal),
     /** Live tasks of every board the caller sees, by key and words (the relation picker); `state` — completion (server default all). */
     search: (workspaceId: string, q: string, p: { state?: Completion; limit?: number } = {}, signal?: AbortSignal) =>
       call('GET', `/api/workspaces/${workspaceId}/tasks/search${qs({ q, state: p.state, limit: p.limit })}`, SearchTasksResponseSchema, undefined, signal),

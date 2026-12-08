@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -115,21 +116,11 @@ func (s *Service) convert(w http.ResponseWriter, r *http.Request, ws uuid.UUID, 
 	dst, _ := formatByExt(src.ConvertTo)
 	ctx, cancel := context.WithTimeout(r.Context(), ConvertTimeout)
 	defer cancel()
-	fileURL, err := s.runConvert(ctx, src, dst, fileID, name, s.cfg.APIURL+"/api/office/file/"+tok)
+	body, err := s.converted(ctx, src, dst, fileID, name, tok)
 	if err != nil {
-		slog.WarnContext(ctx, "office: convert", "file", fileID, "err", err)
-		return httpx.Coded(http.StatusBadGateway, v1.ErrorCode_ERROR_CODE_INTERNAL, "the document server could not convert the file")
+		return err
 	}
-	body, err := s.fetch(ctx, fileURL)
-	if err != nil {
-		slog.WarnContext(ctx, "office: convert fetch", "file", fileID, "err", err)
-		return httpx.Coded(http.StatusBadGateway, v1.ErrorCode_ERROR_CODE_INTERNAL, "the document server could not convert the file")
-	}
-	if err := dst.Check(body); err != nil {
-		return httpx.Coded(http.StatusBadGateway, v1.ErrorCode_ERROR_CODE_INTERNAL, "the converted file is not "+dst.Ext)
-	}
-	newName := strings.TrimSuffix(name, name[len(name)-len(src.Ext)-1:]) + "." + dst.Ext
-	item, err := s.store.AddFile(r, ws, parent, newName, dst, body)
+	item, err := s.store.AddFile(r, ws, parent, renamed(name, src, dst), dst, body)
 	if err != nil {
 		return err
 	}
@@ -137,6 +128,41 @@ func (s *Service) convert(w http.ResponseWriter, r *http.Request, ws uuid.UUID, 
 	httpx.Write(w, http.StatusCreated, &v1.DiskItemResponse{Item: item})
 	return nil
 }
+
+// converted runs the conversion of the file at our URL token tok on the Document Server and
+// returns the result, checked as dst (502 when it fails or is not a dst file).
+func (s *Service) converted(ctx context.Context, src, dst Format, fileID uuid.UUID, name, tok string) ([]byte, error) {
+	fileURL, err := s.runConvert(ctx, src, dst, fileID, name, s.cfg.APIURL+"/api/office/file/"+tok)
+	if err != nil {
+		slog.WarnContext(ctx, "office: convert", "file", fileID, "err", err)
+		return nil, httpx.Coded(http.StatusBadGateway, v1.ErrorCode_ERROR_CODE_INTERNAL, "the document server could not convert the file")
+	}
+	body, err := s.fetch(ctx, fileURL)
+	if err != nil {
+		slog.WarnContext(ctx, "office: convert fetch", "file", fileID, "err", err)
+		return nil, httpx.Coded(http.StatusBadGateway, v1.ErrorCode_ERROR_CODE_INTERNAL, "the document server could not convert the file")
+	}
+	if err := dst.Check(body); err != nil {
+		return nil, httpx.Coded(http.StatusBadGateway, v1.ErrorCode_ERROR_CODE_INTERNAL, "the converted file is not "+dst.Ext)
+	}
+	return body, nil
+}
+
+// renamed is name with src's extension replaced by dst's («Отпуска.XLS» → «Отпуска.xlsx»).
+func renamed(name string, src, dst Format) string {
+	base := strings.TrimSuffix(name, name[len(name)-len(src.Ext)-1:])
+	ext := "." + dst.Ext
+	// disk_items.name allows 255 characters (runes): a longer extension must not push a
+	// name at the limit over it, so the base gives way, never the extension.
+	for utf8.RuneCountInString(base)+utf8.RuneCountInString(ext) > maxNameRunes && base != "" {
+		_, size := utf8.DecodeLastRuneInString(base)
+		base = base[:len(base)-size]
+	}
+	return base + ext
+}
+
+// maxNameRunes is the disk item name limit (CHECK char_length(name) BETWEEN 1 AND 255).
+const maxNameRunes = 255
 
 // runConvert asks the conversion service (POST {internal}/converter, async, polled with the
 // same key) and returns the URL of the result.

@@ -64,6 +64,8 @@ const (
 	// scopeDiskItem); ?file= is an attachment, checked like scopeFile reads (files.CanRead in the
 	// handler under this exact policy context).
 	scopeOffice
+	// scopeConversation: /api/conversations/{id} (ADR-0181), the conversation's workspace.
+	scopeConversation
 )
 
 // billingRecoveryRoutes: workspace routes besides scopeBilling the owner (and a BILLING_TOPUP /
@@ -139,8 +141,12 @@ var identityRoutes = map[string]identityScope{
 	"DELETE /api/me/oauth-grants/{grant}":                                               scopePublic,
 	"/api/":                                                                             scopePublic,
 	"DELETE /api/boards/{id}":                                                           scopeBoard,
+	"DELETE /api/boards/{id}/favorite":                                                  scopeBoard,
+	"DELETE /api/boards/{id}/hidden":                                                    scopeBoard,
 	"DELETE /api/boards/{id}/labels/{sid}":                                              scopeBoard,
 	"DELETE /api/boards/{id}/milestones/{sid}":                                          scopeBoard,
+	"DELETE /api/boards/{id}/projects/{sid}":                                            scopeBoard,
+	"DELETE /api/boards/{id}/projects/{sid}/favorite":                                   scopeBoard,
 	"DELETE /api/boards/{id}/statuses/{sid}":                                            scopeBoard,
 	"DELETE /api/boards/{id}/views/{sid}":                                               scopeBoard,
 	"DELETE /api/bots/me/webhook":                                                       scopeMachine,
@@ -151,6 +157,7 @@ var identityRoutes = map[string]identityScope{
 	"DELETE /api/me/caldav":                                                             scopeGlobal,
 	"DELETE /api/me/external-events":                                                    scopeGlobal,
 	"DELETE /api/me/sessions/{id}":                                                      scopeGlobal,
+	"PATCH /api/me/sessions/{id}":                                                       scopeGlobal, // the `conversations` scope of an MCP connection (ADR-0181 addendum)
 	"DELETE /api/me/sticker-packs/{id}":                                                 scopeGlobal,
 	"DELETE /api/messages/{id}":                                                         scopeMessage,
 	"DELETE /api/messages/{id}/pin":                                                     scopeMessage,
@@ -170,6 +177,7 @@ var identityRoutes = map[string]identityScope{
 	"DELETE /api/workspaces/{id}":                                                       scopeWorkspace,
 	"DELETE /api/workspaces/{id}/backgrounds/{bgId}":                                    scopeWorkspace,
 	"DELETE /api/workspaces/{id}/badges/{badgeId}":                                      scopeWorkspace,
+	"DELETE /api/workspaces/{id}/departments/{departmentId}":                            scopeWorkspace,
 	"DELETE /api/workspaces/{id}/bans/{userId}":                                         scopeWorkspace,
 	"PATCH /api/workspaces/{id}/bots/{botId}":                                           scopeWorkspace, // ADR-0106
 	"DELETE /api/workspaces/{id}/bots/{botId}":                                          scopeWorkspace,
@@ -209,6 +217,7 @@ var identityRoutes = map[string]identityScope{
 	"GET /api/boards/{id}/permissions":                                    scopeBoard,
 	"GET /api/boards/{id}/tasks":                                          scopeBoard,
 	"GET /api/boards/{id}/views":                                          scopeBoard,
+	"GET /api/boards/{id}/projects":                                       scopeBoard,
 	"GET /api/bots/me":                                                    scopeMachine,
 	"GET /api/bots/me/webhook":                                            scopeMachine,
 	"GET /api/bots/{ref}":                                                 scopeGlobal,
@@ -247,6 +256,7 @@ var identityRoutes = map[string]identityScope{
 	"GET /api/t/{key}":                                                    scopeAggregate,
 	"GET /api/tasks/{id}":                                                 scopeTask,
 	"GET /api/tasks/{id}/activity":                                        scopeTask,
+	"GET /api/tasks/{id}/status-spans":                                    scopeTask,
 	"GET /api/tasks/{id}/mention-access":                                  scopeTask,
 	"GET /api/unfurl":                                                     scopeGlobal,
 	"GET /api/unfurl/image":                                               scopeGlobal,
@@ -258,6 +268,7 @@ var identityRoutes = map[string]identityScope{
 	"GET /api/workspaces/{id}/apps":                                       scopeWorkspace,
 	"GET /api/workspaces/{id}/backgrounds":                                scopeWorkspace,
 	"GET /api/workspaces/{id}/badges":                                     scopeWorkspace,
+	"GET /api/workspaces/{id}/departments":                                scopeWorkspace,
 	"GET /api/workspaces/{id}/bans":                                       scopeWorkspace,
 	"GET /api/workspaces/{id}/birthdays":                                  scopeWorkspace,
 	"GET /api/workspaces/{id}/boards":                                     scopeWorkspace,
@@ -296,6 +307,7 @@ var identityRoutes = map[string]identityScope{
 	"PATCH /api/boards/{id}":                                              scopeBoard,
 	"PATCH /api/boards/{id}/labels/{sid}":                                 scopeBoard,
 	"PATCH /api/boards/{id}/milestones/{sid}":                             scopeBoard,
+	"PATCH /api/boards/{id}/projects/{sid}":                               scopeBoard,
 	"PATCH /api/boards/{id}/statuses/{sid}":                               scopeBoard,
 	"PATCH /api/boards/{id}/views/{sid}":                                  scopeBoard,
 	"PATCH /api/bots/me":                                                  scopeMachine,
@@ -324,6 +336,7 @@ var identityRoutes = map[string]identityScope{
 	"PATCH /api/workspaces/{id}":                                          scopeWorkspace,
 	"PATCH /api/workspaces/{id}/backgrounds/{bgId}":                       scopeWorkspace,
 	"PATCH /api/workspaces/{id}/badges/{badgeId}":                         scopeWorkspace,
+	"PATCH /api/workspaces/{id}/departments/{departmentId}":               scopeWorkspace,
 	"PATCH /api/workspaces/{id}/members/{userId}":                         scopeWorkspace,
 	"PATCH /api/workspaces/{id}/members/{userId}/birthday":                scopeWorkspace,
 	"PATCH /api/workspaces/{id}/roles/{roleId}":                           scopeWorkspace,
@@ -339,6 +352,7 @@ var identityRoutes = map[string]identityScope{
 	"POST /api/boards/{id}/files":                                         scopeBoard,
 	"POST /api/boards/{id}/labels":                                        scopeBoard,
 	"POST /api/boards/{id}/milestones":                                    scopeBoard,
+	"POST /api/boards/{id}/projects":                                      scopeBoard,
 	"POST /api/boards/{id}/restore":                                       scopeBoard,
 	"POST /api/boards/{id}/statuses":                                      scopeBoard,
 	"POST /api/boards/{id}/tasks":                                         scopeBoard,
@@ -394,15 +408,20 @@ var identityRoutes = map[string]identityScope{
 	"GET /api/internal/ivr-agent":                                         scopePublic,
 	"GET /api/internal/ivr-agent/files/{id}":                              scopePublic,
 	"GET /api/internal/sipreg-agent":                                      scopePublic,
+	"GET /api/internal/recorder-agent":                                    scopePublic, // ADR-0181: RECORDER_AGENT_TOKEN
+	"PUT /api/internal/recorder/phrases/{id}":                             scopePublic, // ADR-0181: RECORDER_AGENT_TOKEN
+	"POST /api/internal/recorder/speech/{id}":                             scopePublic, // ADR-0181 addendum 2026-12-08: RECORDER_AGENT_TOKEN
 	"POST /api/rtc/webhook":                                               scopePublic,
 	"POST /api/sticker-packs/{id}/stickers":                               scopePack,
 	"POST /api/tasks/{id}/approval":                                       scopeTask,
 	"POST /api/tasks/{id}/archive":                                        scopeTask,
 	"POST /api/tasks/{id}/restore":                                        scopeTask,
+	"POST /api/tasks/{id}/convert-to-project":                             scopeTask,
 	"POST /api/workspaces":                                                scopeGlobal,
 	"POST /api/workspaces/{id}/apps":                                      scopeWorkspace,
 	"POST /api/workspaces/{id}/backgrounds":                               scopeWorkspace,
 	"POST /api/workspaces/{id}/badges":                                    scopeWorkspace,
+	"POST /api/workspaces/{id}/departments":                               scopeWorkspace,
 	"POST /api/workspaces/{id}/bans":                                      scopeWorkspace,
 	"POST /api/workspaces/{id}/boards":                                    scopeWorkspace,
 	"POST /api/workspaces/{id}/bots":                                      scopeWorkspace,
@@ -444,6 +463,9 @@ var identityRoutes = map[string]identityScope{
 	"PUT /api/boards/{id}/permissions":                                    scopeBoard,
 	"POST /api/boards/{id}/take-over":                                     scopeBoard,
 	"PUT /api/boards/{id}/position":                                       scopeBoard,
+	"PUT /api/boards/{id}/favorite":                                       scopeBoard,
+	"PUT /api/boards/{id}/projects/{sid}/favorite":                        scopeBoard,
+	"PUT /api/boards/{id}/hidden":                                         scopeBoard,
 	"PUT /api/bots/me/commands":                                           scopeMachine,
 	"PUT /api/bots/me/webhook":                                            scopeMachine,
 	"PUT /api/events/{id}/rsvp":                                           scopeEvent,
@@ -467,6 +489,7 @@ var identityRoutes = map[string]identityScope{
 	"PUT /api/users/{id}/note":                                            scopeGlobal,
 	"PUT /api/workspace-apps/{appId}/position":                            scopeApp,
 	"PUT /api/workspaces/{id}/members/{userId}/badge":                     scopeWorkspace,
+	"PUT /api/workspaces/{id}/members/{userId}/department":                scopeWorkspace,
 	"PUT /api/workspaces/{id}/members/{userId}/roles":                     scopeWorkspace,
 	"PUT /api/workspaces/{id}/notifications":                              scopeWorkspace,
 	"PUT /api/workspaces/{id}/roles/order":                                scopeWorkspace,
@@ -498,28 +521,35 @@ var identityRoutes = map[string]identityScope{
 	// Boards 2.0 (ADR-0058).
 	"GET /api/workspaces/{id}/board-categories":  scopeWorkspace,
 	"POST /api/workspaces/{id}/board-categories": scopeWorkspace,
+	// A person's own folders and placement of boards (ADR-0180).
+	"POST /api/workspaces/{id}/boards/favorite-folders":         scopeWorkspace,
+	"PATCH /api/workspaces/{id}/boards/favorite-folders/{fid}":  scopeWorkspace,
+	"DELETE /api/workspaces/{id}/boards/favorite-folders/{fid}": scopeWorkspace,
+	"PUT /api/workspaces/{id}/boards/placements":                scopeWorkspace,
 	// Saved task searches (ADR-0139).
-	"GET /api/workspaces/{id}/task-searches":          scopeWorkspace,
-	"POST /api/workspaces/{id}/task-searches":         scopeWorkspace,
-	"PATCH /api/workspaces/{id}/task-searches/{sid}":  scopeWorkspace,
-	"DELETE /api/workspaces/{id}/task-searches/{sid}": scopeWorkspace,
-	"PUT /api/workspaces/{id}/boards/order":           scopeWorkspace,
-	"PATCH /api/board-categories/{id}":                scopeBoardCategory,
-	"DELETE /api/board-categories/{id}":               scopeBoardCategory,
-	"POST /api/tasks/{id}/checklists":                 scopeTask,
-	"PATCH /api/checklists/{id}":                      scopeChecklist,
-	"DELETE /api/checklists/{id}":                     scopeChecklist,
-	"POST /api/checklists/{id}/items":                 scopeChecklist,
-	"PATCH /api/checklist-items/{id}":                 scopeChecklistItem,
-	"DELETE /api/checklist-items/{id}":                scopeChecklistItem,
-	"POST /api/checklist-items/{id}/convert":          scopeChecklistItem,
-	"POST /api/tasks/{id}/milestones":                 scopeTask,
-	"PATCH /api/task-milestones/{id}":                 scopeTaskMilestone,
-	"DELETE /api/task-milestones/{id}":                scopeTaskMilestone,
-	"GET /api/boards/{id}/webhook":                    scopeBoard,
-	"PUT /api/boards/{id}/webhook":                    scopeBoard,
-	"DELETE /api/boards/{id}/webhook":                 scopeBoard,
-	"POST /api/boards/{id}/webhook/ping":              scopeBoard,
+	"GET /api/workspaces/{id}/task-searches":            scopeWorkspace,
+	"POST /api/workspaces/{id}/task-searches":           scopeWorkspace,
+	"PATCH /api/workspaces/{id}/task-searches/{sid}":    scopeWorkspace,
+	"DELETE /api/workspaces/{id}/task-searches/{sid}":   scopeWorkspace,
+	"PUT /api/workspaces/{id}/boards/order":             scopeWorkspace,
+	"PUT /api/workspaces/{id}/boards/favorites":         scopeWorkspace,
+	"PUT /api/workspaces/{id}/boards/project-favorites": scopeWorkspace,
+	"PATCH /api/board-categories/{id}":                  scopeBoardCategory,
+	"DELETE /api/board-categories/{id}":                 scopeBoardCategory,
+	"POST /api/tasks/{id}/checklists":                   scopeTask,
+	"PATCH /api/checklists/{id}":                        scopeChecklist,
+	"DELETE /api/checklists/{id}":                       scopeChecklist,
+	"POST /api/checklists/{id}/items":                   scopeChecklist,
+	"PATCH /api/checklist-items/{id}":                   scopeChecklistItem,
+	"DELETE /api/checklist-items/{id}":                  scopeChecklistItem,
+	"POST /api/checklist-items/{id}/convert":            scopeChecklistItem,
+	"POST /api/tasks/{id}/milestones":                   scopeTask,
+	"PATCH /api/task-milestones/{id}":                   scopeTaskMilestone,
+	"DELETE /api/task-milestones/{id}":                  scopeTaskMilestone,
+	"GET /api/boards/{id}/webhook":                      scopeBoard,
+	"PUT /api/boards/{id}/webhook":                      scopeBoard,
+	"DELETE /api/boards/{id}/webhook":                   scopeBoard,
+	"POST /api/boards/{id}/webhook/ping":                scopeBoard,
 	// Automations (ADR-0060). The repository delivery is public like POST /api/rtc/webhook:
 	// no session, the hosting signs it with the board's secret.
 	"GET /api/boards/{id}/rules":  scopeBoard,
@@ -545,6 +575,11 @@ var identityRoutes = map[string]identityScope{
 	"GET /api/workspaces/{id}/disk/usage":              scopeWorkspace,
 	"GET /api/workspaces/{id}/disk/activity":           scopeWorkspace,
 	"GET /api/workspaces/{id}/audit":                   scopeWorkspace,
+	"GET /api/workspaces/{id}/recording-log":           scopeWorkspace,
+	"GET /api/rooms/{id}/conversations":                scopeRoom,
+	"GET /api/conversations/{id}":                      scopeConversation,
+	"GET /api/conversations/{id}/remarks/{rid}/audio":  scopeConversation,
+	"DELETE /api/conversations/{id}":                   scopeConversation,
 	"GET /api/workspaces/{id}/disk/settings":           scopeWorkspace,
 	"PUT /api/workspaces/{id}/disk/settings":           scopeWorkspace,
 	"GET /api/disk/items/{id}":                         scopeDiskItem,
@@ -576,6 +611,7 @@ var identityRoutes = map[string]identityScope{
 	"GET /api/office/capabilities":             scopeAggregate,
 	"GET /api/office/config":                   scopeOffice,
 	"POST /api/disk/items/{id}/office/convert": scopeDiskItem,
+	"POST /api/disk/items/{id}/office/upgrade": scopeDiskItem,
 	"POST /api/workspaces/{id}/office/convert": scopeWorkspace,
 	"POST /api/workspaces/{id}/office/create":  scopeWorkspace,
 	"GET /api/office/file/{token}":             scopePublic,
@@ -594,6 +630,7 @@ var identityRoutes = map[string]identityScope{
 	"DELETE /api/wiki/pages/{id}":                scopeWikiPage,
 	"POST /api/wiki/pages/{id}/trash":            scopeWikiPage,
 	"POST /api/wiki/pages/{id}/restore":          scopeWikiPage,
+	"GET /api/wiki/pages/{id}/content":           scopeWikiPage,
 	"GET /api/wiki/pages/{id}/path":              scopeWikiPage,
 	"GET /api/wiki/pages/{id}/activity":          scopeWikiPage,
 	"GET /api/wiki/pages/{id}/permissions":       scopeWikiPage,
@@ -639,6 +676,7 @@ var identityRoutes = map[string]identityScope{
 	"GET /api/canvas/items/{id}/link":    scopeCanvasItem,
 	"POST /api/canvas/items/{id}/link":   scopeCanvasItem,
 	"DELETE /api/canvas/items/{id}/link": scopeCanvasItem,
+	"POST /api/canvas/items/{id}/files":  scopeCanvasItem,
 	"GET /api/public/canvas/{code}":      scopePublic,
 	"GET /api/public/canvas/{code}/sync": scopePublic,
 	// Balance billing (ADR-0080 v5). The provider webhook is public like POST /api/rtc/webhook
@@ -742,6 +780,19 @@ var identityRoutes = map[string]identityScope{
 	// The inbox ✕ (CBF-155, ADR-0163): writes only the caller's own dismissal rows and reads
 	// nothing back, so no workspace is opened by it.
 	"POST /api/me/inbox/dismiss": scopeGlobal,
+	// «Прочитать всё» of the task inbox (ADR-0176): only the caller's own subscription rows.
+	"POST /api/me/inbox/read": scopeGlobal,
+	// Two-factor authentication (ADR-0178): the second sign-in step is public (the challenge
+	// authenticates it); the factor is the account's, outside workspaces (open to a member a
+	// workspace locked out); the operator reset is product administration.
+	"POST /api/auth/login/two-factor":             scopePublic,
+	"GET /api/me/two-factor":                      scopeGlobal,
+	"POST /api/me/two-factor/setup":               scopeGlobal,
+	"POST /api/me/two-factor/confirm":             scopeGlobal,
+	"POST /api/me/two-factor/recovery-codes":      scopeGlobal,
+	"POST /api/me/two-factor/disable":             scopeGlobal,
+	"DELETE /api/admin/users/{id}/two-factor":     scopeAdmin,
+	"GET /api/workspaces/{id}/two-factor/summary": scopeWorkspace,
 }
 
 // identityGate classifies and checks every private route. planActive refuses the routes of
@@ -955,6 +1006,8 @@ func identityTarget(r *http.Request, q *sqlc.Queries, sc identityScope) (uuid.UU
 		return row.WorkspaceID, err
 	case scopeCanvasComment:
 		return q.GetCanvasCommentWorkspace(ctx, id)
+	case scopeConversation:
+		return q.CrrConversationWorkspace(ctx, id)
 	case scopePack:
 		row, err := q.GetStickerPack(ctx, id)
 		if row.WorkspaceID != nil {
@@ -1087,6 +1140,8 @@ func IdentityRouteClass(pattern string) string {
 		return "canvas_comment"
 	case scopeOffice:
 		return "office"
+	case scopeConversation:
+		return "conversation"
 	default:
 		return "specialized"
 	}

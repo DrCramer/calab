@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	v1 "github.com/calaba/calaba/server/gen/calaba/v1"
+	"github.com/calaba/calaba/server/internal/auth"
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/db/sqlc"
 	"github.com/calaba/calaba/server/internal/httpx"
@@ -121,6 +122,10 @@ func checkGrant(actor perm.Member, old, next perm.Bits) error {
 	if (old^next)&perm.Billing != 0 && actor.Role != perm.RoleOwner {
 		return httpx.Forbidden("only the owner can grant or revoke billing permissions")
 	}
+	if (old^next)&perm.ViewConversations != 0 && actor.Role != perm.RoleOwner {
+		// ADR-0181 §6.4: reading every conversation is the owner's to give, ADMINISTRATOR has none.
+		return httpx.Forbidden("only the owner can grant or revoke VIEW_CONVERSATIONS").WithDetails(rooms.ReasonOwnerOnly, 0, 0)
+	}
 	own := actor.Workspace()
 	if own.Has(perm.Administrator) {
 		return nil
@@ -201,7 +206,10 @@ func (h *Handlers) createRole(w http.ResponseWriter, r *http.Request) error {
 			WorkspaceID: wsID, Name: name, Color: color, Position: perm.PosCustom,
 			Permissions: int64(bits), Mentionable: req.GetMentionable(), //nolint:gosec // validated bits
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return logRoleGrant(r.Context(), q, wsID, uid(r), created.ID, 0, bits)
 	})
 	if err != nil {
 		return err
@@ -291,6 +299,9 @@ func (h *Handlers) updateRole(w http.ResponseWriter, r *http.Request) error {
 			}
 			v := int64(next) //nolint:gosec // validated bits
 			p.Permissions = &v
+			if err := logRoleGrant(r.Context(), q, wsID, uid(r), cur.ID, old, next); err != nil {
+				return err
+			}
 		}
 		updated, err = q.UpdateRole(r.Context(), p)
 		return err
@@ -333,6 +344,12 @@ func (h *Handlers) deleteRole(w http.ResponseWriter, r *http.Request) error {
 		}
 		if perm.Bits(uint64(cur.Permissions))&perm.Billing != 0 && actor.Role != perm.RoleOwner { //nolint:gosec // bit mask
 			return httpx.Forbidden("only the owner can delete a role with billing permissions") // ADR-0087
+		}
+		if err := checkGrant(actor, perm.Bits(uint64(cur.Permissions))&perm.ViewConversations, 0); err != nil { //nolint:gosec // bit mask
+			return err // ADR-0181: deleting the role revokes VIEW_CONVERSATIONS
+		}
+		if err := logRoleGrant(r.Context(), q, wsID, uid(r), cur.ID, perm.Bits(uint64(cur.Permissions)), 0); err != nil { //nolint:gosec // bit mask
+			return err
 		}
 		roleID = cur.ID
 		// Holders keep their other roles (MEMBER / GUEST at least): member_roles cascade.
@@ -468,14 +485,18 @@ func mayAssignRoles(actor perm.Member) bool {
 }
 
 // checkAssignable: may actor give or take role rr (ADR-0026 hierarchy)? Roles with billing bits
-// are the owner's (ADR-0087); the others only below the actor's highest role and, for a
-// non-admin, with no bits beyond the actor's own. The built-in rules are the caller's.
-func checkAssignable(actor perm.Member, rr sqlc.WorkspaceRole) error {
+// are the owner's (ADR-0087), and so are the roles carrying VIEW_CONVERSATIONS — in their own
+// bits or through a room override (conv, ADR-0181 §6.4: otherwise an administrator would take
+// the role a room lets read its conversations); the others only below the actor's highest role
+// and, for a non-admin, with no bits beyond the actor's own. The built-in rules are the caller's.
+func checkAssignable(actor perm.Member, rr sqlc.WorkspaceRole, conv conversationRoles) error {
 	bits := perm.Bits(uint64(rr.Permissions)) //nolint:gosec // bit mask round-trip
 	own := actor.Workspace()
 	switch {
 	case bits&perm.Billing != 0 && actor.Role != perm.RoleOwner:
 		return httpx.Forbidden("only the owner can assign or remove roles with billing permissions")
+	case conv.carries(rr) && actor.Role != perm.RoleOwner:
+		return httpx.Forbidden("only the owner can assign or remove roles with VIEW_CONVERSATIONS").WithDetails(rooms.ReasonOwnerOnly, 0, 0)
 	case !above(actor, rr.Position):
 		return httpx.Forbidden("cannot assign roles at or above your highest role")
 	case !own.Has(perm.Administrator) && bits&^own != 0:
@@ -507,6 +528,10 @@ func inviteRoles(r *http.Request, q *sqlc.Queries, wsID uuid.UUID, ids []string)
 	if err != nil {
 		return nil, err
 	}
+	conv, err := loadConversationRoles(r.Context(), q, wsID)
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range ids {
 		id, err := uuid.Parse(s)
 		if err != nil {
@@ -522,7 +547,7 @@ func inviteRoles(r *http.Request, q *sqlc.Queries, wsID uuid.UUID, ids []string)
 		if rows[i].Builtin != nil {
 			return nil, httpx.Validation("roleIds", "built-in roles are not given by an invitation")
 		}
-		if err := checkAssignable(actor, rows[i]); err != nil {
+		if err := checkAssignable(actor, rows[i], conv); err != nil {
 			return nil, err
 		}
 		out = append(out, id)
@@ -577,6 +602,10 @@ func (h *Handlers) setMemberRoles(w http.ResponseWriter, r *http.Request) error 
 		byID := make(map[uuid.UUID]sqlc.WorkspaceRole, len(rows))
 		for _, rr := range rows {
 			byID[rr.ID] = rr
+		}
+		conv, err := loadConversationRoles(r.Context(), q, wsID)
+		if err != nil {
+			return err
 		}
 		for id := range want {
 			if _, ok := byID[id]; !ok {
@@ -637,7 +666,7 @@ func (h *Handlers) setMemberRoles(w http.ResponseWriter, r *http.Request) error 
 			case b == perm.RoleAdmin && want[id] && tu.IsBot:
 				return errBotAdmin
 			}
-			if err := checkAssignable(actor, rr); err != nil {
+			if err := checkAssignable(actor, rr, conv); err != nil {
 				return err
 			}
 			if perm.Bits(uint64(rr.Permissions))&perm.Billing != 0 && want[id] && tu.IsBot { //nolint:gosec // bit mask
@@ -678,6 +707,9 @@ func (h *Handlers) setMemberRoles(w http.ResponseWriter, r *http.Request) error 
 				if err := q.AddMemberRole(r.Context(), sqlc.AddMemberRoleParams{WorkspaceID: wsID, UserID: target, RoleID: id}); err != nil {
 					return err
 				}
+				if err := logMemberGrant(r.Context(), q, wsID, uid(r), target, byID[id], conv, true); err != nil {
+					return err
+				}
 			}
 		}
 		for _, id := range remove {
@@ -685,6 +717,16 @@ func (h *Handlers) setMemberRoles(w http.ResponseWriter, r *http.Request) error 
 				if err := q.RemoveMemberRole(r.Context(), sqlc.RemoveMemberRoleParams{WorkspaceID: wsID, UserID: target, RoleID: id}); err != nil {
 					return err
 				}
+				if err := logMemberGrant(r.Context(), q, wsID, uid(r), target, byID[id], conv, false); err != nil {
+					return err
+				}
+			}
+		}
+		// A guest is outside the two-factor requirement only while its roles stay within the
+		// guest set (identitypolicy.TwoFactorExempt, ADR-0178 §8): decide its sessions again.
+		if base == perm.RoleGuest {
+			if err := auth.ReevaluateMemberTwoFactor(r.Context(), q, wsID, target); err != nil {
+				return err
 			}
 		}
 		return guard.check(r.Context(), q, wsID)

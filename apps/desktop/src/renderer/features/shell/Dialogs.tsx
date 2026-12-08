@@ -38,6 +38,7 @@ import { AppDialog } from '../webapps/AppDialog';
 import { PlansDialog } from '../workspace/billing/PlansDialog';
 
 const RecordingResult = lazy(() => import('../chat/RecordingResult'));
+const ConversationsDialog = lazy(() => import('../conversations/ConversationsDialog'));
 const UnsavedDialog = lazy(() => import('../disk/office/UnsavedDialog').then((m) => ({ default: m.UnsavedDialog })));
 
 /** The send-to-chat dialog words itself by what is sent: a folder or a file. */
@@ -98,7 +99,7 @@ export function Dialogs(): ReactNode {
         node = <NewDmDialog onClose={close} />;
         break;
       case 'forward':
-        node = <ForwardDialog roomId={d.roomId} messageId={d.messageId} onClose={close} />;
+        node = <ForwardDialog roomId={d.roomId} messageId={d.messageId} {...(d.messageIds ? { messageIds: d.messageIds } : {})} onClose={close} />;
         break;
       case 'report':
         node = <ReportDialog key={d.userId + d.messageId} userId={d.userId} workspaceId={d.workspaceId} messageId={d.messageId} onClose={close} />;
@@ -206,6 +207,13 @@ export function Dialogs(): ReactNode {
             comment
             onSend={(targets, comment) => sendDiskItemToChats(d.itemId, targets, comment)}
           />
+        );
+        break;
+      case 'conversations':
+        node = (
+          <Suspense fallback={null}>
+            <ConversationsDialog workspaceId={d.workspaceId} roomId={d.roomId} conversationId={d.conversationId} remarkId={d.remarkId} onClose={close} />
+          </Suspense>
         );
         break;
       case 'transcript':

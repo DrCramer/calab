@@ -1,0 +1,102 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// CRR returns the deployment switches of continuous room recording (ADR-0181 §10): CRR_ENABLED
+// (default off) and the rollout allowlist CRR_WORKSPACES (empty = every workspace).
+func (c *Config) CRR() (enabled bool, workspaces []uuid.UUID) {
+	enabled, _ = parseOff(c.CRREnabled)
+	for _, raw := range c.CRRWorkspaces {
+		if id, err := uuid.Parse(strings.TrimSpace(raw)); err == nil && id != uuid.Nil {
+			workspaces = append(workspaces, id)
+		}
+	}
+	return enabled, workspaces
+}
+
+func (c *Config) validateCRR() error {
+	if _, ok := parseOff(c.CRREnabled); !ok {
+		return fmt.Errorf("CRR_ENABLED must be on/off (or true/false/1/0), got %q", c.CRREnabled)
+	}
+	for _, raw := range c.CRRWorkspaces {
+		if id, err := uuid.Parse(strings.TrimSpace(raw)); err != nil || id == uuid.Nil {
+			return fmt.Errorf("CRR_WORKSPACES requires comma-separated nonzero workspace UUIDs, got %q", raw)
+		}
+	}
+	if _, ok := c.CRRMeetingSpeechMode(); !ok {
+		return fmt.Errorf("CRR_MEETING_SPEECH must be off, shadow or on, got %q", c.CRRMeetingSpeech)
+	}
+	if _, ok := parseOff(c.CRRASR); !ok {
+		return fmt.Errorf("CRR_ASR must be on/off (or true/false/1/0), got %q", c.CRRASR)
+	}
+	// The recorder's token opens only its own socket: the IVR worker's or the registration
+	// agent's must not (they get other secrets).
+	if t := c.RecorderAgentToken; t != "" && (t == c.IVRAgentToken || t == c.SIPRegAgentToken) {
+		return errors.New("RECORDER_AGENT_TOKEN must differ from IVR_AGENT_TOKEN and SIPREG_AGENT_TOKEN")
+	}
+	if c.CRRASRURL != "" && Origin(c.CRRASRURL) == "" {
+		return fmt.Errorf("CRR_ASR_URL must be an absolute http(s) URL, got %q", c.CRRASRURL)
+	}
+	if c.CRRASRConcurrency < 0 || c.CRRASRConcurrency > 64 { // 0 = 4
+		return errors.New("CRR_ASR_CONCURRENCY must be 1..64")
+	}
+	if c.CRRASRMaxLag != 0 && c.CRRASRMaxLag < time.Minute { // 0 = 6h
+		return errors.New("CRR_ASR_MAX_LAG must be at least 1m")
+	}
+	if g := c.CRRConversationGap; g != 0 && (g < time.Minute || g > 3*time.Hour) { // 0 = 10m
+		return errors.New("CRR_CONVERSATION_GAP must be between 1m and 3h")
+	}
+	return nil
+}
+
+// Modes of CRR_MEETING_SPEECH.
+const (
+	MeetingSpeechOff    = "off"
+	MeetingSpeechShadow = "shadow"
+	MeetingSpeechOn     = "on"
+)
+
+// CRRMeetingSpeechMode reads CRR_MEETING_SPEECH: off (default, also empty/false/0), shadow, on
+// (also true/1); ok is false for anything else.
+func (c *Config) CRRMeetingSpeechMode() (mode string, ok bool) {
+	v := strings.ToLower(strings.TrimSpace(c.CRRMeetingSpeech))
+	if v == MeetingSpeechShadow {
+		return MeetingSpeechShadow, true
+	}
+	on, ok := parseOff(v)
+	if !ok {
+		return MeetingSpeechOff, false
+	}
+	if on {
+		return MeetingSpeechOn, true
+	}
+	return MeetingSpeechOff, true
+}
+
+// CRRASROn reports CRR_ASR (default on).
+func (c *Config) CRRASROn() bool {
+	if strings.TrimSpace(c.CRRASR) == "" {
+		return true
+	}
+	on, _ := parseOff(c.CRRASR)
+	return on
+}
+
+// parseOff reads an on/off switch whose default is off: on/off/true/false/1/0, case- and
+// space-insensitive; empty = off. ok is false for anything else.
+func parseOff(v string) (on, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "true", "1":
+		return true, true
+	case "", "off", "false", "0":
+		return false, true
+	}
+	return false, false
+}

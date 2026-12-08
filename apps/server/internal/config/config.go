@@ -154,6 +154,11 @@ type Config struct {
 	PushFCMServiceAccountFile string `env:"PUSH_FCM_SERVICE_ACCOUNT_FILE"`
 	PushFCMProjectID          string `env:"PUSH_FCM_PROJECT_ID"`
 	PushFCMAppID              string `env:"PUSH_FCM_APP_ID"`
+	// Web Push (ADR-0173): VAPID key pair (base64url: 65-byte public point, 32-byte private
+	// scalar) and contact subject (mailto: or https:). All three or none; none = no web push.
+	VAPIDPublicKey  string `env:"VAPID_PUBLIC_KEY"`
+	VAPIDPrivateKey string `env:"VAPID_PRIVATE_KEY"`
+	VAPIDSubject    string `env:"VAPID_SUBJECT"`
 
 	// Link previews: extra address ranges the unfurler may fetch from although they are not
 	// public. Only for dev machines whose VPN resolves names into a fake-IP range
@@ -234,6 +239,35 @@ type Config struct {
 	// transcripts (ADR-0169). Off: HELLO does not advertise RECORDING_SPEECH (clients stop
 	// sending it), such frames are ignored, transcripts keep speaker numbers.
 	RecordingSpeakerNames string `env:"RECORDING_SPEAKER_NAMES" envDefault:"on"`
+	// Continuous room recording (ADR-0181 §10). CRR_ENABLED: on | off (default) — the kill switch
+	// of automatic recording, both modes: while off every Room.recording_mode is NONE and the
+	// workspace key cannot be switched on. CRR_WORKSPACES: the workspace ids allowed during the
+	// rollout, comma-separated; empty = every workspace.
+	CRREnabled    string   `env:"CRR_ENABLED" envDefault:"off"`
+	CRRWorkspaces []string `env:"CRR_WORKSPACES" envSeparator:","`
+	// The pipeline of continuous recording (ADR-0181 §11, config/crr.go): RECORDER_AGENT_TOKEN
+	// opens the recorder's socket and phrase upload (empty = no recorder); CRR_ASR on (default)
+	// | off — off keeps phrases unrecognized; CRR_ASR_URL / _MODEL / _API_KEY: the
+	// OpenAI-compatible transcription API (Grom Voice; no URL = no recognition);
+	// CRR_ASR_CONCURRENCY requests at once per replica; CRR_ASR_MAX_LAG: an older waiting phrase
+	// raises calaba_crr_asr_lagging; CRR_CONVERSATION_GAP: the pause that ends a conversation;
+	// CRR_SUMMARY_MODEL: the summary model when the workspace's AI is GPTunneL (empty = the
+	// workspace's model).
+	RecorderAgentToken string        `env:"RECORDER_AGENT_TOKEN"`
+	CRRASR             string        `env:"CRR_ASR" envDefault:"on"`
+	CRRASRURL          string        `env:"CRR_ASR_URL"`
+	CRRASRModel        string        `env:"CRR_ASR_MODEL" envDefault:"parakeet-tdt-0.6b-v3"`
+	CRRASRAPIKey       string        `env:"CRR_ASR_API_KEY"`
+	CRRASRConcurrency  int           `env:"CRR_ASR_CONCURRENCY" envDefault:"4"`
+	CRRASRMaxLag       time.Duration `env:"CRR_ASR_MAX_LAG" envDefault:"6h"`
+	CRRConversationGap time.Duration `env:"CRR_CONVERSATION_GAP" envDefault:"10m"`
+	CRRSummaryModel    string        `env:"CRR_SUMMARY_MODEL"`
+	// CRR_MEETING_SPEECH: off (default) | shadow | on — the recorder for recordings of ADR-0025
+	// (ADR-0181 addendum 2026-12-08): while a room is recorded the recorder is in it and reports
+	// only who spoke when (no audio outside mode A). shadow: the times are kept, the speakers are
+	// still named by the clients' reports (both matches are logged and counted); on: by the
+	// recorder's times when they cover the recording. Needs CRR_ENABLED (and CRR_WORKSPACES).
+	CRRMeetingSpeech string `env:"CRR_MEETING_SPEECH" envDefault:"off"`
 	// TasksDueTZ: the IANA zone whose 09:00 the due notices of tasks go out at (ADR-0089).
 	TasksDueTZ             string `env:"TASKS_DUE_TZ" envDefault:"Europe/Moscow"`
 	RecordingMaxConcurrent int    `env:"RECORDING_MAX_CONCURRENT" envDefault:"3"`
@@ -376,6 +410,9 @@ func (c *Config) Validate() error {
 	if n := countSet(fcm); n != 0 && n != len(fcm) {
 		errs = append(errs, errors.New("PUSH_FCM_SERVICE_ACCOUNT_FILE, PUSH_FCM_PROJECT_ID and PUSH_FCM_APP_ID must be set together"))
 	}
+	if n := countSet([]string{c.VAPIDPublicKey, c.VAPIDPrivateKey, c.VAPIDSubject}); n != 0 && n != 3 {
+		errs = append(errs, errors.New("VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT must be set together"))
+	}
 	if c.HeartbeatInterval < 5*time.Second || c.MaxDevicesPerUser < 1 {
 		errs = append(errs, errors.New("GATEWAY_HEARTBEAT_INTERVAL must be >= 5s and GATEWAY_MAX_SESSIONS_PER_USER >= 1"))
 	}
@@ -487,6 +524,9 @@ func (c *Config) Validate() error {
 	}
 	if c.RecordingKeepDays < 1 || c.RecordingKeepDays > 3650 {
 		errs = append(errs, errors.New("RECORDING_KEEP_DAYS must be 1..3650"))
+	}
+	if err := c.validateCRR(); err != nil {
+		errs = append(errs, err)
 	}
 	if _, ok := parseSpeakerNames(c.RecordingSpeakerNames); !ok {
 		errs = append(errs, fmt.Errorf("RECORDING_SPEAKER_NAMES must be on/off (or true/false/1/0), got %q", c.RecordingSpeakerNames))

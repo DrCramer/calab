@@ -32,6 +32,7 @@ import { rolesOf, useWorkspaces } from '../stores/workspaces';
 import { resyncLoadedRooms, resyncPins, retryFailedLoads } from './chat';
 import { resyncGateway } from './gateway';
 import { queryClient } from '../lib/queryClient';
+import { onRoomConversation } from '../features/conversations/data';
 import './users';
 import { bansKey } from '../lib/moderation';
 import { isBlocked, useBlocks } from '../stores/blocks';
@@ -80,7 +81,7 @@ import {
 import { onCommentDelete, onCommentUpsert } from './eventComments';
 import { useEventComments } from '../stores/eventComments';
 import { applyReadyAdmissions, onAdmissionEvent } from '../features/guests/services/admissions';
-import { applyBoardEvent, applySnapshotBoards, dropWorkspaceBoards, onBoardsReady, restoreTaskRooms } from './boards';
+import { applyBoardEvent, applySnapshotBoards, applyTasksRead, dropWorkspaceBoards, onBoardsReady, restoreTaskRooms } from './boards';
 import { onDiskItemRemove, onDiskItemUpsert, onWorkspaceStorage } from './disk';
 import { useDisk } from '../stores/disk';
 import { onWikiPageRemove, onWikiPageUpsert } from './wiki';
@@ -368,6 +369,9 @@ export function applyDispatch(ev: DispatchEvent): void {
     case 'boardCategoryDelete':
     case 'taskChecklistUpdate':
     case 'taskChecklistDelete':
+    case 'boardFavoriteUpdate': // CBF-242: my star, from another device
+    case 'boardHiddenUpdate': // ADR-0180: a board I hid, from another device
+    case 'boardPlacementUpdate': // ADR-0180: where I put boards, from another device
       applyBoardEvent(e);
       return;
     // Board automations and Git links (ADR-0060, events 92–94).
@@ -499,6 +503,10 @@ export function applyDispatch(ev: DispatchEvent): void {
     case 'badgeDelete':
       useWorkspaces.getState().removeBadge(e.value.workspaceId, e.value.badgeId);
       return;
+    // Departments (ADR-0174): the whole list; members that lost a deleted one came just before.
+    case 'workspaceDepartmentsUpdate':
+      useWorkspaces.getState().setDepartments(e.value.workspaceId, e.value.departments);
+      return;
     // The workspace's achievement catalog changed (ADR-0061 amendment 1): mounted users refetch
     // it (ETag → usually 304), the rest of the cache turns stale.
     case 'workspaceAchievementsUpdate':
@@ -541,6 +549,10 @@ export function applyDispatch(ev: DispatchEvent): void {
       useBlocks.getState().setOne(e.value.userId, e.value.blocked);
       return;
     // The inbox ✕ on any of my devices (CBF-155, ADR-0163).
+    // Tasks read on any of my devices (ADR-0176): «Прочитать всё», MCP inbox read=.
+    case 'inboxRead':
+      applyTasksRead(e.value.taskIds);
+      return;
     case 'inboxDismiss':
       useInbox.getState().dismiss([...e.value.messageIds, ...e.value.noticeIds]);
       // The ✕ of a «Недавние» row: the task's notices are gone for good (CBF-179).
@@ -666,6 +678,10 @@ export function applyDispatch(ev: DispatchEvent): void {
       return;
     case 'roomRecording':
       onRoomRecording(e.value);
+      return;
+    // Continuous recording (ADR-0181): a conversation of a room changed — refresh what is open.
+    case 'roomConversation':
+      onRoomConversation(e.value);
       return;
     // Telephony (ADR-0046): a room's phone line placed / changed status.
     case 'sipCallUpdate':

@@ -37,3 +37,5 @@ Upstream 4.19–4.23 migrations 00151–00155 are appended as 00153–00157. Ver
 Upstream 4.25 recording speech migration 00156 is appended as 00158. Applied versions through 00157 remain byte-identical.
 
 Upstream 4.27–4.28 migrations 00157–00158 are appended as 00159–00160. Applied versions through 00158 remain byte-identical.
+
+Upstream 4.29–4.36 migrations 00159–00181 are appended as 00161–00183, with the original gap preserved. Applied versions through 00160 remain byte-identical.

@@ -174,7 +174,8 @@ UPDATE boards SET
     ai_find_duplicates = coalesce(sqlc.narg('ai_find_duplicates'), ai_find_duplicates),
     approval_gate_off = coalesce(sqlc.narg('approval_gate_off'), approval_gate_off),
     humans_only       = coalesce(sqlc.narg('humans_only'), humans_only),
-    plan_required     = coalesce(sqlc.narg('plan_required'), plan_required)
+    plan_required     = coalesce(sqlc.narg('plan_required'), plan_required),
+    relation_titles   = coalesce(sqlc.narg('relation_titles'), relation_titles)
 WHERE id = sqlc.arg('id')
 RETURNING *;
 
@@ -321,6 +322,60 @@ UPDATE board_milestones SET position = $2 WHERE id = $1;
 -- name: DeleteBoardMilestone :execrows
 DELETE FROM board_milestones WHERE id = $1 AND board_id = $2;
 
+-- ---- projects (ADR-0175) ----
+
+-- name: ListBoardProjects :many
+-- Without the description (up to 10000 characters each, ≤ 500 per board): READY, board answers and
+-- task writes need ids, names and positions only. ListBoardProjectsFull carries it.
+SELECT id, board_id, name, ''::text AS description, status, lead_id, start_on, target_on, position, created_by, created_at, updated_at
+FROM board_projects WHERE board_id = ANY(sqlc.arg('board_ids')::uuid[]) ORDER BY board_id, position, id;
+
+-- name: ListBoardProjectsFull :many
+SELECT * FROM board_projects WHERE board_id = $1 ORDER BY position, id;
+
+-- name: GetBoardProject :one
+SELECT * FROM board_projects WHERE id = $1;
+
+-- name: CreateBoardProject :one
+INSERT INTO board_projects (board_id, name, description, status, lead_id, start_on, target_on, position, created_by)
+VALUES (sqlc.arg('board_id'), sqlc.arg('name'), sqlc.arg('description'), sqlc.arg('status'), sqlc.narg('lead_id'),
+        sqlc.narg('start_on'), sqlc.narg('target_on'), sqlc.arg('position'), sqlc.narg('created_by'))
+RETURNING *;
+
+-- name: UpdateBoardProject :one
+-- Writes the whole mutable row (internal/boards merges the request into the current values).
+UPDATE board_projects SET
+    name = sqlc.arg('name'), description = sqlc.arg('description'), status = sqlc.arg('status'),
+    lead_id = sqlc.narg('lead_id'), start_on = sqlc.narg('start_on'), target_on = sqlc.narg('target_on'),
+    updated_at = now()
+WHERE id = sqlc.arg('id') AND board_id = sqlc.arg('board_id')
+RETURNING *;
+
+-- name: SetBoardProjectPosition :exec
+UPDATE board_projects SET position = $2 WHERE id = $1;
+
+-- name: ListProjectTaskIDs :many
+SELECT id FROM tasks WHERE project_id = $1;
+
+-- name: DeleteBoardProject :exec
+-- Its tasks keep living without a project (the foreign key clears project_id).
+DELETE FROM board_projects WHERE id = $1 AND board_id = $2;
+
+-- name: BoardProjectProgress :many
+-- Tasks of the board's projects by status type (ADR-0175 §5): live tasks and archived finished ones.
+SELECT t.project_id::uuid AS project_id, st.type, count(*)::integer AS n
+FROM tasks t JOIN board_statuses st ON st.id = t.status_id
+WHERE t.board_id = $1 AND t.project_id IS NOT NULL
+  AND (t.archived_at IS NULL OR st.type IN ('completed', 'cancelled'))
+GROUP BY t.project_id, st.type;
+
+-- name: MoveSubtasksToProject :many
+-- ADR-0175 §7: the subtasks of a task (archived ones too) go into a project and lose the parent
+-- and its milestone (ADR-0063).
+UPDATE tasks SET project_id = sqlc.arg('project_id'), parent_id = NULL, task_milestone_id = NULL, updated_at = now()
+WHERE parent_id = sqlc.arg('parent_id')
+RETURNING id, board_id, archived_at;
+
 -- ---- views ----
 
 -- name: ListBoardViews :many
@@ -329,6 +384,170 @@ SELECT * FROM board_views
 WHERE board_id = ANY(sqlc.arg('board_ids')::uuid[])
   AND (shared OR created_by = sqlc.narg('user_id')::uuid)
 ORDER BY board_id, position, id;
+
+-- name: ListBoardFavorites :many
+-- The user's favourite boards among the given ones (CBF-242) with their folder and place in the
+-- user's own «Избранное» (ADR-0180).
+SELECT board_id, position, folder_id FROM board_favorites
+WHERE user_id = sqlc.arg('user_id') AND board_id = ANY(sqlc.arg('board_ids')::uuid[]);
+
+-- name: LockBoardFavorites :exec
+-- Serializes changes of one user's «Избранное» (order, folders) and hidden boards (ADR-0180):
+-- concurrent reorders, stars and hides neither deadlock on each other's rows nor hand out one
+-- "last" place.
+SELECT pg_advisory_xact_lock(hashtextextended('calaba.board_favorites:' || sqlc.arg('user_id')::uuid::text, 0));
+
+-- name: AddBoardFavorite :one
+-- Stars a board at the end of the root of the user's «Избранное» (after every folder and root
+-- star); already starred: unchanged. Returns its place.
+WITH ins AS (
+    INSERT INTO board_favorites (user_id, board_id, position)
+    SELECT sqlc.arg('user_id')::uuid, sqlc.arg('board_id')::uuid, coalesce(greatest(
+        (SELECT max(f.position) FROM board_favorites f WHERE f.user_id = sqlc.arg('user_id')::uuid),
+        (SELECT max(d.position) FROM board_favorite_folders d WHERE d.user_id = sqlc.arg('user_id')::uuid)
+    ) + 1, 0)::integer
+    ON CONFLICT DO NOTHING
+    RETURNING position
+)
+SELECT ins.position FROM ins
+UNION ALL
+SELECT f.position FROM board_favorites f WHERE f.user_id = sqlc.arg('user_id')::uuid AND f.board_id = sqlc.arg('board_id')::uuid
+LIMIT 1;
+
+-- name: RemoveBoardFavorite :execrows
+DELETE FROM board_favorites WHERE user_id = sqlc.arg('user_id') AND board_id = sqlc.arg('board_id');
+
+-- name: PutBoardFavorite :exec
+-- One place of the user's «Избранное» (ADR-0180): the folder (NULL = the root) and the place in
+-- it; not starred yet: starred there.
+INSERT INTO board_favorites (user_id, board_id, position, folder_id)
+VALUES (sqlc.arg('user_id'), sqlc.arg('board_id'), sqlc.arg('position'), sqlc.narg('folder_id'))
+ON CONFLICT (user_id, board_id) DO UPDATE SET position = EXCLUDED.position, folder_id = EXCLUDED.folder_id;
+
+-- name: ListWorkspaceFavorites :many
+-- The user's favourite live boards of a workspace with their folder, in the user's order
+-- (ADR-0180).
+SELECT f.board_id, f.folder_id, f.position FROM board_favorites f JOIN boards b ON b.id = f.board_id
+WHERE f.user_id = sqlc.arg('user_id') AND b.workspace_id = sqlc.arg('workspace_id') AND b.archived_at IS NULL
+ORDER BY f.position, f.created_at, f.board_id;
+
+-- name: ListFavoriteFolders :many
+-- The user's folders in «Избранное» of a workspace (ADR-0180), in order.
+SELECT * FROM board_favorite_folders
+WHERE user_id = sqlc.arg('user_id') AND workspace_id = sqlc.arg('workspace_id')
+ORDER BY position, created_at, id;
+
+-- name: GetFavoriteFolder :one
+SELECT * FROM board_favorite_folders
+WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id') AND workspace_id = sqlc.arg('workspace_id');
+
+-- name: CountFavoriteFolders :one
+SELECT count(*)::integer FROM board_favorite_folders
+WHERE user_id = sqlc.arg('user_id') AND workspace_id = sqlc.arg('workspace_id');
+
+-- name: CreateFavoriteFolder :one
+INSERT INTO board_favorite_folders (user_id, workspace_id, name, position, top_level)
+VALUES (sqlc.arg('user_id'), sqlc.arg('workspace_id'), sqlc.arg('name'), sqlc.arg('position'), sqlc.arg('top_level'))
+RETURNING *;
+
+-- name: RenameFavoriteFolder :one
+UPDATE board_favorite_folders SET name = sqlc.arg('name')
+WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id')
+RETURNING *;
+
+-- name: SetFavoriteFolderPosition :exec
+UPDATE board_favorite_folders SET position = sqlc.arg('position')
+WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id');
+
+-- name: DeleteFavoriteFolder :execrows
+DELETE FROM board_favorite_folders WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id');
+
+-- name: ListBoardPlacements :many
+-- Where the user put the given boards in their own column (ADR-0180): a category, a top-level
+-- folder of theirs or neither, and the place there. A board without a row follows the shared layout.
+SELECT board_id, category_id, folder_id, position FROM board_placements
+WHERE user_id = sqlc.arg('user_id') AND board_id = ANY(sqlc.arg('board_ids')::uuid[]);
+
+-- name: ListWorkspacePlacements :many
+SELECT p.board_id, p.category_id, p.folder_id, p.position FROM board_placements p JOIN boards b ON b.id = p.board_id
+WHERE p.user_id = sqlc.arg('user_id') AND b.workspace_id = sqlc.arg('workspace_id') AND b.archived_at IS NULL
+ORDER BY p.position, p.board_id;
+
+-- name: LockBoardProjectFavorites :exec
+-- Serializes changes of one user's pinned board projects (ADR-0184): concurrent pins, unpins and
+-- reorders neither deadlock on each other's rows nor hand out one "last" place.
+SELECT pg_advisory_xact_lock(hashtextextended('calaba.board_project_favorites:' || sqlc.arg('user_id')::uuid::text, 0));
+
+-- name: ListWorkspaceProjectFavorites :many
+-- The user's pinned projects of a workspace (ADR-0184), in the user's order; archived boards'
+-- projects are not listed (the pin stays and comes back when the board does). board_id names the
+-- project's board, to keep only the boards the reader sees.
+SELECT f.project_id, p.board_id, f.position FROM board_project_favorites f
+JOIN board_projects p ON p.id = f.project_id
+JOIN boards b ON b.id = p.board_id
+WHERE f.user_id = sqlc.arg('user_id') AND b.workspace_id = sqlc.arg('workspace_id') AND b.archived_at IS NULL
+ORDER BY f.position, f.created_at, f.project_id;
+
+-- name: ListUserProjectFavorites :many
+-- All the user's pinned projects, every workspace at once (ADR-0184): the READY batch fill — one
+-- query instead of a per-workspace join on every snapshot. board_id and workspace_id let the
+-- caller keep only the boards the snapshot itself lists (its visibility already applied);
+-- archived boards drop out here, the pin stays and comes back when the board does.
+SELECT f.project_id, p.board_id, b.workspace_id, f.position FROM board_project_favorites f
+JOIN board_projects p ON p.id = f.project_id
+JOIN boards b ON b.id = p.board_id AND b.archived_at IS NULL
+WHERE f.user_id = sqlc.arg('user_id')
+ORDER BY b.workspace_id, f.position, f.created_at, f.project_id;
+
+-- name: AddBoardProjectFavorite :one
+-- Pins a project at the end of the user's pins of the workspace (ADR-0184); already pinned:
+-- unchanged. Returns its place.
+WITH ins AS (
+    INSERT INTO board_project_favorites (user_id, project_id, position)
+    SELECT sqlc.arg('user_id')::uuid, sqlc.arg('project_id')::uuid, coalesce((
+        SELECT max(f.position) FROM board_project_favorites f
+        JOIN board_projects p ON p.id = f.project_id
+        JOIN boards b ON b.id = p.board_id
+        WHERE f.user_id = sqlc.arg('user_id')::uuid AND b.workspace_id = sqlc.arg('workspace_id')::uuid
+    ) + 1, 0)::integer
+    ON CONFLICT DO NOTHING
+    RETURNING position
+)
+SELECT ins.position FROM ins
+UNION ALL
+SELECT f.position FROM board_project_favorites f WHERE f.user_id = sqlc.arg('user_id')::uuid AND f.project_id = sqlc.arg('project_id')::uuid
+LIMIT 1;
+
+-- name: RemoveBoardProjectFavorite :execrows
+DELETE FROM board_project_favorites WHERE user_id = sqlc.arg('user_id') AND project_id = sqlc.arg('project_id');
+
+-- name: PutBoardProjectFavorite :exec
+-- One place of the user's pinned projects (ADR-0184); not pinned yet: pinned there.
+INSERT INTO board_project_favorites (user_id, project_id, position)
+VALUES (sqlc.arg('user_id'), sqlc.arg('project_id'), sqlc.arg('position'))
+ON CONFLICT (user_id, project_id) DO UPDATE SET position = EXCLUDED.position;
+
+-- name: PutBoardPlacement :exec
+INSERT INTO board_placements (user_id, board_id, category_id, folder_id, position)
+VALUES (sqlc.arg('user_id'), sqlc.arg('board_id'), sqlc.narg('category_id'), sqlc.narg('folder_id'), sqlc.arg('position'))
+ON CONFLICT (user_id, board_id) DO UPDATE SET category_id = EXCLUDED.category_id, folder_id = EXCLUDED.folder_id, position = EXCLUDED.position;
+
+-- name: DeleteWorkspacePlacements :exec
+-- «Сбросить к общему виду» (ADR-0180): every board of the workspace follows the shared layout again.
+DELETE FROM board_placements p USING boards b
+WHERE b.id = p.board_id AND p.user_id = sqlc.arg('user_id') AND b.workspace_id = sqlc.arg('workspace_id');
+
+-- name: ListBoardHidden :many
+-- The boards among the given ones the user hid from their sidebar (ADR-0180).
+SELECT board_id FROM board_hidden
+WHERE user_id = sqlc.arg('user_id') AND board_id = ANY(sqlc.arg('board_ids')::uuid[]);
+
+-- name: AddBoardHidden :execrows
+INSERT INTO board_hidden (user_id, board_id) VALUES (sqlc.arg('user_id'), sqlc.arg('board_id'))
+ON CONFLICT DO NOTHING;
+
+-- name: RemoveBoardHidden :execrows
+DELETE FROM board_hidden WHERE user_id = sqlc.arg('user_id') AND board_id = sqlc.arg('board_id');
 
 -- name: GetBoardView :one
 SELECT * FROM board_views WHERE id = $1 AND board_id = $2;
@@ -374,11 +593,12 @@ INSERT INTO rooms (workspace_id, type, name, position) VALUES ($1, 'task', $2, 0
 -- name: InsertTask :one
 INSERT INTO tasks (board_id, number, title, description, status_id, priority, created_by, estimate,
                    start_on, due_on, parent_id, milestone_id, position, room_id, started_at, completed_at, completed_by,
-                   approval_required)
+                   approval_required, project_id)
 VALUES (sqlc.arg('board_id'), sqlc.arg('number'), sqlc.arg('title'), sqlc.arg('description'), sqlc.arg('status_id'),
         sqlc.arg('priority'), sqlc.arg('created_by'), sqlc.narg('estimate'), sqlc.narg('start_on'), sqlc.narg('due_on'),
         sqlc.narg('parent_id'), sqlc.narg('milestone_id'), sqlc.arg('position'), sqlc.arg('room_id'),
-        sqlc.narg('started_at'), sqlc.narg('completed_at'), sqlc.narg('completed_by'), sqlc.arg('approval_required'))
+        sqlc.narg('started_at'), sqlc.narg('completed_at'), sqlc.narg('completed_by'), sqlc.arg('approval_required'),
+        sqlc.narg('project_id'))
 RETURNING id;
 
 -- name: GetTaskRow :one
@@ -397,13 +617,13 @@ UPDATE tasks SET
     title = sqlc.arg('title'), description = sqlc.arg('description'), status_id = sqlc.arg('status_id'),
     priority = sqlc.arg('priority'), estimate = sqlc.narg('estimate'), start_on = sqlc.narg('start_on'),
     due_on = sqlc.narg('due_on'), parent_id = sqlc.narg('parent_id'), milestone_id = sqlc.narg('milestone_id'),
-    task_milestone_id = sqlc.narg('task_milestone_id'), position = sqlc.arg('position'),
+    task_milestone_id = sqlc.narg('task_milestone_id'), project_id = sqlc.narg('project_id'), position = sqlc.arg('position'),
     started_at = sqlc.narg('started_at'), completed_at = sqlc.narg('completed_at'), completed_by = sqlc.narg('completed_by'), updated_at = now()
 WHERE id = sqlc.arg('id');
 
 -- name: MoveTaskToBoard :exec
 UPDATE tasks SET board_id = sqlc.arg('board_id'), number = sqlc.arg('number'), status_id = sqlc.arg('status_id'),
-    milestone_id = NULL, parent_id = NULL, task_milestone_id = NULL, position = sqlc.arg('position'), updated_at = now()
+    milestone_id = NULL, parent_id = NULL, task_milestone_id = NULL, project_id = NULL, position = sqlc.arg('position'), updated_at = now()
 WHERE id = sqlc.arg('id');
 
 -- name: DetachSubtasks :exec
@@ -450,6 +670,16 @@ INSERT INTO task_labels (task_id, label_id) SELECT sqlc.arg('task_id'), unnest(s
 -- name: ListTaskRelations :many
 SELECT task_id, related_id, kind FROM task_relations
 WHERE task_id = ANY(sqlc.arg('task_ids')::uuid[]) OR related_id = ANY(sqlc.arg('task_ids')::uuid[]);
+
+-- name: ListRelationStubs :many
+-- The other sides of relations the caller cannot open (CBF-248, ADR-0182): the board setting
+-- «названия в связях» and the status to draw the icon. Only boards with relation_titles on.
+SELECT t.id, b.key AS board_key, t.number, t.title,
+       s.name AS status_name, s.type AS status_type, s.color AS status_color, s.icon AS status_icon
+FROM tasks t
+JOIN boards b ON b.id = t.board_id
+JOIN board_statuses s ON s.id = t.status_id
+WHERE t.id = ANY(sqlc.arg('ids')::uuid[]) AND b.relation_titles;
 
 -- name: InsertTaskRelation :execrows
 INSERT INTO task_relations (task_id, related_id, kind, created_by) VALUES ($1, $2, $3, $4)
@@ -549,12 +779,13 @@ RETURNING *;
 UPDATE task_subscribers SET notified_at = now() WHERE task_id = $1 AND user_id = ANY(sqlc.arg('user_ids')::uuid[]);
 
 -- name: MarkTaskSeen :one
--- Returns whether the task was unread.
+-- Opening the task (PUT /api/tasks/{id}/read): reads it and records the open (opened_at, the
+-- «Недавние» order, CBF-223) — also when it was read already. Returns whether it was unread.
 WITH old AS (
     SELECT (o.notified_at IS NOT NULL AND (o.seen_at IS NULL OR o.notified_at > o.seen_at)) AS unread
     FROM task_subscribers o WHERE o.task_id = sqlc.arg('task_id') AND o.user_id = sqlc.arg('user_id')
 ), upd AS (
-    UPDATE task_subscribers u SET seen_at = now() WHERE u.task_id = sqlc.arg('task_id') AND u.user_id = sqlc.arg('user_id')
+    UPDATE task_subscribers u SET seen_at = now(), opened_at = now() WHERE u.task_id = sqlc.arg('task_id') AND u.user_id = sqlc.arg('user_id')
 )
 SELECT coalesce((SELECT old.unread FROM old), false)::boolean;
 
@@ -623,6 +854,13 @@ SELECT id, name, size, mime FROM files WHERE id = ANY(sqlc.arg('ids')::uuid[]);
 SELECT * FROM messages WHERE room_id = sqlc.arg('room_id') AND deleted_at IS NULL
   AND (sqlc.narg('before')::uuid IS NULL OR id < sqlc.narg('before')::uuid)
 ORDER BY id DESC LIMIT sqlc.arg('lim');
+
+-- name: ListTaskStatusHistory :many
+-- The journal entries that open a status period (GET /tasks/{id}/status-spans), oldest first
+-- (id is uuidv7: its order is the time order).
+SELECT * FROM task_activity WHERE task_id = sqlc.arg('task_id')
+  AND kind IN ('created', 'status', 'moved_board')
+ORDER BY id;
 
 -- name: ListBoardActivity :many
 SELECT a.*, b.key AS board_key, t.number AS task_number FROM task_activity a

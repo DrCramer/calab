@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/redis/rueidis"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/db/sqlc"
@@ -114,27 +115,79 @@ func (s *Service) storageWaitOver(rec sqlc.RoomRecording) bool {
 	return s.Now().Sub(end) > s.StorageWait
 }
 
-// card posts the recording's chat card, or updates it.
-func (s *Service) card(ctx context.Context, rec sqlc.RoomRecording) {
-	if rec.StartedBy == nil {
-		return // the author's account is gone: a system message needs one
+// author is who posts the recording's card and owns its audio file: the starter; a recording
+// without one (the meeting autorecord, ADR-0181 §2, or a starter whose account is gone) — the
+// room's creator (a temporary room's organizer), else the workspace owner. The card itself keeps
+// started_by empty: clients say «Автозапись».
+func (s *Service) author(ctx context.Context, rec sqlc.RoomRecording) (uuid.UUID, bool) {
+	if rec.StartedBy != nil {
+		return *rec.StartedBy, true
 	}
-	payload := s.cardOf(rec)
-	if rec.MessageID != nil {
-		if err := s.system.Update(ctx, rec.WorkspaceID, *rec.MessageID, payload); err != nil {
-			slog.WarnContext(ctx, "recording: update chat card", "recording", rec.ID, "err", err)
-		}
-		return
+	return s.roomAuthor(ctx, rec.RoomID, rec.WorkspaceID)
+}
+
+// roomAuthor is the author of the system lines of a room that nobody wrote: its creator, else
+// the workspace owner.
+func (s *Service) roomAuthor(ctx context.Context, roomID, wsID uuid.UUID) (uuid.UUID, bool) {
+	if room, err := s.db.Q.GetRoom(ctx, roomID); err == nil && room.CreatedBy != nil {
+		return *room.CreatedBy, true
 	}
-	id, err := s.system.Post(ctx, rec.WorkspaceID, rec.RoomID, *rec.StartedBy, payload)
+	ws, err := s.db.Q.GetWorkspace(ctx, wsID)
 	if err != nil {
-		slog.WarnContext(ctx, "recording: post chat card", "recording", rec.ID, "err", err)
-		return
+		slog.WarnContext(ctx, "recording: the system line's author", "room", roomID, "err", err)
+		return uuid.Nil, false
 	}
-	if err := db.GuardExec(ctx, s.db, func(guarded *sqlc.Queries) error {
-		return guarded.SetRecordingMessage(ctx, sqlc.SetRecordingMessageParams{ID: rec.ID, MessageID: &id})
-	}); err != nil {
-		slog.WarnContext(ctx, "recording: remember chat card", "recording", rec.ID, "err", err)
+	return ws.OwnerID, true
+}
+
+// card posts the recording's chat card, or updates it. The first card may be wanted by two
+// writers at once: finish queues the upload (next_at = now) before its card is posted, and the
+// worker may take the job and come here with a copy of the row that has no card yet. The post
+// therefore runs under the row's lock and re-reads it: one card is posted, the other writer
+// updates it with the row as it is then (not with its own older copy).
+func (s *Service) card(ctx context.Context, rec sqlc.RoomRecording) {
+	author, ok := s.author(ctx, rec)
+	if !ok {
+		return // nobody to post it: a system message needs an author
+	}
+	if rec.MessageID == nil {
+		var msg sqlc.Message
+		posted := false
+		err := s.db.Tx(ctx, func(q *sqlc.Queries) error {
+			cur, err := q.LockRecording(ctx, rec.ID)
+			if err != nil {
+				return err
+			}
+			rec = cur
+			if cur.MessageID != nil {
+				return nil // posted meanwhile: updated below
+			}
+			raw, err := protojson.Marshal(s.cardOf(cur))
+			if err != nil {
+				return err
+			}
+			if msg, err = q.InsertSystemMessage(ctx, sqlc.InsertSystemMessageParams{RoomID: cur.RoomID, AuthorID: author, Payload: raw}); err != nil {
+				return err
+			}
+			posted = true
+			return q.SetRecordingMessage(ctx, sqlc.SetRecordingMessageParams{ID: cur.ID, MessageID: &msg.ID})
+		})
+		if db.IsNotFound(err) {
+			return // the recording is gone
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "recording: post chat card", "recording", rec.ID, "err", err)
+			return
+		}
+		if posted {
+			if err := s.system.Created(ctx, rec.WorkspaceID, msg); err != nil {
+				slog.WarnContext(ctx, "recording: publish chat card", "recording", rec.ID, "err", err)
+			}
+			return
+		}
+	}
+	if err := s.system.Update(ctx, rec.WorkspaceID, *rec.MessageID, s.cardOf(rec)); err != nil {
+		slog.WarnContext(ctx, "recording: update chat card", "recording", rec.ID, "err", err)
 	}
 }
 
@@ -526,6 +579,8 @@ func (s *Service) Maintain(ctx context.Context) {
 			reason = "disabled"
 		case s.PlanInactive != nil && s.PlanInactive(ctx, rec.WorkspaceID):
 			reason = StopPlanInactive
+		case rec.Auto && s.autoSwitchedOff(ctx, rec):
+			reason = StopAutoOff
 		case started != nil:
 			if _, busy := started[rec.RoomID]; busy {
 				if rec.EmptySince != nil {
@@ -541,12 +596,24 @@ func (s *Service) Maintain(ctx context.Context) {
 				reason = "empty"
 			}
 		}
+		if _, busy := started[rec.RoomID]; reason == "" && busy && rec.Auto {
+			// A meeting autorecord (no starter) with one person alone in the call for
+			// AloneTimeout: the meeting is over (ADR-0181 §2); it starts again with two people.
+			if n, err := s.people(ctx, rec.WorkspaceID, rec.RoomID); err != nil {
+				slog.WarnContext(ctx, "recording: people in the call", "recording", rec.ID, "err", err)
+			} else if over, err := s.alone(ctx, rec.ID, n); err != nil {
+				slog.WarnContext(ctx, "recording: alone in the call", "recording", rec.ID, "err", err)
+			} else if over {
+				reason = StopAlone
+			}
+		}
 		if reason != "" {
 			if _, err := s.requestStop(ctx, rec, reason, nil); err != nil {
 				slog.WarnContext(ctx, "recording: auto-stop", "recording", rec.ID, "reason", reason, "err", err)
 			}
 		}
 	}
+	s.AutoMaintain(ctx) // meeting autorecord: the starts to retry (ADR-0181 §2)
 	phoneEgresses, phoneRooms := s.maintainPhone(ctx)
 	if err := s.reconcile(ctx, phoneEgresses, phoneRooms); err != nil && ctx.Err() == nil {
 		slog.WarnContext(ctx, "recording: reconcile", "err", err)

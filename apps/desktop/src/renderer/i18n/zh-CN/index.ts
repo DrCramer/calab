@@ -11,11 +11,15 @@ import { zhMusic } from './music';
 import { zhMedia } from './media';
 import { zhMail } from './mail';
 import { zhRecording } from './recording';
+import { zhConversations } from './conversations';
 import { zhAnnot } from './annot';
+import { zhStreamQuality } from './streamQuality';
 import { zhPeople } from './people';
 import { zhFormer } from './former';
 import { zhAccount } from './account';
+import { zhTwoFactor } from './twoFactor';
 import { zhPrivacy } from './privacy';
+import { zhCrr } from './crr';
 import { zhModeration } from './moderation';
 import { zhReport } from './report';
 import { zhPicker } from './picker';
@@ -33,6 +37,7 @@ import { zhBoards } from './boards';
 import { zhBoards2 } from './boards2';
 import { zhHistory } from './history';
 import { zhMilestones } from './milestones';
+import { zhProjects } from './projects';
 import { zhTaskNotify } from './taskNotify';
 import { zhAutomations } from './automations';
 import { zhPlan } from './plan';
@@ -95,12 +100,16 @@ export const zhCN: Dict = {
   ...zhCustomPlan,
   ...zhFormer,
   ...zhAccount,
+  ...zhTwoFactor,
   ...zhPrivacy,
+  ...zhCrr,
   ...zhModeration,
   ...zhReport,
   ...zhMail,
   ...zhRecording,
+  ...zhConversations,
   ...zhAnnot,
+  ...zhStreamQuality,
   ...zhPicker,
   ...zhRoles,
   ...zhCalendar,
@@ -116,6 +125,7 @@ export const zhCN: Dict = {
   ...zhBoards2,
   ...zhHistory,
   ...zhMilestones,
+  ...zhProjects,
   ...zhTaskNotify,
   ...zhAutomations,
   'voice.pendingMember': '连接中…',
@@ -622,6 +632,9 @@ export const zhCN: Dict = {
   'voice.panel': '语音连接',
   'voice.level': '麦克风电平',
   'voice.devices': '设备',
+  'voice.quitCard': '退出 Calab',
+  'voice.quitConfirm': '通话中退出前询问',
+  'voice.quitConfirmHint': '关闭后，Calab 将直接离开房间并退出，不再询问',
   'voice.processing': '音频处理',
   'voice.thresholdLabel': '激活阈值',
   'perm.title': '权限',
@@ -781,6 +794,7 @@ export const zhCN: Dict = {
   'main.quitInCallDetail': '通话将会结束。',
   'main.quitConfirm': '退出',
   'main.quitCancel': '取消',
+  'main.quitDontAsk': '不再询问',
   'main.trayHintTitle': 'Calab 仍在托盘中运行',
   'main.trayHintBody': '通话不会中断。如需退出，请使用托盘图标菜单。',
   'main.menuAbout': '关于 Calab',

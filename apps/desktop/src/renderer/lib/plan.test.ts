@@ -5,7 +5,9 @@ import { t } from '../i18n';
 import { ApiError, toApiError } from './api/client';
 import {
   FREE_LIMITS,
+  MAX_BOARD_TASKS,
   PLAN_LABEL,
+  boardTaskCap,
   allowedCameraPreset,
   atLimit,
   audioTierLocked,
@@ -21,6 +23,7 @@ import {
   clampToCap,
   planHas,
   planHasAI,
+  planHasCRR,
   planHasIdentity,
   planUsage,
   setPlanBody,
@@ -241,6 +244,18 @@ describe('admin CUSTOM form', () => {
     expect(limitsFromForm({ ...f, bots: '1001' })).toEqual({ error: 'bots' });
   });
 
+  it('CBF-270: live tasks per board — 10 000 by default, editable up to the hard bound', () => {
+    const f = limitsFormFrom(Plan.FREE, undefined);
+    expect(f.boardTasks).toBe('10000');
+    expect(limitsFormFrom(Plan.TEAM, create(PlanLimitsSchema, { boardTasks: 25_000 })).boardTasks).toBe('25000');
+    expect(limitsFromForm({ ...f, boardTasks: '50000' })).toMatchObject({ limits: { boardTasks: MAX_BOARD_TASKS } });
+    expect(limitsFromForm({ ...f, boardTasks: '50001' })).toEqual({ error: 'boardTasks' });
+    // 0 = no plan limit still stops at the hard bound; a client without the field reads the same.
+    expect(boardTaskCap(create(PlanLimitsSchema, { boardTasks: 12_000 }))).toBe(12_000);
+    expect(boardTaskCap(create(PlanLimitsSchema, {}))).toBe(MAX_BOARD_TASKS);
+    expect(boardTaskCap(undefined)).toBe(MAX_BOARD_TASKS);
+  });
+
   it('PUT body: limits only with CUSTOM, end of the chosen day, trimmed note', () => {
     const limits = limitsFormFrom(Plan.FREE, undefined);
     const team = setPlanBody({ plan: Plan.TEAM, limits, validUntil: '2026-12-31', note: '  счёт 42 ' });
@@ -353,5 +368,14 @@ describe('plan caps for workspace voice defaults (#42)', () => {
     expect(limitsFormFrom(Plan.FREE, undefined).ai).toBe(false);
     const back = limitsFromForm(limitsFormFrom(Plan.ENTERPRISE, create(PlanLimitsSchema, { ai: true })));
     expect('limits' in back && back.limits.ai).toBe(true);
+  });
+  it('ADR-0181 planHasCRR: Business (PlanLimits.continuousRecording), not Free / Team / expired', () => {
+    expect(planHasCRR(undefined)).toBe(true);
+    const withCRR = (plan: Plan, continuousRecording: boolean, expired = false) => create(WorkspacePlanSchema, { plan, expired, limits: { continuousRecording } });
+    expect(planHasCRR(withCRR(Plan.ENTERPRISE, true))).toBe(true);
+    expect(planHasCRR(withCRR(Plan.TEAM, false))).toBe(false);
+    expect(planHasCRR(withCRR(Plan.ENTERPRISE, true, true))).toBe(false);
+    expect(planHasCRR(create(WorkspacePlanSchema, { plan: Plan.ENTERPRISE }))).toBe(true);
+    expect(planHasCRR(create(WorkspacePlanSchema, { plan: Plan.FREE }))).toBe(false);
   });
 });

@@ -641,6 +641,39 @@ body:has(.mat-sheet) [data-radix-popper-content-wrapper]:not(:has(> .tip)) {
   display: none;
 }
 
+/* The one scrollbar (CBF-240, Linear): the kanban's horizontal bar, at the bottom of the board's
+   visible area (the scroller is the viewport-high container, the columns scroll inside). `auto`
+   lets the ::-webkit-scrollbar rules apply; a styled bar is not an overlay one, so it neither
+   fades nor takes a timer. No bar when the columns fit; the phone scrolls by touch. */
+.scrollbar-x {
+  scrollbar-width: auto;
+}
+.scrollbar-x::-webkit-scrollbar {
+  display: block;
+  height: 10px;
+}
+.scrollbar-x::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollbar-x::-webkit-scrollbar-thumb {
+  background: var(--color-faint);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+.scrollbar-x::-webkit-scrollbar-thumb:hover {
+  background: var(--color-muted);
+  background-clip: padding-box;
+}
+/* Firefox (web client) has no ::-webkit-scrollbar: the standard properties, same tokens. Not set
+   for Chromium, where a non-auto scrollbar-color would switch the ::-webkit-scrollbar rules off. */
+@supports not selector(::-webkit-scrollbar) {
+  .scrollbar-x {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-faint) transparent;
+  }
+}
+
 /* Focus (docs/08 «Фокус», docs/09 #138): one ring, keyboard only. A mouse or touch press never
    leaves an outline — Chromium keeps :focus-visible false for a click and for a programmatic
    focus that follows one (Radix returning focus to a menu / dialog trigger); Tab shows it.
@@ -668,9 +701,30 @@ body:has(.mat-sheet) [data-radix-popper-content-wrapper]:not(:has(> .tip)) {
     outline-offset: 2px;
   }
 }
+/* Hand-rolled native selects (CBF-263, owner: «кривая стрелка»): macOS draws its chevron right on
+   the border, touching the curve. One unlayered rule for every select that does not use the
+   `Select` primitive's own `.select-chevron` (so a `px-*` utility cannot push the arrow back onto
+   the border) — the same ↕ chevron and geometry as the primitive: inside the right padding,
+   centred, 8 px from the edge. */
+select:not([multiple], [size], .select-chevron) {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 1.75rem; /* 28 px, as the primitive's pr-7: the 10 px arrow plus air to the border */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.5 5 1l2.5 2.5M2.5 6.5 5 9l2.5-2.5'/%3E%3C/svg%3E");
+  background-size: 10px 10px;
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+}
 :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select):focus-visible {
   outline: none;
   border-color: var(--color-focus);
+}
+/* The search field of the pickers (components/picker/Picker.tsx) is a filled plate without a
+   border: focus reads from the fill and the caret alone — no ring, no border colour (docs/08
+   «Фокус»). Unlayered like the rule above, so it keeps winning over it. */
+input[data-picker-field]:focus-visible {
+  outline: none;
+  border-color: transparent;
 }
 /* Keyboard-focusable scrollers (message list): inset ring; beats the library's inline style. */
 [data-virtuoso-scroller]:focus-visible {
@@ -1072,7 +1126,7 @@ body:has(.mat-sheet) [data-radix-popper-content-wrapper]:not(:has(> .tip)) {
 }
 /* Visual tests: no scrollbars — overlay scrollbars appear on every scroll and fade on their own
    timer, so a shot right after a scroll caught them half-faded (per-screen tests scroll first). */
-:root.test-stable * {
+:root.test-stable *:not(.scrollbar-x) {
   scrollbar-width: none !important;
 }
 
@@ -1156,6 +1210,35 @@ svg.lucide {
 }
 .syn-tag {
   color: var(--color-syn-tag);
+}
+/* Message markup (lib/markdown, ADR-0172). A quote: the reply quote's accent bar and tint
+   (bubble colours inside a bubble, the accent elsewhere). */
+.md-quote {
+  display: block;
+  margin: 2px 0;
+  padding: 1px 8px;
+  border-left: 3px solid var(--bubble-accent, var(--color-accent));
+  border-radius: var(--radius-row);
+  background: color-mix(in srgb, var(--bubble-accent, var(--color-accent)) 12%, transparent);
+}
+/* A hidden spoiler: a flat tint of the text colour over the text's own box (it keeps its size,
+   nothing jumps on reveal); the text itself is not painted. Static — no animation (docs/14). */
+.md-spoiler {
+  cursor: pointer;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 30%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.md-spoiler:hover {
+  background: color-mix(in srgb, currentColor 40%, transparent);
+}
+.md-spoiler:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.md-spoiler-text {
+  visibility: hidden;
 }
 .search-hit {
   background: var(--color-search-hit);

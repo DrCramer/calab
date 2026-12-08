@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	v1 "github.com/calaba/calaba/server/gen/calaba/v1"
+	"github.com/calaba/calaba/server/internal/crr"
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/db/sqlc"
 	"github.com/calaba/calaba/server/internal/notifications"
@@ -240,6 +241,9 @@ func EncodeSettings(s *v1.UserSettings) ([]byte, error) {
 	s.TaskNotifyBots = nil                   // users.task_notify_bots (ADR-0090)
 	s.CalendarZones = nil                    // users.calendar_zones (board #85)
 	s.VoiceMute = nil                        // users.voice_* (ADR-0168)
+	s.BoardSidebarHidden = nil               // users.board_sidebar_hidden (ADR-0180)
+	s.BoardSidebarCounted = nil              // users.board_sidebar_counted (ADR-0180)
+	s.BoardSidebarOrder = nil                // users.board_sidebar_order (ADR-0180)
 	return protojson.MarshalOptions{EmitDefaultValues: true}.Marshal(s)
 }
 
@@ -299,6 +303,9 @@ func Me(u sqlc.User) *v1.Me {
 	}
 	settings.CalendarZones = CalendarZones(u.CalendarZones)
 	settings.VoiceMute = VoiceMute(u.VoiceMuted, u.VoiceDeafened, u.VoiceMuteAt)
+	settings.BoardSidebarHidden = append(make([]string, 0, len(u.BoardSidebarHidden)), u.BoardSidebarHidden...)
+	settings.BoardSidebarCounted = append(make([]string, 0, len(u.BoardSidebarCounted)), u.BoardSidebarCounted...)
+	settings.BoardSidebarOrder = append(make([]string, 0, len(u.BoardSidebarOrder)), u.BoardSidebarOrder...)
 	me := &v1.Me{User: WithContacts(User(u), u), Email: email, Settings: settings,
 		EmailVerified: u.IsGuest || u.EmailVerifiedAt != nil,                 // guests have no email to verify
 		IsSuperadmin:  u.EmailVerifiedAt != nil && superadmin.IsPtr(u.Email)} // an unverified address proves nothing
@@ -325,6 +332,8 @@ func Session(s sqlc.Session, current uuid.UUID) *v1.Session {
 		ExpiresAt:  ts(s.ExpiresAt),
 		Current:    s.ID == current,
 		Authority:  SessionAuthority(s),
+		// ADR-0181 addendum: the `conversations` scope of an MCP connection.
+		McpConversations: s.McpConversations && s.Scope != nil && *s.Scope == "mcp",
 	}
 }
 
@@ -362,10 +371,17 @@ func Workspace(w sqlc.Workspace) *v1.Workspace {
 		StorageUsedBytes:  uint64(max(w.StorageUsedBytes, 0)),
 		AllowSelfNickname: w.AllowSelfNickname,
 		TimeFormat:        timeFormatFromDB(w.TimeFormat),
-		SipEnabled:        w.SipEnabled,
-		TempArchiveDays:   uint32(w.TempArchiveDays), //nolint:gosec // DB CHECK bounds it
-		OwnerSeesPrivate:  w.OwnerSeesPrivate,
-		MaxFileMb:         maxFileMB(w.MaxFileMb),
+		// ADR-0181 §6, §7: text 0 = forever.
+		CrrEnabled:         w.CrrEnabled,
+		CrrDefaultNewRooms: w.CrrDefaultNewRooms,
+		CrrAudioKeepDays:   uint32(max(w.CrrAudioKeepDays, 0)), //nolint:gosec // DB CHECK bounds it
+		CrrTextKeepDays:    keepDays(w.CrrTextKeepDays),
+		MeetingAutorecord:  w.MeetingAutorecord,
+		SipEnabled:         w.SipEnabled,
+		TempArchiveDays:    uint32(w.TempArchiveDays), //nolint:gosec // DB CHECK bounds it
+		OwnerSeesPrivate:   w.OwnerSeesPrivate,
+		MaxFileMb:          maxFileMB(w.MaxFileMb),
+		RequireTwoFactor:   w.RequireTwoFactor,
 	}
 }
 
@@ -415,6 +431,8 @@ func Member(m sqlc.WorkspaceMember, u sqlc.User, roleIDs []uuid.UUID) *v1.Worksp
 		JoinedAt:    ts(m.JoinedAt),
 		RoleIds:     perm.IDStrings(roleIDs),
 		BadgeId:     idp(m.BadgeID),
+		// ADR-0174: guests have no department in the client; the column stays across a demotion.
+		DepartmentId: idp(m.DepartmentID),
 		// ADR-0061: kept by the grant / revoke transaction, never negative.
 		AchievementCount: uint32(max(m.AchievementCount, 0)), //nolint:gosec // a count
 		// ADR-0117: kept with the member's sip_extensions row; guests never have one.
@@ -439,6 +457,20 @@ func Badges(rows []sqlc.WorkspaceBadge) []*v1.Badge {
 	out := make([]*v1.Badge, len(rows))
 	for i, b := range rows {
 		out[i] = Badge(b)
+	}
+	return out
+}
+
+// Department converts a department row (ADR-0174).
+func Department(d sqlc.Department) *v1.Department {
+	return &v1.Department{Id: d.ID.String(), WorkspaceId: d.WorkspaceID.String(), Name: d.Name}
+}
+
+// Departments converts department rows.
+func Departments(rows []sqlc.Department) []*v1.Department {
+	out := make([]*v1.Department, len(rows))
+	for i, d := range rows {
+		out[i] = Department(d)
 	}
 	return out
 }
@@ -627,8 +659,9 @@ func OverrideTargets(rows []sqlc.RoomPermission) []perm.OverrideTarget {
 	return out
 }
 
-// Room builds the wire room with effective media settings and its overrides.
-func Room(r sqlc.Room, defaults *v1.RoomMediaSettings, overrides []sqlc.RoomPermission) *v1.Room {
+// Room builds the wire room with effective media settings and its overrides. env: the recording
+// environment of the room's workspace (crr.Policy.EnvOf): Room.recording_mode is crr.Mode.
+func Room(r sqlc.Room, defaults *v1.RoomMediaSettings, overrides []sqlc.RoomPermission, env crr.Env) *v1.Room {
 	ovs := make([]*v1.RoomPermissionOverride, len(overrides))
 	for i, p := range overrides {
 		ovs[i] = Override(p)
@@ -655,6 +688,9 @@ func Room(r sqlc.Room, defaults *v1.RoomMediaSettings, overrides []sqlc.RoomPerm
 		CreatedBy:           idp(r.CreatedBy),
 		ArchivedAt:          tsp(r.ArchivedAt),
 		IconFileId:          idp(r.IconFileID),
+		ContinuousRecording: r.ContinuousRecording,
+		MeetingAutorecord:   r.MeetingAutorecord,
+		RecordingMode:       crr.RoomMode(r, env),
 	}
 }
 
@@ -868,4 +904,12 @@ func LocalMe(ctx context.Context, q *sqlc.Queries, u sqlc.User) (*v1.Me, error) 
 	}
 	out.IsSuperadmin = out.IsSuperadmin || err == nil && grant.RevokedAt == nil
 	return out, nil
+}
+
+// keepDays is a retention on the wire: nil (forever) = 0.
+func keepDays(p *int32) uint32 {
+	if p == nil {
+		return 0
+	}
+	return uint32(max(*p, 0)) //nolint:gosec // DB CHECK bounds it
 }

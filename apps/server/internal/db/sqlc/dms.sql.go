@@ -57,7 +57,7 @@ const createDMRoom = `-- name: CreateDMRoom :one
 INSERT INTO rooms (workspace_id, type, name, dm_key)
 VALUES (NULL, 'dm', 'dm', $1)
 ON CONFLICT (dm_key) WHERE dm_key IS NOT NULL DO NOTHING
-RETURNING id, workspace_id, type, name, topic, position, is_private, audio_bitrate_kbps, max_stream_preset, max_streams, created_at, archived_at, category_id, user_limit, voice_status, camera_limit, dm_key, allow_recording, restricted, emoji, guest_approval, expires_at, created_by, icon_file_id, join_leave_sound_max
+RETURNING id, workspace_id, type, name, topic, position, is_private, audio_bitrate_kbps, max_stream_preset, max_streams, created_at, archived_at, category_id, user_limit, voice_status, camera_limit, dm_key, allow_recording, restricted, emoji, guest_approval, expires_at, created_by, icon_file_id, join_leave_sound_max, continuous_recording, meeting_autorecord
 `
 
 // No row = a concurrent request created the pair's DM first (read it with GetDMByKey).
@@ -90,13 +90,15 @@ func (q *Queries) CreateDMRoom(ctx context.Context, dmKey *string) (Room, error)
 		&i.CreatedBy,
 		&i.IconFileID,
 		&i.JoinLeaveSoundMax,
+		&i.ContinuousRecording,
+		&i.MeetingAutorecord,
 	)
 	return i, err
 }
 
 const getDMByKey = `-- name: GetDMByKey :one
 
-SELECT id, workspace_id, type, name, topic, position, is_private, audio_bitrate_kbps, max_stream_preset, max_streams, created_at, archived_at, category_id, user_limit, voice_status, camera_limit, dm_key, allow_recording, restricted, emoji, guest_approval, expires_at, created_by, icon_file_id, join_leave_sound_max FROM rooms WHERE dm_key = $1 AND archived_at IS NULL
+SELECT id, workspace_id, type, name, topic, position, is_private, audio_bitrate_kbps, max_stream_preset, max_streams, created_at, archived_at, category_id, user_limit, voice_status, camera_limit, dm_key, allow_recording, restricted, emoji, guest_approval, expires_at, created_by, icon_file_id, join_leave_sound_max, continuous_recording, meeting_autorecord FROM rooms WHERE dm_key = $1 AND archived_at IS NULL
 `
 
 // Direct messages (ADR-0020). A DM is a room with type 'dm', no workspace and two rows in
@@ -130,6 +132,8 @@ func (q *Queries) GetDMByKey(ctx context.Context, dmKey *string) (Room, error) {
 		&i.CreatedBy,
 		&i.IconFileID,
 		&i.JoinLeaveSoundMax,
+		&i.ContinuousRecording,
+		&i.MeetingAutorecord,
 	)
 	return i, err
 }
@@ -184,7 +188,7 @@ func (q *Queries) IsAvatar(ctx context.Context, avatarFileID *uuid.UUID) (bool, 
 }
 
 const listDMCandidates = `-- name: ListDMCandidates :many
-SELECT u.id, u.email, u.password_hash, u.display_name, u.avatar_file_id, u.status_text, u.settings, u.created_at, u.disabled_at, u.status_emoji, u.status_expires_at, u.is_guest, u.guest_expires_at, u.timezone, u.email_verified_at, u.pending_email, u.locale, u.presence_status, u.presence_until, u.is_bot, u.birthday_day, u.birthday_month, u.birthday_year, u.birthday_hidden, u.event_reminders, u.event_reminders_dnd, u.storage_quota_bytes, u.work_start_min, u.work_end_min, u.work_days, u.hide_message_text_in_notifications, u.username, u.phone, u.task_notify_off, u.task_notify_bots, u.calendar_zones, u.deleted_at, u.voice_muted, u.voice_deafened, u.voice_mute_at FROM users u
+SELECT u.id, u.email, u.password_hash, u.display_name, u.avatar_file_id, u.status_text, u.settings, u.created_at, u.disabled_at, u.status_emoji, u.status_expires_at, u.is_guest, u.guest_expires_at, u.timezone, u.email_verified_at, u.pending_email, u.locale, u.presence_status, u.presence_until, u.is_bot, u.birthday_day, u.birthday_month, u.birthday_year, u.birthday_hidden, u.event_reminders, u.event_reminders_dnd, u.storage_quota_bytes, u.work_start_min, u.work_end_min, u.work_days, u.hide_message_text_in_notifications, u.username, u.phone, u.task_notify_off, u.task_notify_bots, u.calendar_zones, u.deleted_at, u.voice_muted, u.voice_deafened, u.voice_mute_at, u.board_sidebar_hidden, u.board_sidebar_counted, u.board_sidebar_order FROM users u
 WHERE u.id <> $1 AND NOT u.is_guest AND u.disabled_at IS NULL
   AND EXISTS (
     SELECT 1 FROM workspace_members a
@@ -257,6 +261,9 @@ func (q *Queries) ListDMCandidates(ctx context.Context, arg ListDMCandidatesPara
 			&i.VoiceMuted,
 			&i.VoiceDeafened,
 			&i.VoiceMuteAt,
+			&i.BoardSidebarHidden,
+			&i.BoardSidebarCounted,
+			&i.BoardSidebarOrder,
 		); err != nil {
 			return nil, err
 		}
@@ -270,7 +277,7 @@ func (q *Queries) ListDMCandidates(ctx context.Context, arg ListDMCandidatesPara
 
 const listDMs = `-- name: ListDMs :many
 SELECT r.id AS room_id, r.created_at AS room_created_at,
-       u.id, u.email, u.password_hash, u.display_name, u.avatar_file_id, u.status_text, u.settings, u.created_at, u.disabled_at, u.status_emoji, u.status_expires_at, u.is_guest, u.guest_expires_at, u.timezone, u.email_verified_at, u.pending_email, u.locale, u.presence_status, u.presence_until, u.is_bot, u.birthday_day, u.birthday_month, u.birthday_year, u.birthday_hidden, u.event_reminders, u.event_reminders_dnd, u.storage_quota_bytes, u.work_start_min, u.work_end_min, u.work_days, u.hide_message_text_in_notifications, u.username, u.phone, u.task_notify_off, u.task_notify_bots, u.calendar_zones, u.deleted_at, u.voice_muted, u.voice_deafened, u.voice_mute_at,
+       u.id, u.email, u.password_hash, u.display_name, u.avatar_file_id, u.status_text, u.settings, u.created_at, u.disabled_at, u.status_emoji, u.status_expires_at, u.is_guest, u.guest_expires_at, u.timezone, u.email_verified_at, u.pending_email, u.locale, u.presence_status, u.presence_until, u.is_bot, u.birthday_day, u.birthday_month, u.birthday_year, u.birthday_hidden, u.event_reminders, u.event_reminders_dnd, u.storage_quota_bytes, u.work_start_min, u.work_end_min, u.work_days, u.hide_message_text_in_notifications, u.username, u.phone, u.task_notify_off, u.task_notify_bots, u.calendar_zones, u.deleted_at, u.voice_muted, u.voice_deafened, u.voice_mute_at, u.board_sidebar_hidden, u.board_sidebar_counted, u.board_sidebar_order,
        rs.last_read_message_id,
        (lm.id IS NOT NULL)::boolean AS has_messages,
        coalesce(lm.id, r.id)::uuid AS last_message_id,
@@ -397,6 +404,9 @@ func (q *Queries) ListDMs(ctx context.Context, arg ListDMsParams) ([]ListDMsRow,
 			&i.User.VoiceMuted,
 			&i.User.VoiceDeafened,
 			&i.User.VoiceMuteAt,
+			&i.User.BoardSidebarHidden,
+			&i.User.BoardSidebarCounted,
+			&i.User.BoardSidebarOrder,
 			&i.LastReadMessageID,
 			&i.HasMessages,
 			&i.LastMessageID,

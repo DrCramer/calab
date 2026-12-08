@@ -23,6 +23,7 @@ import (
 	"github.com/calaba/calaba/server/internal/blob"
 	"github.com/calaba/calaba/server/internal/boards"
 	"github.com/calaba/calaba/server/internal/calendar"
+	"github.com/calaba/calaba/server/internal/crr"
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/db/sqlc"
 	"github.com/calaba/calaba/server/internal/events"
@@ -68,9 +69,12 @@ type Handlers struct {
 	email  EmailInvites
 	files  *files.Service
 	voice  rooms.VoiceRooms // nil: guests see nobody through a call (WithVoice)
+	crr    *crr.Policy      // the recording rule's switches (ADR-0181 §10, WithCRR); nil = nothing recorded
 	// emailGate: whether creating workspaces and invitations needs a confirmed address
 	// (ADR-0023, EMAIL_VERIFICATION, ADR-0065). The zero value requires one.
 	emailGate auth.EmailGate
+	// auth: the password confirmation of the two-factor switch (ADR-0178 §9); nil refuses it.
+	auth *auth.Service
 }
 
 // Limits against abuse of the shared disk (security review H2).
@@ -91,6 +95,12 @@ func NewHandlers(d *db.DB, ev events.Publisher, store blob.Store, limits Limits)
 // WithEmailGate applies EMAIL_VERIFICATION to creating workspaces and invitations (ADR-0065).
 func (h *Handlers) WithEmailGate(g auth.EmailGate) *Handlers { h.emailGate = g; return h }
 
+// WithAuth enables Workspace.require_two_factor changes (ADR-0178 §9).
+func (h *Handlers) WithAuth(a *auth.Service) *Handlers { h.auth = a; return h }
+
+// WithCRR gives the handlers the deployment's side of the recording rule (ADR-0181 §10).
+func (h *Handlers) WithCRR(p *crr.Policy) *Handlers { h.crr = p; return h }
+
 // Routes registers authenticated routes; wrap must apply auth + perm resolver.
 func (h *Handlers) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler) {
 	handle := func(pattern string, f httpx.HandlerFunc) { mux.Handle(pattern, wrap(f)) }
@@ -100,6 +110,8 @@ func (h *Handlers) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler
 	handle("GET /api/workspaces/{id}", h.get)
 	handle("PATCH /api/workspaces/{id}", h.update)
 	handle("GET /api/workspaces/{id}/audit", h.audit)
+	handle("GET /api/workspaces/{id}/recording-log", h.recordingLog)
+	handle("GET /api/workspaces/{id}/two-factor/summary", h.twoFactorSummary)
 	handle("DELETE /api/workspaces/{id}", h.delete)
 	handle("POST /api/workspaces/{id}/join", h.joinOpen)
 	handle("PUT /api/workspaces/{id}/notifications", h.setNotifications)
@@ -119,6 +131,7 @@ func (h *Handlers) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler
 	h.banRoutes(handle)
 	h.birthdayRoutes(handle)
 	h.badgeRoutes(handle)
+	h.departmentRoutes(handle)
 	h.backgroundRoutes(handle)
 	h.appRoutes(handle)
 	h.formerRoutes(handle)
@@ -206,9 +219,9 @@ func BillingStub(ctx context.Context, pl *plans.Service, ws sqlc.Workspace) (*v1
 
 // Snapshot builds the workspace state as seen by userID (rooms filtered by VIEW_ROOM), with
 // the plan from pl (nil = unset). Voice states and presences are filled in by the gateway.
-func Snapshot(ctx context.Context, q *sqlc.Queries, pl *plans.Service, ws sqlc.Workspace, userID uuid.UUID, me perm.Member) (*v1.WorkspaceSnapshot, error) {
+func Snapshot(ctx context.Context, q *sqlc.Queries, pl *plans.Service, pol *crr.Policy, ws sqlc.Workspace, userID uuid.UUID, me perm.Member) (*v1.WorkspaceSnapshot, error) {
 	role := me.Role
-	rs, lastMessages, err := rooms.Visible(ctx, q, ws, me)
+	rs, lastMessages, err := rooms.Visible(ctx, q, pol, ws, me)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +238,10 @@ func Snapshot(ctx context.Context, q *sqlc.Queries, pl *plans.Service, ws sqlc.W
 		return nil, err
 	}
 	backgrounds, err := q.ListWorkspaceBackgrounds(ctx, ws.ID)
+	if err != nil {
+		return nil, err
+	}
+	departments, err := q.ListDepartments(ctx, ws.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -347,13 +364,39 @@ func Snapshot(ctx context.Context, q *sqlc.Queries, pl *plans.Service, ws sqlc.W
 		}
 		boardCats = boards.Categories(rows)
 	}
+	// The recipient's own folders in «Избранное» (ADR-0180): people only.
+	var favFolders []*v1.BoardFavoriteFolder
+	if role != perm.RoleGuest && !viewerBot {
+		rows, err := q.ListFavoriteFolders(ctx, sqlc.ListFavoriteFoldersParams{UserID: userID, WorkspaceID: ws.ID})
+		if err != nil {
+			return nil, err
+		}
+		favFolders = boards.FavoriteFolders(rows)
+	}
+	// board_project_favorites (ADR-0184) waits: the caller fills it with
+	// boards.FillProjectFavorites — one query for all the snapshots of a READY (a per-workspace
+	// join here cost a READY of many workspaces its deadline).
 	// active_events (ADR-0038 §6) are filled by the caller with calendar.FillActive: one query
 	// for all the snapshots of a READY.
 	return &v1.WorkspaceSnapshot{Workspace: pbconv.ForViewer(pw, role), Role: role.Proto(), Rooms: rs, Members: members,
 		Permissions: bits, Categories: pbconv.Categories(cats), Recordings: recordings, Roles: pbconv.Roles(roles),
 		Badges: pbconv.Badges(badges), Backgrounds: pbconv.Backgrounds(backgrounds), Sounds: pbconv.Sounds(sounds),
-		Boards: bs, UnreadTaskIds: unread, SipCalls: sipCalls, SipMissed: uint32(max(sipMissed, 0)), Apps: pbconv.WorkspaceApps(apps), BoardCategories: boardCats, //nolint:gosec // ≤ 999
-		RoomLastMessages: lastMessages}, nil
+		Boards: bs, UnreadTaskIds: unread, SipCalls: sipCalls, SipMissed: uint32(max(sipMissed, 0)), Apps: pbconv.WorkspaceApps(apps), BoardCategories: boardCats, BoardFavoriteFolders: favFolders, //nolint:gosec // ≤ 999
+		RoomLastMessages: lastMessages, Departments: pbconv.Departments(departments), CrrAvailable: crrAvailable(ctx, pl, pol, ws, role, viewerBot)}, nil
+}
+
+// crrAvailable: continuous recording can run in the workspace — the deployment allows it
+// (CRR_ENABLED, CRR_WORKSPACES) and the plan includes it (ADR-0181 §10, open question 1); never
+// shown to guests and bots, who read nothing of the archive. A failed plan read counts as «no».
+// The plan is read through pl, the snapshot's own plans service (the instance whose cache its
+// app invalidates), never the process default: that may be another app's service, whose cache
+// nobody invalidates — it kept a stale plan for the other app's requests (CI shard app-4).
+func crrAvailable(ctx context.Context, pl *plans.Service, pol *crr.Policy, ws sqlc.Workspace, role perm.Role, bot bool) bool {
+	if role == perm.RoleGuest || bot || !pol.Gate().Allows(ws.ID) {
+		return false
+	}
+	ok, err := pl.AllowsContinuousRecording(ctx, ws.ID)
+	return ok && err == nil
 }
 
 // MemberPB loads a member's role ids and converts the membership row.
@@ -367,12 +410,12 @@ func MemberPB(ctx context.Context, q *sqlc.Queries, m sqlc.WorkspaceMember, u sq
 
 // joined publishes membership events after a user joined a workspace.
 func (h *Handlers) joined(ctx context.Context, ws sqlc.Workspace, m sqlc.WorkspaceMember) {
-	AnnounceJoin(ctx, h.db.Q, h.limits.Plans, h.events, ws, m)
+	AnnounceJoin(ctx, h.db.Q, h.limits.Plans, h.crr, h.events, ws, m)
 }
 
 // AnnounceJoin publishes WORKSPACE_MEMBER_ADD to the workspace and WORKSPACE_CREATE (with a
 // snapshot) to the new member's devices.
-func AnnounceJoin(ctx context.Context, q *sqlc.Queries, pl *plans.Service, pub events.Publisher, ws sqlc.Workspace, m sqlc.WorkspaceMember) {
+func AnnounceJoin(ctx context.Context, q *sqlc.Queries, pl *plans.Service, pol *crr.Policy, pub events.Publisher, ws sqlc.Workspace, m sqlc.WorkspaceMember) {
 	u, err := q.GetUser(ctx, m.UserID)
 	if err == nil {
 		if pb, err := MemberPB(ctx, q, m, u); err == nil {
@@ -388,7 +431,7 @@ func AnnounceJoin(ctx context.Context, q *sqlc.Queries, pl *plans.Service, pub e
 	if err != nil {
 		return
 	}
-	if snap, err := Snapshot(ctx, q, pl, ws, m.UserID, me); err == nil {
+	if snap, err := Snapshot(ctx, q, pl, pol, ws, m.UserID, me); err == nil {
 		isBot := false
 		if u, err := q.GetUser(ctx, m.UserID); err == nil {
 			isBot = u.IsBot
@@ -398,6 +441,10 @@ func AnnounceJoin(ctx context.Context, q *sqlc.Queries, pl *plans.Service, pub e
 		}
 		if err := calendar.FillActive(ctx, q, m.UserID, isBot, []*v1.WorkspaceSnapshot{snap}, time.Now()); err != nil {
 			slog.WarnContext(ctx, "workspace snapshot: meetings", "err", err)
+		}
+		// The member's pinned projects: the same one-query batch the READY uses.
+		if err := boards.FillProjectFavorites(ctx, q, m.UserID, isBot, []*v1.WorkspaceSnapshot{snap}); err != nil {
+			slog.WarnContext(ctx, "workspace snapshot: project favorites", "err", err)
 		}
 		pub.User(ctx, m.UserID, &v1.DispatchEvent{Event: &v1.DispatchEvent_WorkspaceCreate{
 			WorkspaceCreate: &v1.WorkspaceCreate{Snapshot: snap},
@@ -574,7 +621,7 @@ func (h *Handlers) get(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handlers) update(w http.ResponseWriter, r *http.Request) error {
-	wsID, role, err := requireManage(r)
+	wsID, bits, role, err := access(r)
 	if err != nil {
 		return err
 	}
@@ -582,7 +629,17 @@ func (h *Handlers) update(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(w, r, &req); err != nil {
 		return err
 	}
+	// Recording settings alone (ADR-0181 §6.3) need no MANAGE_WORKSPACE: checkRecording.
+	recording, recordingOnly := recordingFields(&req)
+	if !recordingOnly && !bits.Has(perm.ManageWorkspace) {
+		return httpx.Forbidden("MANAGE_WORKSPACE required")
+	}
 	p := sqlc.UpdateWorkspaceParams{ID: wsID}
+	if recording {
+		if err := checkRecording(&req, bits, role, &p); err != nil {
+			return err
+		}
+	}
 	if req.Slug != nil {
 		if err := ValidateSlug(req.GetSlug()); err != nil {
 			return err
@@ -681,30 +738,60 @@ func (h *Handlers) update(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	var ws sqlc.Workspace
-	if req.OwnerSeesPrivate != nil {
+	if req.OwnerSeesPrivate != nil && role != perm.RoleOwner {
 		// «Владелец видит приватное» (addendum 2026-10-14): the workspace owner's own decision, not
 		// delegable by roles; every change goes to the workspace journal.
-		if role != perm.RoleOwner {
-			return httpx.Forbidden("only the workspace owner changes who sees private items").WithDetails(rooms.ReasonOwnerOnly, 0, 0)
+		return httpx.Forbidden("only the workspace owner changes who sees private items").WithDetails(rooms.ReasonOwnerOnly, 0, 0)
+	}
+	if req.RequireTwoFactor != nil {
+		// ADR-0178 §9: a person's session with a fresh password confirmation (bots and requests
+		// on behalf are refused there).
+		if h.auth == nil {
+			return httpx.Forbidden("two-factor requirement is not available")
 		}
+		if err := h.auth.RequireRecentAuth(r.Context(), auth.MustFromContext(r.Context())); err != nil {
+			return err
+		}
+	}
+	twoFactorChanged := false
+	var was sqlc.Workspace // before the recording settings changed
+	var frozen []uuid.UUID // rooms the key fixed to «off» (applyRecording)
+	if req.OwnerSeesPrivate != nil || req.RequireTwoFactor != nil || recording {
 		err = h.db.Tx(r.Context(), func(q *sqlc.Queries) error {
-			n, err := q.SetOwnerSeesPrivate(r.Context(), sqlc.SetOwnerSeesPrivateParams{ID: wsID, On: req.GetOwnerSeesPrivate()})
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				if err := wsaudit.Toggle(r.Context(), q, wsID, uid(r), req.GetOwnerSeesPrivate()); err != nil {
+			if recording {
+				var err error
+				if was, err = applyRecording(r.Context(), q, h.crr, wsID, uid(r), p, &frozen); err != nil {
 					return err
 				}
 			}
+			if req.OwnerSeesPrivate != nil {
+				n, err := q.SetOwnerSeesPrivate(r.Context(), sqlc.SetOwnerSeesPrivateParams{ID: wsID, On: req.GetOwnerSeesPrivate()})
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					if err := wsaudit.Toggle(r.Context(), q, wsID, uid(r), req.GetOwnerSeesPrivate()); err != nil {
+						return err
+					}
+				}
+			}
+			if req.RequireTwoFactor != nil {
+				changed, err := setRequireTwoFactor(r.Context(), q, wsID, auth.MustFromContext(r.Context()), req.GetRequireTwoFactor())
+				if err != nil {
+					return err
+				}
+				twoFactorChanged = changed
+			}
+			var err error
 			ws, err = q.UpdateWorkspace(r.Context(), p)
 			return err
 		})
 	} else {
 		ws, err = db.GuardValue(r.Context(), h.db, func(guarded *sqlc.Queries) (sqlc.Workspace, error) { return guarded.UpdateWorkspace(r.Context(), p) })
 	}
-	if err == nil && req.OwnerSeesPrivate != nil {
-		// Who sees private rooms and boards changed for the owner: resolvers cached per request.
+	if err == nil && (req.OwnerSeesPrivate != nil || twoFactorChanged) {
+		// Who sees private rooms and boards changed for the owner, or who may enter at all:
+		// resolvers cached per request.
 		perm.FromContext(r.Context()).Invalidate()
 	}
 	if db.IsForeignKeyViolation(err) {
@@ -720,6 +807,13 @@ func (h *Handlers) update(w http.ResponseWriter, r *http.Request) error {
 	h.events.Workspace(r.Context(), wsID, &v1.DispatchEvent{Event: &v1.DispatchEvent_WorkspaceUpdate{WorkspaceUpdate: &v1.WorkspaceUpdate{Workspace: pb}}})
 	if mediaChanged {
 		h.publishRoomMedia(r.Context(), ws)
+	} else if recording {
+		// Room.recording_mode is effective: the voice rooms whose recording changed.
+		evs, err := recordingRoomUpdates(r.Context(), h.db.Q, h.crr, was, ws, frozen)
+		if err != nil {
+			return err
+		}
+		h.events.WorkspaceEvents(r.Context(), wsID, evs)
 	}
 	httpx.Write(w, http.StatusOK, &v1.UpdateWorkspaceResponse{Workspace: pb})
 	return nil
@@ -740,14 +834,14 @@ func (h *Handlers) publishRoomMedia(ctx context.Context, ws sqlc.Workspace) {
 	for _, o := range ovs {
 		byRoom[o.RoomID] = append(byRoom[o.RoomID], o)
 	}
-	defaults := pbconv.WorkspaceDefaults(ws)
+	defaults, env := pbconv.WorkspaceDefaults(ws), h.crr.EnvOf(ctx, ws)
 	var evs []*v1.DispatchEvent
 	for _, room := range rs {
 		if room.Type != "voice" {
 			continue
 		}
 		evs = append(evs, &v1.DispatchEvent{Event: &v1.DispatchEvent_RoomUpdate{
-			RoomUpdate: &v1.RoomUpdate{Room: pbconv.Room(room, defaults, byRoom[room.ID])},
+			RoomUpdate: &v1.RoomUpdate{Room: pbconv.Room(room, defaults, byRoom[room.ID], env)},
 		}})
 	}
 	h.events.WorkspaceEvents(ctx, ws.ID, evs)
@@ -765,9 +859,27 @@ func (h *Handlers) delete(w http.ResponseWriter, r *http.Request) error {
 	err = h.db.Tx(r.Context(), func(q *sqlc.Queries) error {
 		// Keys and deletion in one transaction: an upload committed in between would
 		// otherwise leave its blob behind (uploads after the delete fail on the FK).
+		// The workspace row and its conversations are locked first (ADR-0181 §12.1): a phrase's
+		// intake commits under a KEY SHARE lock of its conversation row (the FK), a new
+		// conversation under one of the workspace row. A commit in flight is waited for, so its
+		// audio is in the key list below; a later one fails on the FK.
+		if _, err := q.GetWorkspaceForUpdate(r.Context(), wsID); err != nil {
+			return err
+		}
+		if err := q.CrrLockWorkspaceConversations(r.Context(), wsID); err != nil {
+			return err
+		}
 		var err error
 		if keys, err = q.ListWorkspaceFileKeys(r.Context(), &wsID); err != nil {
 			return err
+		}
+		// The audio of recorded conversations (ADR-0181 §7, §12.1): its rows cascade too.
+		audio, err := q.CrrWorkspaceAudioKeys(r.Context(), wsID)
+		if err != nil {
+			return err
+		}
+		for _, k := range audio {
+			keys = append(keys, sqlc.ListWorkspaceFileKeysRow{Key: k})
 		}
 		// The billing account closes with the workspace (no further charges, auto-topup
 		// consent revoked); its money history stays (ADR-0080).
@@ -820,6 +932,13 @@ func (h *Handlers) memberResponse(ctx context.Context, ws sqlc.Workspace, m sqlc
 			return &v1.JoinWorkspaceResponse{IdentityAccess: &v1.WorkspaceIdentityAccess{WorkspaceId: ws.ID.String(), Mode: v1.IdentityPolicyMode_IDENTITY_POLICY_MODE_ENFORCED, Reason: v1.IdentityAccessReason_IDENTITY_ACCESS_REASON_SSO_REQUIRED}}, nil
 		}
 		return nil, err
+	}
+	if ws.RequireTwoFactor {
+		// ADR-0178 §8: joined, but this session may not see the workspace yet (the identity
+		// gate of the request, identitypolicy.Evaluate): only the access status.
+		if err := perm.CheckAccess(ctx, ws.ID, m.UserID); err != nil && httpx.AsError(err).Code == v1.ErrorCode_ERROR_CODE_TWO_FACTOR_SETUP_REQUIRED {
+			return &v1.JoinWorkspaceResponse{IdentityAccess: &v1.WorkspaceIdentityAccess{WorkspaceId: ws.ID.String(), Reason: v1.IdentityAccessReason_IDENTITY_ACCESS_REASON_TWO_FACTOR_REQUIRED}}, nil
+		}
 	}
 	u, err := h.db.Q.GetUser(ctx, m.UserID)
 	if err != nil {
@@ -1298,6 +1417,12 @@ func (h *Handlers) updateMember(w http.ResponseWriter, r *http.Request) error {
 			if m, err = q.UpdateMember(r.Context(), p); err != nil {
 				return err
 			}
+			// Across guest the two-factor requirement changes for the person (ADR-0178 §8).
+			if (perm.Role(before.Role) == perm.RoleGuest) != (perm.Role(m.Role) == perm.RoleGuest) {
+				if err := auth.ReevaluateMemberTwoFactor(r.Context(), q, wsID, target); err != nil {
+					return err
+				}
+			}
 			return h.limits.Plans.SeatRoleChanged(r.Context(), q, wsID, target, uid(r), before.Role, m.Role)
 		})
 	} else {
@@ -1411,6 +1536,10 @@ func (h *Handlers) promote(w http.ResponseWriter, r *http.Request) error {
 		}
 		// A guest takes no paid seat, a member does (ADR-0080 §4.1).
 		if err := h.limits.Plans.PromoteSeat(r.Context(), q, wsID, target, uid(r), m.Role); err != nil {
+			return err
+		}
+		// A member is no longer exempt from the two-factor requirement (ADR-0178 §8).
+		if err := auth.ReevaluateMemberTwoFactor(r.Context(), q, wsID, target); err != nil {
 			return err
 		}
 		return q.ClearGuestExpiry(r.Context(), target)

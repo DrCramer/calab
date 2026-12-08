@@ -61,6 +61,13 @@ export interface PickerPanelProps<T extends PickerItem> {
   onInput?: (text: string) => void;
   /** 1–9 with an empty field pick the n-th item (board status / priority menus, as in Linear). */
   digits?: boolean;
+  /**
+   * The active row on the accent fill (default). false: a neutral fill, the hover of list rows —
+   * the menus that read as properties of a thing (the task's status), not as choices.
+   */
+  accent?: boolean;
+  /** A key cap inside the field at the right: the menu's own hotkey («S» — status, «P» — priority). */
+  fieldShortcut?: string;
 }
 
 /**
@@ -88,6 +95,8 @@ export function PickerPanel<T extends PickerItem>({
   testId,
   onInput,
   digits = false,
+  accent = true,
+  fieldShortcut,
 }: PickerPanelProps<T>): ReactNode {
   const listId = useId();
   const ownInput = useRef<HTMLInputElement>(null);
@@ -214,7 +223,7 @@ export function PickerPanel<T extends PickerItem>({
         onClick={() => !disabled && onSelect(row.item)}
         className={cx(
           'flex cursor-default items-center gap-2 rounded-[var(--radius-row)] px-2 py-1 text-body',
-          on ? 'bg-accent-strong text-accent-fg' : 'text-fg',
+          on ? (accent ? 'bg-accent-strong text-accent-fg' : 'bg-hover text-fg') : 'text-fg',
         )}
         style={{ minHeight: rowPx }}
       >
@@ -250,8 +259,22 @@ export function PickerPanel<T extends PickerItem>({
           placeholder={placeholder}
           autoComplete="off"
           spellCheck={false}
-          className="selectable h-8 w-full min-w-0 rounded-[var(--radius-control)] border border-line bg-elev pl-8 pr-2 text-body text-fg placeholder:text-faint mobile:tap-h mobile:text-[16px] [&::-webkit-search-cancel-button]:hidden"
+          data-picker-field
+          // A filled plate one step off the popover material, no border: focus reads from the
+          // fill and the caret, never from a ring (styles.css, docs/08 «Фокус»).
+          className={cx(
+            'selectable h-[30px] w-full min-w-0 rounded-[var(--radius-row)] bg-input pl-8 text-body text-fg placeholder:text-muted mobile:tap-h mobile:text-[16px] [&::-webkit-search-cancel-button]:hidden',
+            fieldShortcut ? 'pr-8' : 'pr-2',
+          )}
         />
+        {fieldShortcut ? (
+          <kbd
+            aria-hidden
+            className="pointer-events-none absolute right-1.5 top-1/2 inline-flex h-[22px] min-w-[22px] -translate-y-1/2 items-center justify-center rounded-[4px] border border-line px-1 font-sans text-micro text-faint"
+          >
+            {fieldShortcut}
+          </kbd>
+        ) : null}
       </div>
       <div
         ref={list}

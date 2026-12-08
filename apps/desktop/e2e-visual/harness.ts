@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
-import { TaskAssigneeSchema, TaskNoticeKind, TaskReleaseSchema } from '@calaba/protocol';
+import { FileMetaSchema, TaskActivitySchema, TaskAssigneeSchema, TaskNoticeKind, TaskReleaseSchema } from '@calaba/protocol';
 import AxeBuilder from '@axe-core/playwright';
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { IDS, startMockServer, type MockServer } from '../e2e-support/mock-server';
@@ -405,6 +405,56 @@ export function seedRecentNotices(mock: MockServer): void {
   mock.boards.seedNotice(anna, 'MKT-2', { kind: TaskNoticeKind.STATUS, actorId: boris }, NOW.getTime() - 3 * 3600_000);
   mock.boards.seedNotice(anna, 'CAL-4', { kind: TaskNoticeKind.APPROVED, actorId: boris }, NOW.getTime() - 2 * 3600_000);
   mock.boards.seedNotice(anna, 'CAL-3', { kind: TaskNoticeKind.COMMENT, actorId: boris }, NOW.getTime() - 3600_000);
+  // CBF-223: CAL-4 was opened 20 minutes ago, MKT-2 yesterday; CAL-3 never.
+  mock.boards.seedOpened(anna, 'CAL-4', NOW.getTime() - 20 * 60_000);
+  mock.boards.seedOpened(anna, 'MKT-2', NOW.getTime() - 26 * 3600_000);
+}
+
+/**
+ * CAL-3's status history for the «время в статусе» tooltip: created in «Backlog» (14 Jan 08:06),
+ * moved to «Todo» at 09:30, to «В работе» at 15:00 (the seeded rule entry) — where it still is at
+ * NOW (15 Jan 13:30 MSK). Written straight into the mock after open(): the created entry gets its
+ * status (the server always journals one), the «Todo» move joins the journal.
+ */
+export function seedStatusSpans(mock: MockServer): void {
+  const t = mock.boards.taskByKey('CAL-3');
+  if (!t) throw new Error('no CAL-3');
+  const board = mock.boards.getBoard(t.task.boardId, IDS.users.anna);
+  const st = (name: string): string => board.statuses.find((s) => s.name === name)?.id ?? '';
+  const at = (iso: string) => create(TimestampSchema, { seconds: BigInt(Math.floor(Date.parse(iso) / 1000)) });
+  const made = mock.boards.activity.find((a) => a.taskId === t.task.id && a.kind === 'created');
+  if (made) made.after = { ...made.after, status_id: st('Backlog'), status_type: 'backlog' };
+  mock.boards.activity.push(
+    create(TaskActivitySchema, {
+      id: '00000000-0000-7000-8000-0000000c0001',
+      taskId: t.task.id,
+      boardId: t.task.boardId,
+      actorId: IDS.users.anna,
+      kind: 'status',
+      before: { status_id: st('Backlog'), status_type: 'backlog' },
+      after: { status_id: st('Todo'), status_type: 'unstarted' },
+      createdAt: at('2026-01-14T09:30:00Z'),
+    }),
+  );
+}
+
+/**
+ * CBF-208: CAL-3 with a long description and three files — a PDF with a long name, an xlsx and a
+ * picture (its thumbnail is in the mock) — so the «Файлы» block sits far below the text. Written
+ * straight into the mock (before the task is opened).
+ */
+export function seedTaskFiles(mock: MockServer): void {
+  const t = mock.boards.taskByKey('CAL-3');
+  if (!t) throw new Error('no CAL-3');
+  t.task.description = Array.from({ length: 7 }, (_, i) => `Абзац ${i + 1}. Эхо появляется, когда собеседник говорит громче обычного: воспроизведите на двух машинах, приложите лог звонка и запись экрана, сравните с версией 4.2.`).join('\n\n');
+  const f = (id: string, name: string, mime: string, size: number, image = false) =>
+    create(FileMetaSchema, { id, workspaceId: IDS.workspaces.main, name, mime, size: BigInt(size), ...(image ? { width: 720, height: 1280, thumbnailUrl: `/api/files/${id}/thumbnail` } : {}) });
+  t.task.attachments = [
+    f(IDS.files.pdf, 'Отчёт по нагрузочному тестированию эхоподавления, итоговая версия для руководства 2026.pdf', 'application/pdf', 245_760),
+    f(IDS.files.sheet, 'График отпусков 2026.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 19_456),
+    f(IDS.files.portrait, 'IMG_2041.png', 'image/png', 1_048_576, true),
+  ];
+  t.task.attachmentCount = 3;
 }
 
 /**
@@ -498,8 +548,10 @@ export function seedRichComments(mock: MockServer): void {
 /**
  * Board #117: every visible control of a toolbar (buttons, fields, segmented controls) is one
  * height - `--control-h-bar` - within 0.5 px, and sits centred on the toolbar's midline.
+ * `skip`: testids of full-height controls that are not toolbar plates (the board title row's
+ * object tabs, CBF-263 — their hit target spans the bar, their text sits on the midline).
  */
-export async function expectToolbarHeights(bar: Locator, name: string): Promise<void> {
+export async function expectToolbarHeights(bar: Locator, name: string, skip: string[] = []): Promise<void> {
   const rows = await bar.evaluate((root) => {
     const rb = root.getBoundingClientRect();
     const out: Array<{ what: string; h: number; mid: number }> = [];
@@ -512,9 +564,10 @@ export async function expectToolbarHeights(bar: Locator, name: string): Promise<
     });
     return out;
   });
-  expect(rows.length, `${name}: controls found`).toBeGreaterThan(2);
-  const target = rows.find((r) => r.what === 'new-task')?.h ?? rows[0]?.h ?? 0;
-  for (const r of rows) {
+  const kept = rows.filter((r) => !skip.includes(r.what));
+  expect(kept.length, `${name}: controls found`).toBeGreaterThan(2);
+  const target = kept.find((r) => r.what === 'new-task')?.h ?? kept[0]?.h ?? 0;
+  for (const r of kept) {
     expect(Math.abs(r.h - target), `${name}: ${r.what} is ${r.h}px, expected ${target}px`).toBeLessThanOrEqual(0.5);
     expect(Math.abs(r.mid), `${name}: ${r.what} is off the bar's midline by ${r.mid}px`).toBeLessThanOrEqual(1);
   }

@@ -15,6 +15,8 @@ export const IPC = {
   authSsoResult: 'auth:sso-result',
   authRestore: 'auth:restore',
   authLogin: 'auth:login',
+  /** The second sign-in step of an account with two-factor authentication (ADR-0178 §5). */
+  authLoginTwoFactor: 'auth:login-two-factor',
   authRegister: 'auth:register',
   authGuestJoin: 'auth:guest-join',
   authLogout: 'auth:logout',
@@ -90,6 +92,11 @@ export const IPC = {
   menuState: 'menu:state',
   /** main → renderer: a MenuAction id chosen in the menu bar / Dock menu. */
   menuAction: 'menu:action',
+  /**
+   * renderer → main: pop up a composer field's context menu with «Форматирование»
+   * (FormatMenuRequest, shared/menu.ts); resolves with the chosen kind or null.
+   */
+  menuFormatPopup: 'menu:format-popup',
 
   // ---- files ----
   filesDownload: 'files:download',
@@ -250,6 +257,8 @@ export interface ApiErrorJson {
   field?: string;
   /** ApiError.reason, when the server gives one (e.g. SESSION_REVOKED: REUSE). */
   reason?: string;
+  /** ApiError.two_factor_challenge of a 401 TWO_FACTOR_REQUIRED on sign-in (ADR-0178 §5). */
+  twoFactorChallenge?: string;
   status: number;
 }
 
@@ -272,6 +281,16 @@ export interface LoginArgs {
   serverUrl: string;
   email: string;
   password: string;
+}
+
+/**
+ * POST /api/auth/login/two-factor (ADR-0178 §5): the challenge of the 401 TWO_FACTOR_REQUIRED
+ * and a TOTP or recovery code. The challenge lives only in the sign-in form's state.
+ */
+export interface LoginTwoFactorArgs {
+  serverUrl: string;
+  challenge: string;
+  code: string;
 }
 
 export interface RegisterArgs extends LoginArgs {
@@ -344,6 +363,12 @@ export interface AppSettings {
    * system taskbar theme instead of the colour icon. Ignored on macOS (template icon) and Linux.
    */
   monoTrayIcon: boolean;
+  /**
+   * Settings → Голос «Спрашивать перед выходом во время звонка» (default on, CBF-198). Off — a quit
+   * during a call leaves the room and exits without the question. Set by the dialog's «Больше не
+   * спрашивать» checkbox or the toggle.
+   */
+  confirmQuitInCall: boolean;
   /** Main-owned: the one-time «Calab продолжает работать в трее» was shown. Not settable by the renderer. */
   trayHintShown: boolean;
 }
@@ -404,6 +429,7 @@ export interface MainStrings {
   quitInCallDetail: string;
   quitConfirm: string;
   quitCancel: string;
+  quitDontAsk: string;
   /** One-time tray balloon / notification after the first close-to-tray (Windows/Linux). */
   trayHintTitle: string;
   trayHintBody: string;
@@ -493,6 +519,7 @@ export const MAIN_STRING_KEYS = [
   'quitInCallDetail',
   'quitConfirm',
   'quitCancel',
+  'quitDontAsk',
   'trayHintTitle',
   'trayHintBody',
   'menuAbout',

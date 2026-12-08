@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  classifySignIn,
   consentRequest,
   dropLru,
+  errorCode,
+  LogThrottle,
   mayNavigate,
   mayNavigateFrame,
   originOf,
@@ -10,11 +13,14 @@ import {
   partitionOf,
   permissionCheck,
   permissionDecision,
+  providerError,
   resolveWithRemembered,
   sameEndpoint,
   sameSite,
   signInAllowed,
   signInAnswer,
+  siteSilentAnswer,
+  tokenReceivers,
   siteOf,
   touchLru,
   windowOpenDecision,
@@ -200,44 +206,102 @@ describe('workspaceSignIn (ADR-0159)', () => {
   const authorize = (over: Record<string, string | null> = {}, wsId = ws, origin = server): string => `${origin}/oidc/workspaces/${wsId}/authorize?${params(over)}`;
 
   it('answers the app workspace sign-in of our server, silently first', () => {
-    const r = workspaceSignIn(authorize(), server, ws, home);
+    const r = workspaceSignIn(authorize(), [server], ws, home);
     if (!r) throw new Error('no sign-in');
     expect(new URL(r.silent).searchParams.get('prompt')).toBe('none');
     expect(new URL(r.interactive).searchParams.has('prompt')).toBe(false);
     expect(r.redirectUri).toBe('https://support.example.com/oauth2/callback');
+    expect(r.provider).toBe(server);
+  });
+  it('answers an issuer on an alias of the session server, on that alias (CBF-209)', () => {
+    // A 1.7 session lives on app.calab.ru; the site's issuer is the provider's public origin.
+    const r = workspaceSignIn(authorize(), ['https://app.calab.ru', server], ws, home);
+    expect(r?.provider).toBe(server);
+    expect(r?.silent.startsWith(`${server}/oidc/`)).toBe(true);
+    expect(workspaceSignIn(authorize(), ['https://app.calab.ru'], ws, home)).toBeNull();
   });
   it.each([
-    ['another workspace', authorize({}, other)],
-    ['another server', authorize({}, ws, 'https://evil.example.com')],
-    ['http server', authorize({}, ws, 'http://app.calab.io')],
+    ['a host that only starts with ours', 'https://app.calab.io.evil.test'],
+    ['a host that only ends with ours', 'https://evilapp.calab.io'],
+    ['a subdomain of ours', 'https://x.app.calab.io'],
+    ['our host over http', 'http://app.calab.io'],
+    ['our alias over http', 'http://app.calab.ru'],
+    ['our alias on another port', 'https://app.calab.ru:8443'],
+    ['our host on another port', 'https://app.calab.io:444'],
+    ['our host as userinfo of another', 'https://app.calab.io@evil.test'],
+    ['our host with a trailing dot', 'https://app.calab.io.'],
+    ['a homograph of ours (IDN)', 'https://app.c\u0430lab.io'],
+  ])('%s is not our server, with the aliases known (CBF-209)', (_name, origin) => {
+    const servers = ['https://app.calab.ru', 'https://app.calab.io', 'https://meet.gptunnel.ru'];
+    expect(classifySignIn(authorize({}, ws, origin), servers, ws, home)).toEqual({ skip: 'other_server' });
+  });
+  it('an http or malformed entry of the server list is never ours', () => {
+    for (const s of ['http://app.calab.io', 'app.calab.io', 'https://', '', 'https://app.calab.io.evil.test'])
+      expect(classifySignIn(authorize(), [s], ws, home)).toEqual({ skip: 'other_server' });
+    // The default port and a path in the list are the same origin.
+    expect(workspaceSignIn(authorize(), ['https://app.calab.io:443/x'], ws, home)?.provider).toBe(server);
+  });
+  it.each([
+    ['another workspace', authorize({}, other), 'other_workspace'],
+    ['another server', authorize({}, ws, 'https://evil.example.com'), 'other_server'],
+    ['http server', authorize({}, ws, 'http://app.calab.io'), 'other_server'],
+    ['userinfo in the url', `https://u:p@app.calab.io/oidc/workspaces/${ws}/authorize?${params()}`, 'other_server'],
+    ['a fragment', `${authorize()}#x`, 'other_server'],
+    ['redirect to another site', authorize({ redirect_uri: 'https://evil.example.com/cb' }), 'redirect_elsewhere'],
+    ['redirect to a sibling host', authorize({ redirect_uri: 'https://other.example.com/oauth2/callback' }), 'redirect_elsewhere'],
+    ['redirect over http', authorize({ redirect_uri: 'http://support.example.com/cb' }), 'redirect_elsewhere'],
+    ['redirect with userinfo', authorize({ redirect_uri: 'https://x@support.example.com/cb' }), 'redirect_elsewhere'],
+    ['the site asks for a new sign-in', authorize({ prompt: 'login' }), 'fresh_auth'],
+    ['a new sign-in and a consent', authorize({ prompt: 'consent login' }), 'fresh_auth'],
+    ['max_age=0', authorize({ max_age: '0' }), 'fresh_auth'],
+    ['silence with max_age=0', authorize({ prompt: 'none', max_age: '0' }), 'fresh_auth'],
+    ['silence with another prompt', authorize({ prompt: 'none consent' }), 'site_options'],
+    ['an unknown prompt', authorize({ prompt: 'select_account' }), 'site_options'],
+    ['a repeated prompt', authorize({ prompt: 'consent consent' }), 'site_options'],
+    ['a malformed max_age', authorize({ max_age: '-1' }), 'site_options'],
+    ['a max_age that is not a number', authorize({ max_age: '1e3' }), 'site_options'],
+    ['a login hint', authorize({ login_hint: 'a@b.c' }), 'site_options'],
+    ['a request object', authorize({ request: 'x' }), 'site_options'],
+    ['no PKCE', authorize({ code_challenge: null }), 'not_code_flow'],
+    ['plain PKCE', authorize({ code_challenge_method: 'plain' }), 'not_code_flow'],
+    ['no nonce', authorize({ nonce: null }), 'not_code_flow'],
+    ['implicit flow', authorize({ response_type: 'token' }), 'not_code_flow'],
+    ['a duplicated parameter', `${authorize()}&redirect_uri=https%3A%2F%2Fevil.example.com%2Fcb`, 'not_code_flow'],
+  ])('leaves %s to the site, saying why', (_name, url, reason) => {
+    expect(workspaceSignIn(url, [server], ws, home)).toBeNull();
+    expect(classifySignIn(url, [server], ws, home)).toEqual({ skip: reason });
+  });
+  it.each([
     ['another path', `${server}/oidc/workspaces/${ws}/token?${params()}`],
     ['a path suffix', `${server}/oidc/workspaces/${ws}/authorize/x?${params()}`],
-    ['userinfo in the url', `https://u:p@app.calab.io/oidc/workspaces/${ws}/authorize?${params()}`],
-    ['a fragment', `${authorize()}#x`],
-    ['redirect to another site', authorize({ redirect_uri: 'https://evil.example.com/cb' })],
-    ['redirect to a sibling host', authorize({ redirect_uri: 'https://other.example.com/oauth2/callback' })],
-    ['redirect over http', authorize({ redirect_uri: 'http://support.example.com/cb' })],
-    ['redirect with userinfo', authorize({ redirect_uri: 'https://x@support.example.com/cb' })],
-    ['the site asks for prompt', authorize({ prompt: 'login' })],
-    ['the site asks for silence itself', authorize({ prompt: 'none' })],
-    ['max_age', authorize({ max_age: '0' })],
-    ['a login hint', authorize({ login_hint: 'a@b.c' })],
-    ['a request object', authorize({ request: 'x' })],
-    ['no PKCE', authorize({ code_challenge: null })],
-    ['plain PKCE', authorize({ code_challenge_method: 'plain' })],
-    ['no nonce', authorize({ nonce: null })],
-    ['implicit flow', authorize({ response_type: 'token' })],
-    ['a duplicated parameter', `${authorize()}&redirect_uri=https%3A%2F%2Fevil.example.com%2Fcb`],
-  ])('leaves %s to the site', (_name, url) => {
-    expect(workspaceSignIn(url, server, ws, home)).toBeNull();
+    ['the site itself', 'https://support.example.com/login'],
+  ])('does not take %s for a sign-in (nothing to log)', (_name, url) => {
+    expect(classifySignIn(url, [server], ws, home)).toBeNull();
+  });
+  it.each([
+    ['no prompt', {}, 'auto'],
+    ['an empty prompt', { prompt: '' }, 'auto'],
+    ['max_age', { max_age: '3600' }, 'auto'],
+    ["the site's own silence", { prompt: 'none' }, 'silent'],
+    ['silence with max_age', { prompt: 'none', max_age: '60' }, 'silent'],
+    ['a consent asked again', { prompt: 'consent' }, 'consent'],
+  ])('answers %s (OIDC prompt / max_age, CBF-209)', (_name, over, mode) => {
+    const r = workspaceSignIn(authorize(over), [server], ws, home);
+    expect(r?.mode).toBe(mode);
+    // The silent request is prompt=none with the rest as the site sent it (max_age included);
+    // the interactive one is the site's request as it is.
+    const silent = new URL(r?.silent ?? '');
+    expect(silent.searchParams.getAll('prompt')).toEqual(['none']);
+    expect(silent.searchParams.get('max_age')).toBe(new URL(authorize(over)).searchParams.get('max_age'));
+    expect(r?.interactive).toBe(authorize(over));
   });
   it('needs a known workspace and a valid app address', () => {
-    expect(workspaceSignIn(authorize(), server, '', home)).toBeNull();
-    expect(workspaceSignIn(authorize(), server, ws, 'not a url')).toBeNull();
-    expect(workspaceSignIn(authorize(), '', ws, home)).toBeNull();
+    expect(workspaceSignIn(authorize(), [server], '', home)).toBeNull();
+    expect(workspaceSignIn(authorize(), [server], ws, 'not a url')).toBeNull();
+    expect(workspaceSignIn(authorize(), [], ws, home)).toBeNull();
   });
   it('allows a private http app to get its answer over http', () => {
-    const r = workspaceSignIn(authorize({ redirect_uri: 'http://intranet.local/cb' }), server, ws, 'http://intranet.local/');
+    const r = workspaceSignIn(authorize({ redirect_uri: 'http://intranet.local/cb' }), [server], ws, 'http://intranet.local/');
     expect(r?.redirectUri).toBe('http://intranet.local/cb');
   });
 });
@@ -254,6 +318,12 @@ describe('signInAnswer / consentRequest / sameEndpoint (ADR-0159)', () => {
       expect(signInAnswer(`${cb}?error=${err}`, server, cb)).toEqual({ kind: 'fallback' });
     expect(signInAnswer(null, server, cb)).toEqual({ kind: 'fallback' });
     expect(signInAnswer(`${cb}?code=a&error=x`, server, cb)).toEqual({ kind: 'fallback' });
+  });
+  it('providerError: only the error code goes to the log', () => {
+    expect(providerError(`${cb}?error=login_required&state=secret`, server)).toBe('login_required');
+    expect(providerError(`${cb}?code=calab_oc_x&state=s`, server)).toBe('unexpected');
+    expect(providerError(`${cb}?error=${'x'.repeat(80)}`, server)).toBe('unexpected');
+    expect(providerError(null, server)).toBe('no_answer');
   });
   it('a code addressed elsewhere is never loaded', () => {
     expect(signInAnswer('https://evil.example.com/oauth2/callback?code=a', server, cb)).toEqual({ kind: 'fallback' });
@@ -272,10 +342,74 @@ describe('signInAnswer / consentRequest / sameEndpoint (ADR-0159)', () => {
     expect(sameEndpoint('https://support.example.com:8443/oauth2/callback', cb)).toBe(false);
     expect(sameEndpoint(`${cb}#x`, cb)).toBe(false);
   });
+  it("the site's own prompt=none gets the provider's answer at its redirect_uri, code or error", () => {
+    expect(siteSilentAnswer(`${cb}?error=consent_required&state=s`, server, cb)).toBe(`${cb}?error=consent_required&state=s`);
+    expect(siteSilentAnswer(`${cb}?code=a&state=s`, server, cb)).toBe(`${cb}?code=a&state=s`);
+    expect(siteSilentAnswer('https://evil.example.com/oauth2/callback?error=x', server, cb)).toBeNull();
+    expect(siteSilentAnswer('/oauth/consent?request=x', server, cb)).toBeNull();
+    expect(siteSilentAnswer(null, server, cb)).toBeNull();
+  });
   it('limits sign-ins per app per minute', () => {
     const now = 1_000_000;
     expect(signInAllowed([now - 1000, now - 2000], now)).toBe(true);
     expect(signInAllowed([now - 1000, now - 2000, now - 3000], now)).toBe(false);
     expect(signInAllowed([now - 61_000, now - 62_000, now - 63_000], now)).toBe(true);
+  });
+});
+
+describe('tokenReceivers (CBF-209)', () => {
+  const ws = '01a0da5f-326c-7369-a76d-57f9527e8d83';
+  const iss = (origin: string, path = `/oidc/workspaces/${ws}`): string => `${origin}${path}`;
+  it('the session server and the issuer it names', () => {
+    expect(tokenReceivers('https://app.calab.ru', iss('https://app.calab.io'), ws)).toEqual(['https://app.calab.ru', 'https://app.calab.io']);
+    expect(tokenReceivers('https://app.calab.io', iss('https://app.calab.io'), ws)).toEqual(['https://app.calab.io']);
+  });
+  it.each([
+    ['no document', null],
+    ['not a string', 42],
+    ['http', iss('http://app.calab.io')],
+    ['userinfo', iss('https://u@app.calab.io')],
+    ['another workspace', iss('https://app.calab.io', '/oidc/workspaces/11111111-2222-4333-8444-555555555555')],
+    ['another path', iss('https://app.calab.io', '/')],
+    ['a query', `${iss('https://app.calab.io')}?x=1`],
+    ['a fragment', `${iss('https://app.calab.io')}#x`],
+    ['not a URL', 'app.calab.io'],
+  ])('an issuer with %s adds nothing', (_name, issuer) => {
+    expect(tokenReceivers('https://app.calab.io', issuer, ws)).toEqual(['https://app.calab.io']);
+  });
+  it('a session server over http or with userinfo is no receiver', () => {
+    expect(tokenReceivers('http://app.calab.io', null, ws)).toEqual([]);
+    expect(tokenReceivers('https://u:p@app.calab.io', null, ws)).toEqual([]);
+    expect(tokenReceivers('', iss('https://app.calab.io'), ws)).toEqual(['https://app.calab.io']);
+  });
+});
+
+describe('LogThrottle / errorCode (CBF-209)', () => {
+  it('one line per key a window, with the count dropped', () => {
+    const t = new LogThrottle(60_000);
+    expect(t.take('a:other_server', 0)).toEqual({ dropped: 0 });
+    expect(t.take('a:other_server', 1_000)).toBeNull();
+    expect(t.take('a:other_server', 59_999)).toBeNull();
+    expect(t.take('a:denied_earlier', 1_000)).toEqual({ dropped: 0 });
+    expect(t.take('a:other_server', 60_000)).toEqual({ dropped: 2 });
+    expect(t.take('a:other_server', 60_001)).toBeNull();
+  });
+  it('stays bounded: the oldest key goes', () => {
+    const t = new LogThrottle(60_000, 2);
+    t.take('a', 0);
+    t.take('b', 0);
+    t.take('c', 0);
+    expect(t.take('a', 1)).toEqual({ dropped: 0 });
+    expect(t.take('c', 1)).toBeNull();
+  });
+  it('errorCode: the kind, never the message', () => {
+    expect(errorCode(new TypeError('https://x/cb?code=secret'))).toBe('TypeError');
+    expect(errorCode(Object.assign(new Error('connect ECONNRESET 1.2.3.4'), { code: 'ECONNRESET' }))).toBe('Error:ECONNRESET');
+    expect(errorCode(Object.assign(new Error('x'), { code: 'token secret' }))).toBe('Error');
+    const odd = new Error('x');
+    odd.name = 'Bearer calab_at_secret';
+    expect(errorCode(odd)).toBe('Error');
+    expect(errorCode('https://x/cb?code=secret')).toBe('string');
+    expect(errorCode(undefined)).toBe('undefined');
   });
 });

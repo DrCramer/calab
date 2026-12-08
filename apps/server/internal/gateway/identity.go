@@ -274,6 +274,8 @@ var eventScope = map[protoreflect.Name]bool{
 	"board_rule_update": true, "board_rule_delete": true, "task_git_links_update": true,
 	// Achievement catalogs (ADR-0061, amendment 1): workspace channel, every member.
 	"workspace_achievements_update": true,
+	// Departments (ADR-0174): workspace channel, every member.
+	"workspace_departments_update": true,
 	// Balance billing (ADR-0080): workspace-attributed (workspace_id), published on the owner's
 	// user channel only; lease-gated by that workspace like every scoped event.
 	"billing_update": true,
@@ -317,6 +319,19 @@ var eventScope = map[protoreflect.Name]bool{
 	// The caller dismissed inbox items on another device (CBF-155, ADR-0163): their user
 	// channel only, personal like notes.
 	"inbox_dismiss": false,
+	// The caller read inbox tasks on another device (ADR-0176): their user channel only.
+	"inbox_read": false,
+	// The caller starred or unstarred a board (CBF-242): their user channel only; carries the
+	// workspace and the board, so it is lease-gated by that workspace like every scoped event.
+	"board_favorite_update": true,
+	// The caller hid a board from their sidebar or showed it again (ADR-0180): like
+	// board_favorite_update.
+	"board_hidden_update": true,
+	// Where the caller put boards in their own column (ADR-0180): like board_favorite_update.
+	"board_placement_update": true,
+	// The caller's own pinned board projects of a workspace changed (ADR-0184): like
+	// board_favorite_update — the user channel only, gated by that workspace.
+	"board_project_favorite_update": true, "room_conversation": true,
 }
 
 // knownScopedEvent: the variant is explicitly classified as workspace-scoped; an absent
@@ -360,7 +375,7 @@ func (h *Hub) prepareEvent(ctx context.Context, enc *encEvent) {
 			*v1.DispatchEvent_CallRing, *v1.DispatchEvent_CallState,
 			*v1.DispatchEvent_NotesCreate, *v1.DispatchEvent_NotesUpdate, *v1.DispatchEvent_NotesDelete,
 			*v1.DispatchEvent_BotCreate, *v1.DispatchEvent_BotUpdate, *v1.DispatchEvent_BotDelete,
-			*v1.DispatchEvent_UserBlocksUpdate, *v1.DispatchEvent_InboxDismiss:
+			*v1.DispatchEvent_UserBlocksUpdate, *v1.DispatchEvent_InboxDismiss, *v1.DispatchEvent_InboxRead:
 			scopes[uuid.Nil] = true
 		case *v1.DispatchEvent_EventReminder:
 			// A reminder of the user's own imported CalDAV event (ADR-0045 amendment 3): personal,
@@ -595,7 +610,7 @@ func (h *Hub) enforceIdentitySession(ctx context.Context, s *Session) {
 		if err != nil {
 			continue
 		}
-		snap, err := workspaces.Snapshot(ctx, h.db.Q, h.cfg.Plans, row, s.user, member)
+		snap, err := workspaces.Snapshot(ctx, h.db.Q, h.cfg.Plans, h.cfg.CRR, row, s.user, member)
 		if err != nil {
 			continue
 		}
@@ -739,6 +754,10 @@ func (h *Hub) identityNotification(payload string) {
 		User      *string   `json:"user"` // absent: legacy publisher, access applies to everyone
 		Policy    int64     `json:"policy_version"`
 		Access    int64     `json:"access_version"`
+		// Reevaluate: an unversioned change (two-factor, ADR-0178): the leases of the workspace
+		// (the user's, when User is set) are dropped without a version tombstone, so the next
+		// pass decides from the DB at once — closing or reopening the workspace.
+		Reevaluate bool `json:"reevaluate"`
 	}
 	if json.Unmarshal([]byte(payload), &notice) == nil && notice.Workspace != uuid.Nil {
 		// access_version is per (workspace, user): comparing user A's version with B's
@@ -774,6 +793,11 @@ func (h *Hub) identityNotification(payload string) {
 			access := accessFor(s)
 			s.leases.mu.Lock()
 			l := s.leases.workspaces[notice.Workspace]
+			if notice.Reevaluate && (notice.User == nil || *notice.User == "" || *notice.User == s.user.String()) && !l.until.IsZero() {
+				l.until = time.Time{}
+				s.leases.workspaces[notice.Workspace] = l
+				s.leases.revision++
+			}
 			if notice.Policy > l.versions.Policy || access > l.versions.Access {
 				l.until = time.Time{}
 				l.versions.Policy = max(l.versions.Policy, notice.Policy)
@@ -808,6 +832,8 @@ func identityAccessStatus(ws uuid.UUID, d identitypolicy.Decision, err error, p 
 		reason = v1.IdentityAccessReason_IDENTITY_ACCESS_REASON_BILLING_SUSPENDED
 	case identitypolicy.RecentAuthRequired:
 		reason = v1.IdentityAccessReason_IDENTITY_ACCESS_REASON_RECENT_AUTH_REQUIRED
+	case identitypolicy.TwoFactorRequired:
+		reason = v1.IdentityAccessReason_IDENTITY_ACCESS_REASON_TWO_FACTOR_REQUIRED
 	case identitypolicy.StateUnavailable:
 		reason = v1.IdentityAccessReason_IDENTITY_ACCESS_REASON_DEPENDENCY_UNAVAILABLE
 	}

@@ -4,7 +4,7 @@ import { t, type MessageKey } from '../i18n';
 import { ApiError } from '../lib/api/client';
 import { api } from '../lib/api/endpoints';
 import { mayManageIntegrations } from '../lib/permissions';
-import { retryRefusalKey, stopReasonKey, withEvent, withSnapshot, withoutRooms, type ActiveRecording, type RecordingMap, type RetryAction } from '../lib/recording';
+import { retryRefusalKey, stopReasonKey, withEvent, withNotRecorded, withoutExpired, withSnapshot, withoutRooms, type NotRecordedMap, type RecordingMap, type RetryAction } from '../lib/recording';
 import { playSound } from '../lib/sounds';
 import { useRecordings } from '../stores/recordings';
 import { myUserId } from '../stores/session';
@@ -13,6 +13,7 @@ import { useUi } from '../stores/ui';
 import { setVoice, useVoice } from '../stores/voice';
 import { memberName, rolesOf, useWorkspaces } from '../stores/workspaces';
 import { startSpeechReports } from './recordingSpeech';
+import { startCrrNotices } from './crr';
 
 /**
  * Meeting recording on the client (ADR-0025): the server's state of which rooms are recorded
@@ -26,8 +27,10 @@ import { startSpeechReports } from './recordingSpeech';
 export function resetRecordings(snaps: readonly WorkspaceSnapshot[]): void {
   let map: RecordingMap = {};
   for (const s of snaps) if (s.workspace) map = withSnapshot(map, s.workspace.id, s.recordings);
-  // A READY after a reconnect replays nothing: announce only what changed in my room.
+  // A READY after a reconnect replays nothing: announce only what changed in my room. The
+  // «not recorded» lines are of the old connection: the server repeats them while they hold.
   commit(map, null);
+  setNotRecorded({});
 }
 
 /** WORKSPACE_CREATE (joined a workspace): its recordings. */
@@ -39,11 +42,29 @@ export function applySnapshotRecordings(snap: WorkspaceSnapshot): void {
 /** ROOM_RECORDING. */
 export function onRoomRecording(ev: RoomRecording): void {
   commit(withEvent(useRecordings.getState().byRoom, ev), ev);
+  setNotRecorded(withNotRecorded(useRecordings.getState().notRecorded, ev, Date.now()));
+}
+
+let notRecordedTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Stores the «not recorded» lines and arms one timer for the earliest to end (no ticking: a
+ * single timeout per change, none while no line is shown).
+ */
+function setNotRecorded(next: NotRecordedMap): void {
+  if (next === useRecordings.getState().notRecorded) return;
+  useRecordings.getState().setNotRecorded(next);
+  clearTimeout(notRecordedTimer);
+  notRecordedTimer = undefined;
+  const ends = Object.values(next).map((n) => n.until);
+  if (ends.length === 0) return;
+  notRecordedTimer = setTimeout(() => setNotRecorded(withoutExpired(useRecordings.getState().notRecorded, Date.now())), Math.max(0, Math.min(...ends) - Date.now()) + 50);
 }
 
 /** A deleted room / a workspace I left. */
-export function dropRecordings(drop: (roomId: string, r: ActiveRecording) => boolean): void {
+export function dropRecordings(drop: (roomId: string, r: { workspaceId: string }) => boolean): void {
   commit(withoutRooms(useRecordings.getState().byRoom, drop), null);
+  setNotRecorded(withoutRooms(useRecordings.getState().notRecorded, drop));
 }
 
 /**
@@ -61,7 +82,7 @@ function commit(next: RecordingMap, ev: RoomRecording | null): void {
   if (before?.recordingId === after?.recordingId) return;
   if (after) {
     playSound('recStart');
-    if (after.byUserId !== myUserId()) toast.info(t('rec.notice.started', { name: memberName(after.workspaceId, after.byUserId) }));
+    if (after.byUserId !== myUserId()) toast.info(after.auto ? t('rec.notice.startedAuto') : t('rec.notice.started', { name: memberName(after.workspaceId, after.byUserId) }));
   } else if (before) {
     playSound('recStop');
     const reason = ev?.roomId === room ? ev.stopReason : '';
@@ -77,8 +98,8 @@ function commit(next: RecordingMap, ev: RoomRecording | null): void {
 function syncVoice(): void {
   const { roomId, recording } = useVoice.getState();
   const r = roomId ? useRecordings.getState().byRoom[roomId] : undefined;
-  const next = r ? { byUserId: r.byUserId, since: r.since } : null;
-  if (next?.byUserId === recording?.byUserId && next?.since === recording?.since) return;
+  const next = r ? { byUserId: r.byUserId, auto: r.auto, since: r.since } : null;
+  if (next?.byUserId === recording?.byUserId && next?.auto === recording?.auto && next?.since === recording?.since) return;
   setVoice({ recording: next });
 }
 
@@ -89,13 +110,14 @@ export function startRecordingSync(): void {
   if (started) return;
   started = true;
   startSpeechReports(); // my on-air time while my room is recorded: names in the transcript (ADR-0169)
+  startCrrNotices(); // ADR-0181: «Комната записывается» on joining / switching continuous recording
   useRecordings.subscribe(syncVoice);
   // Only a room change matters here (the voice store changes many times a second: levels).
   useVoice.subscribe((s, p) => {
     if (s.roomId === p.roomId) return;
     syncVoice();
     const r = s.roomId ? useRecordings.getState().byRoom[s.roomId] : undefined;
-    if (r) toast.info(t('rec.notice.join', { name: memberName(r.workspaceId, r.byUserId) }));
+    if (r) toast.info(r.auto ? t('rec.notice.joinAuto') : t('rec.notice.join', { name: memberName(r.workspaceId, r.byUserId) }));
   });
 }
 

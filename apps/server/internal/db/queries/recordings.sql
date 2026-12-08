@@ -27,8 +27,8 @@ SELECT pg_advisory_xact_lock(hashtext('room_recordings.start'));
 SELECT count(*) FROM room_recordings WHERE status IN ('pending', 'recording');
 
 -- name: InsertRecording :one
-INSERT INTO room_recordings (id, workspace_id, room_id, started_by, file)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO room_recordings (id, workspace_id, room_id, started_by, auto, file)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *;
 
 -- name: GetRecording :one
@@ -138,6 +138,11 @@ RETURNING *;
 -- name: SetRecordingMessage :exec
 UPDATE room_recordings SET message_id = $2 WHERE id = $1;
 
+-- name: LockRecording :one
+-- The row under its lock for the rest of the transaction: the first chat card of a recording is
+-- posted once (recording.card).
+SELECT * FROM room_recordings WHERE id = $1 FOR UPDATE;
+
 -- name: ListRecordingFilesToDelete :many
 -- Local files no longer needed: done (once its audio was attached or given up), deleted, or
 -- failed / stuck and stopped (or last sent again) before `before` (7 days).
@@ -223,9 +228,13 @@ RETURNING *;
 -- name: DeleteRecording :one
 -- «Удалить запись» (docs/09 #50): the row stays for its card; the result, the audio link and any
 -- pending work go. An upload / poll in flight is ended as failed ('deleted'). The speech
--- timeline and the matched speakers go too (ADR-0169).
+-- timelines (the clients' and the recorder's, ADR-0181 addendum 2026-12-08) and the matched
+-- speakers go too (ADR-0169).
 WITH speech AS (
     DELETE FROM room_recording_speech WHERE recording_id = $1 AND EXISTS (
+        SELECT 1 FROM room_recordings x WHERE x.id = $1 AND x.deleted_at IS NULL AND x.status NOT IN ('pending', 'recording'))
+), track AS (
+    DELETE FROM room_recording_track_speech WHERE recording_id = $1 AND EXISTS (
         SELECT 1 FROM room_recordings x WHERE x.id = $1 AND x.deleted_at IS NULL AND x.status NOT IN ('pending', 'recording'))
 )
 UPDATE room_recordings SET deleted_at = now(), deleted_by = sqlc.narg('deleted_by')::uuid,
@@ -302,3 +311,34 @@ SELECT DISTINCT number FROM sip_calls
 WHERE room_id = sqlc.arg('room_id')::uuid AND answered_at IS NOT NULL
   AND answered_at < sqlc.arg('until')::timestamptz AND coalesce(ended_at, now()) > sqlc.arg('since')::timestamptz
 LIMIT 3;
+
+-- name: RecordingStoppedByUserSince :one
+-- ADR-0181 §2: a participant's manual stop switches the meeting autorecord off until the end of
+-- the call (since = when the current call in the room began).
+SELECT EXISTS (
+    SELECT 1 FROM room_recordings
+    WHERE room_id = $1 AND stop_reason = 'user' AND stopped_at >= sqlc.arg('since')::timestamptz
+)::boolean;
+
+-- name: AutoRecordingFailures :one
+-- ADR-0181 §2: the meeting autorecords of the current call (since = its start) that failed — the
+-- egress did not start, or it ended by itself (or was lost) while the call went on, at any time
+-- after the start (a call that ended starts a new `since`) —, and when the last of them began: the
+-- backoff of the next attempt.
+SELECT count(*)::int AS failures, coalesce(max(started_at), sqlc.arg('since')::timestamptz)::timestamptz AS last
+FROM room_recordings
+WHERE room_id = $1 AND auto AND started_at >= sqlc.arg('since')::timestamptz
+  AND (error = 'recorder_failed' OR stop_reason IN ('egress', 'lost'));
+
+-- name: ListMeetingAutorecordRooms :many
+-- Temporary voice rooms with the meeting autorecord on (their own setting, else the workspace's;
+-- ADR-0181 §2) and no recording in progress: the worker retries their start (no slot, a lost
+-- participant_joined, the setting switched on mid-call). The deployment switches, the pairing and
+-- the people in the call are checked by the caller (recording.AutoStart).
+SELECT r.id, r.workspace_id FROM rooms r
+JOIN workspaces w ON w.id = r.workspace_id
+WHERE r.expires_at IS NOT NULL AND r.archived_at IS NULL AND r.type = 'voice' AND r.allow_recording
+  AND coalesce(r.meeting_autorecord, w.meeting_autorecord)
+  AND NOT EXISTS (SELECT 1 FROM room_recordings rr WHERE rr.room_id = r.id AND rr.status IN ('pending', 'recording'))
+ORDER BY r.id
+LIMIT 1000;

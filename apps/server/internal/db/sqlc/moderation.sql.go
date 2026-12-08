@@ -144,7 +144,7 @@ func (q *Queries) IsBanned(ctx context.Context, arg IsBannedParams) (bool, error
 }
 
 const listBans = `-- name: ListBans :many
-SELECT b.workspace_id, b.user_id, b.email, b.reason, b.banned_by, b.created_at, u.id, u.email, u.password_hash, u.display_name, u.avatar_file_id, u.status_text, u.settings, u.created_at, u.disabled_at, u.status_emoji, u.status_expires_at, u.is_guest, u.guest_expires_at, u.timezone, u.email_verified_at, u.pending_email, u.locale, u.presence_status, u.presence_until, u.is_bot, u.birthday_day, u.birthday_month, u.birthday_year, u.birthday_hidden, u.event_reminders, u.event_reminders_dnd, u.storage_quota_bytes, u.work_start_min, u.work_end_min, u.work_days, u.hide_message_text_in_notifications, u.username, u.phone, u.task_notify_off, u.task_notify_bots, u.calendar_zones, u.deleted_at, u.voice_muted, u.voice_deafened, u.voice_mute_at
+SELECT b.workspace_id, b.user_id, b.email, b.reason, b.banned_by, b.created_at, u.id, u.email, u.password_hash, u.display_name, u.avatar_file_id, u.status_text, u.settings, u.created_at, u.disabled_at, u.status_emoji, u.status_expires_at, u.is_guest, u.guest_expires_at, u.timezone, u.email_verified_at, u.pending_email, u.locale, u.presence_status, u.presence_until, u.is_bot, u.birthday_day, u.birthday_month, u.birthday_year, u.birthday_hidden, u.event_reminders, u.event_reminders_dnd, u.storage_quota_bytes, u.work_start_min, u.work_end_min, u.work_days, u.hide_message_text_in_notifications, u.username, u.phone, u.task_notify_off, u.task_notify_bots, u.calendar_zones, u.deleted_at, u.voice_muted, u.voice_deafened, u.voice_mute_at, u.board_sidebar_hidden, u.board_sidebar_counted, u.board_sidebar_order
 FROM workspace_bans b
 JOIN users u ON u.id = b.user_id
 WHERE b.workspace_id = $1
@@ -212,6 +212,9 @@ func (q *Queries) ListBans(ctx context.Context, workspaceID uuid.UUID) ([]ListBa
 			&i.User.VoiceMuted,
 			&i.User.VoiceDeafened,
 			&i.User.VoiceMuteAt,
+			&i.User.BoardSidebarHidden,
+			&i.User.BoardSidebarCounted,
+			&i.User.BoardSidebarOrder,
 		); err != nil {
 			return nil, err
 		}
@@ -246,7 +249,7 @@ SET suspended_at     = $1,
     suspended_reason = $2,
     suspended_by     = $3
 WHERE id = $4
-RETURNING id, slug, name, icon_file_id, visibility, owner_id, created_at, default_audio_bitrate_kbps, default_max_stream_preset, default_max_streams, storage_quota_bytes, storage_used_bytes, allow_self_nickname, default_camera_limit, suspended_at, suspended_reason, suspended_by, time_format, sip_enabled, disk_trash_days, wiki_trash_days, temp_archive_days, owner_sees_private, canvas_trash_days, default_join_leave_sound_max, upload_burst, upload_per_hour, max_file_mb
+RETURNING id, slug, name, icon_file_id, visibility, owner_id, created_at, default_audio_bitrate_kbps, default_max_stream_preset, default_max_streams, storage_quota_bytes, storage_used_bytes, allow_self_nickname, default_camera_limit, suspended_at, suspended_reason, suspended_by, time_format, sip_enabled, disk_trash_days, wiki_trash_days, temp_archive_days, owner_sees_private, canvas_trash_days, default_join_leave_sound_max, upload_burst, upload_per_hour, max_file_mb, require_two_factor, crr_enabled, crr_default_new_rooms, crr_audio_keep_days, crr_text_keep_days, meeting_autorecord
 `
 
 type SetWorkspaceSuspensionParams struct {
@@ -294,6 +297,12 @@ func (q *Queries) SetWorkspaceSuspension(ctx context.Context, arg SetWorkspaceSu
 		&i.UploadBurst,
 		&i.UploadPerHour,
 		&i.MaxFileMb,
+		&i.RequireTwoFactor,
+		&i.CrrEnabled,
+		&i.CrrDefaultNewRooms,
+		&i.CrrAudioKeepDays,
+		&i.CrrTextKeepDays,
+		&i.MeetingAutorecord,
 	)
 	return i, err
 }
@@ -304,7 +313,7 @@ SET upload_burst    = $1,
     upload_per_hour = $2,
     max_file_mb     = $3
 WHERE id = $4
-RETURNING id, slug, name, icon_file_id, visibility, owner_id, created_at, default_audio_bitrate_kbps, default_max_stream_preset, default_max_streams, storage_quota_bytes, storage_used_bytes, allow_self_nickname, default_camera_limit, suspended_at, suspended_reason, suspended_by, time_format, sip_enabled, disk_trash_days, wiki_trash_days, temp_archive_days, owner_sees_private, canvas_trash_days, default_join_leave_sound_max, upload_burst, upload_per_hour, max_file_mb
+RETURNING id, slug, name, icon_file_id, visibility, owner_id, created_at, default_audio_bitrate_kbps, default_max_stream_preset, default_max_streams, storage_quota_bytes, storage_used_bytes, allow_self_nickname, default_camera_limit, suspended_at, suspended_reason, suspended_by, time_format, sip_enabled, disk_trash_days, wiki_trash_days, temp_archive_days, owner_sees_private, canvas_trash_days, default_join_leave_sound_max, upload_burst, upload_per_hour, max_file_mb, require_two_factor, crr_enabled, crr_default_new_rooms, crr_audio_keep_days, crr_text_keep_days, meeting_autorecord
 `
 
 type SetWorkspaceUploadLimitsParams struct {
@@ -352,6 +361,12 @@ func (q *Queries) SetWorkspaceUploadLimits(ctx context.Context, arg SetWorkspace
 		&i.UploadBurst,
 		&i.UploadPerHour,
 		&i.MaxFileMb,
+		&i.RequireTwoFactor,
+		&i.CrrEnabled,
+		&i.CrrDefaultNewRooms,
+		&i.CrrAudioKeepDays,
+		&i.CrrTextKeepDays,
+		&i.MeetingAutorecord,
 	)
 	return i, err
 }

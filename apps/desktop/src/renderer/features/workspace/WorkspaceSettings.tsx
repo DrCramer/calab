@@ -10,23 +10,24 @@ import { CanvasSettingsTab } from '../canvas/CanvasSettings';
 import { audioTierKbps, compareScreenSharePresets, type ConcreteScreenSharePreset, CANVAS_BITS, canvasPermissions, DISK_BITS, diskPermissions, IdentityFeature, WIKI_BITS, wikiPermissions, WorkspaceRole, WorkspaceVisibility, type Invite, ScreenSharePreset } from '@calaba/protocol';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AudioLines, Ban, DoorOpen, Flag, Bot as BotIcon, Cake, Copy, Gem, HardDrive, KeyRound, BookOpen, Shapes, AppWindow, Library, Lock, Search, Settings2, Shield, Sparkles, Trash2, TriangleAlert, Upload, UserMinus, UserPlus, Users } from 'lucide-react';
+import { AudioLines, Ban, CircleDot, Building2, DoorOpen, Flag, Bot as BotIcon, Cake, Copy, Gem, HardDrive, KeyRound, BookOpen, Shapes, AppWindow, Library, Lock, Search, Settings2, Shield, Sparkles, Trash2, TriangleAlert, Upload, UserMinus, UserPlus, Users } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { Avatar } from '../../components/Avatar';
 import { confirmAction } from '../../components/Confirm';
 import { slugError } from './slugError';
 import { MediaImg } from '../../components/MediaImg';
 import { SettingsWindow, type SettingsSection } from '../../components/SettingsWindow';
-import { Button, Card, Empty, IconButton, Input, Row, Segmented, Select, Spinner, Stepper, Toggle } from '../../components/ui';
+import { Button, Card, Empty, IconButton, Input, Row, Segmented, Select, Spinner, Stepper, Toggle, cx } from '../../components/ui';
 import { getLocale, t, type MessageKey } from '../../i18n';
 import { errorText, identityNotConfigured } from '../../lib/api/errors';
 import { api, thumbnailPath, uploadFile, uploadPath } from '../../lib/api/endpoints';
 import { fmt, type TimeFormatPref } from '../../lib/format';
 import { ICON_SIDE, IMAGE_ACCEPT, avatarFile } from '../../lib/image';
 import { workspaceInitials } from '../../lib/initials';
-import { can, settingsAccess, workspacePerms } from '../../lib/permissions';
+import { can, mayManageMembers, mayManageRecordings, mayViewJournals, settingsAccess, workspacePerms } from '../../lib/permissions';
 import { TempRoomsCards } from './TempRoomsCards';
 import { PrivacyCard } from './PrivacyCard';
+import { RequireTwoFactorCard, useMembersWithoutTwoFactor } from '../twoFactor/WorkspaceTwoFactor';
 import { inviteUrl } from '../../services/links';
 import { useSession } from '../../stores/session';
 import { toast } from '../../stores/toasts';
@@ -36,7 +37,9 @@ import { MAX_USES } from '../people/RoomLinkTab';
 import { ROLE_LABEL } from '../shell/MembersPanel';
 import { matchMember } from '../people/memberPickItems';
 import { parseQuery } from '../../lib/memberSearch';
-import { canEditMemberBirthday, canRemoveMember, canRenameMember } from '../people/members';
+import { canEditMemberBirthday, canRemoveMember, canRenameMember, canSetMemberDepartment } from '../people/members';
+import { DepartmentSelect } from '../people/ProfileDepartment';
+import { DepartmentsEditor } from './DepartmentsEditor';
 import { MemberBirthdayDialog } from '../people/MemberBirthdayDialog';
 import { MemberBirthdaysTable } from './MemberBirthdaysTable';
 import { NickInline } from '../people/NickInline';
@@ -58,6 +61,7 @@ import { RolesTab } from './RolesTab';
 import { LibraryTab, SEGMENT_LABEL } from './LibraryTab';
 import { LIBRARY_TAB, librarySegments, resolveSettingsTab } from './library';
 import { BotsTab } from './BotsTab';
+import { CrrSettingsTab } from '../crr/CrrSettingsTab';
 import { UpcomingBirthdays } from './UpcomingBirthdays';
 import { Choice } from '../../components/Choice';
 import { asEnum } from '../../lib/enums';
@@ -115,6 +119,8 @@ export function WorkspaceSettingsDialog({
   const wikiManage = (wikiPermissions(myRoles, { guest: entry.role === WorkspaceRole.GUEST }) & WIKI_BITS.MANAGE) !== 0n;
   const canvasManage = (canvasPermissions(myRoles, { guest: entry.role === WorkspaceRole.GUEST }) & CANVAS_BITS.MANAGE) !== 0n;
   const requested = resolveSettingsTab(tab);
+  const recordings = mayManageRecordings(myRoles);
+  const journals = mayViewJournals(myRoles);
   const identityPanel = (feature: IdentityFeature, about: ReactNode, content: ReactNode): ReactNode =>
     identityStatus.isPending ? (
       <div className="grid place-items-center py-6">
@@ -175,6 +181,11 @@ export function WorkspaceSettingsDialog({
     ...(wikiManage ? [{ id: 'wiki', label: t('wiki.section'), icon: BookOpen, keywords: t('wiki.settings.trash'), content: <WikiSettingsTab workspaceId={workspaceId} /> }] : []),
     // «Холст» (ADR-0126 §1): the trash retention — CANVAS_MANAGE (ADMINISTRATOR includes it).
     ...(canvasManage ? [{ id: 'canvas', label: t('canvas.section'), icon: Shapes, keywords: t('canvas.settings.trash'), content: <CanvasSettingsTab workspaceId={workspaceId} /> }] : []),
+    // «Запись» (ADR-0181): continuous recording and meeting auto-recording — the owner (the key),
+    // MANAGE_RECORDINGS (rooms, defaults, retention), VIEW_JOURNALS (the journal); never guests.
+    ...(entry.role !== WorkspaceRole.GUEST && (owner || recordings || journals)
+      ? [{ id: 'recording', label: t('crr.tab'), icon: CircleDot, keywords: `${t('crr.key')} ${t('crr.meetingCard')}`, content: <CrrSettingsTab workspaceId={workspaceId} /> }]
+      : []),
     // «Тариф» (ADR-0024): every member sees it; an older server sends no plan — no tab.
     ...(entry.ws.plan ? [{ id: 'plan', label: t('plan.tab'), icon: Gem, content: <PlanTab workspaceId={workspaceId} /> }] : []),
     // «AI интеграция» (CBF-60): the AI model (MANAGE_INTEGRATIONS) and the GPTunneL meeting recording
@@ -318,6 +329,8 @@ function GeneralTab({ workspaceId }: { workspaceId: string }): ReactNode {
         </Row>
       </Card>
       <PrivacyCard workspaceId={workspaceId} />
+      {/* ADR-0178 §9: «Обязательная двухфакторная аутентификация» (MANAGE_WORKSPACE, as the whole tab). */}
+      <RequireTwoFactorCard workspaceId={workspaceId} />
     </>
   );
 }
@@ -422,20 +435,28 @@ const FILTER_ROLE: Record<Exclude<RoleFilter, 'all'>, WorkspaceRole> = {
  * «Участники» (docs/09 #26): search (nickname or profile name) + role filter on top; each row —
  * the name in its role colour + RoleMark, editable in place for who may rename (NickInline; the
  * same right and API as «Изменить ник» in the member menu), 🎂 «Изменить день рождения»
- * (docs/09 #77), the role select and «Исключить». With MANAGE_NICKNAMES, «Дни рождения» opens
- * the table of every member's date (MemberBirthdaysTable).
+ * (docs/09 #77), the department select (ADR-0174, MANAGE_MEMBERS, once the workspace has
+ * departments), the role select and «Исключить». With MANAGE_NICKNAMES, «Дни рождения» opens the
+ * table of every member's date (MemberBirthdaysTable); with MANAGE_MEMBERS, «Отделы» opens the
+ * department editor (DepartmentsEditor).
  */
 function MembersTab({ workspaceId }: { workspaceId: string }): ReactNode {
   const entry = useWorkspaces((s) => s.byId[workspaceId]);
   const me = useSession((s) => s.me?.user?.id ?? '');
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<RoleFilter>('all');
-  const [view, setView] = useState<'list' | 'birthdays'>('list');
+  const [view, setView] = useState<'list' | 'birthdays' | 'departments'>('list');
   const [birthdayOf, setBirthdayOf] = useState<string | null>(null);
+  // ADR-0178 §11: an admin (MANAGE_WORKSPACE) sees who has not set up two-factor authentication.
+  const manageWorkspace = useWorkspaces((s) => !!s.byId[workspaceId] && settingsAccess(rolesOf(s.byId[workspaceId], me)).workspace);
+  const withoutTwoFactor = useMembersWithoutTwoFactor(workspaceId, manageWorkspace);
   if (!entry) return null;
   const myRoles = rolesOf(entry, me);
   const manageBirthdays = can(workspacePerms(myRoles), 'MANAGE_NICKNAMES');
   if (view === 'birthdays' && manageBirthdays) return <MemberBirthdaysTable workspaceId={workspaceId} onBack={() => setView('list')} />;
+  const manageMembers = mayManageMembers(myRoles);
+  if (view === 'departments' && manageMembers) return <DepartmentsEditor workspaceId={workspaceId} onBack={() => setView('list')} />;
+  const departments = entry.departments.length > 0 && manageMembers;
   const owner = entry.role === WorkspaceRole.OWNER;
   const nameOf = (m: (typeof entry.members)[string]): string => m.nickname || m.user?.displayName || '';
   // The one people matcher (CBF-175): names, username, email, phone, extension; «ё» = «е», many words.
@@ -481,6 +502,11 @@ function MembersTab({ workspaceId }: { workspaceId: string }): ReactNode {
             <Cake className="size-4" aria-hidden /> {t('birthday.tableTitle')}
           </Button>
         ) : null}
+        {manageMembers ? (
+          <Button variant="secondary" onClick={() => setView('departments')} data-testid="open-departments">
+            <Building2 className="size-4" aria-hidden /> {t('departments.tab')}
+          </Button>
+        ) : null}
       </div>
       {filter === 'guest' ? (
         <p className="text-caption text-muted" data-testid="guest-expiry-hint">
@@ -507,7 +533,10 @@ function MembersTab({ workspaceId }: { workspaceId: string }): ReactNode {
                 <Avatar userId={u.id} name={name} fileId={u.avatarFileId || undefined} size={32} presence />
                 <div className="min-w-0 flex-1">
                   <NickInline workspaceId={workspaceId} member={m} canEdit={canNick} />
-                  <div className="truncate text-caption text-faint">{found || t('ws.joinedSince', { date: m.joinedAt ? fmt.shortDate(timestampDate(m.joinedAt)) : '—' })}</div>
+                  <div className="truncate text-caption text-faint">
+                    {found || t('ws.joinedSince', { date: m.joinedAt ? fmt.shortDate(timestampDate(m.joinedAt)) : '—' })}
+                    {withoutTwoFactor.has(u.id) ? <span data-testid="member-no-2fa"> · {t('tfa.member.without')}</span> : null}
+                  </div>
                 </div>
                 {canBirthday ? (
                   <IconButton label={t('birthday.editFor', { name })} className="text-muted hover:text-fg" onClick={() => setBirthdayOf(u.id)}>
@@ -516,15 +545,23 @@ function MembersTab({ workspaceId }: { workspaceId: string }): ReactNode {
                 ) : manageBirthdays ? (
                   <span className="w-8 shrink-0" aria-hidden />
                 ) : null}
-                {/* Role column: a fixed 176 px, so plain labels and pop-ups share one left edge. */}
+                {/* Department column (ADR-0174): 128 px (the role column narrows to 160); empty for guests and bots, who have none. */}
+                {departments ? (
+                  canSetMemberDepartment(myRoles, m) ? (
+                    <DepartmentSelect workspaceId={workspaceId} userId={u.id} label={t('departments.of', { name })} className="w-32 shrink-0" />
+                  ) : (
+                    <span className="w-32 shrink-0" aria-hidden />
+                  )
+                ) : null}
+                {/* Role column: a fixed 176 px (160 next to departments), so plain labels and pop-ups share one left edge. */}
                 {editable ? (
-                  <Select aria-label={t('ws.role', { name })} className="w-44" value={m.role} onChange={(e) => void setRole(u.id, asEnum(WorkspaceRole, Number(e.target.value)))}>
+                  <Select aria-label={t('ws.role', { name })} className={departments ? 'w-40' : 'w-44'} value={m.role} onChange={(e) => void setRole(u.id, asEnum(WorkspaceRole, Number(e.target.value)))}>
                     {owner ? <option value={WorkspaceRole.ADMIN}>{t('role.admin')}</option> : null}
                     <option value={WorkspaceRole.MEMBER}>{t('role.member')}</option>
                     <option value={WorkspaceRole.GUEST}>{t('role.guest')}</option>
                   </Select>
                 ) : (
-                  <span className="w-44 shrink-0 pl-2 text-body text-muted">{t(ROLE_LABEL[m.role])}</span>
+                  <span className={cx(departments ? 'w-40' : 'w-44', 'shrink-0 pl-2 text-body text-muted')}>{t(ROLE_LABEL[m.role])}</span>
                 )}
                 {editable ? (
                   <IconButton label={`${t('ws.kick')}: ${name}`} className="text-muted hover:text-danger" onClick={() => void kick(u.id, name)}>

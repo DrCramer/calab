@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import { decodeFrame, encodeSnapshotPost, encodeUpdate, FRAME_SNAPSHOT_POST, FRAME_UPDATE } from './frames';
 import { docMeta, WIKI_FIELD } from './plainText';
 import { wikiSchema } from './schema';
-import { appendDocMarkdown, docToJSON, docToMarkdown, setDocMarkdown } from './ydoc';
+import { appendDocMarkdown, clipUtf8, docSnapshotMeta, MAX_TEXT_BYTES, docToJSON, docToMarkdown, setDocMarkdown } from './ydoc';
 
 const MD = `## Plan
 
@@ -67,6 +67,34 @@ describe('Y doc ↔ Markdown', () => {
     expect(docToMarkdown(doc).trim()).toBe('one\n\n- two');
     expect(docToJSON(doc).content?.[0]?.type).toBe('paragraph');
   });
+
+  it('snapshot meta carries the Markdown with bare page links (CBF-196)', () => {
+    const doc = new Y.Doc();
+    const id = '0193a6b2-7c4d-7e8f-9a0b-1c2d3e4f5a6b';
+    setDocMarkdown(doc, `See [the plan](https://app.calab.io/wiki/${id}) and **this**.`);
+    const meta = docSnapshotMeta(doc);
+    expect(meta.markdown).toContain(`[/wiki/${id}](/wiki/${id})`); // a page link: its title is resolved on display
+    expect(meta.markdown).toContain('**this**');
+    expect(meta.plain_text).toBe(docMeta(doc).plain_text);
+  });
+
+  it('snapshot meta of a huge page stays under the meta limit: text and Markdown ≤ 256 KiB each', () => {
+    const doc = new Y.Doc();
+    setDocMarkdown(doc, 'Абзац с обычным текстом на странице.\n\n'.repeat(6000));
+    const bytes = (s: string) => new TextEncoder().encode(s).length;
+    expect(bytes(docMeta(doc).plain_text)).toBeGreaterThan(MAX_TEXT_BYTES);
+    const meta = docSnapshotMeta(doc);
+    expect(bytes(meta.plain_text)).toBeLessThanOrEqual(MAX_TEXT_BYTES);
+    expect(bytes(meta.markdown ?? '')).toBeLessThanOrEqual(MAX_TEXT_BYTES);
+    expect(docMeta(doc).plain_text.startsWith(meta.plain_text)).toBe(true);
+  });
+
+  it('clips to whole UTF-8 characters', () => {
+    expect(clipUtf8('abc', 2)).toBe('ab');
+    expect(clipUtf8('жжж', 5)).toBe('жж'); // 2 bytes each: never half a character
+    expect(clipUtf8('a😀', 4)).toBe('a');
+    expect(clipUtf8('short')).toBe('short');
+  });
 });
 
 describe('frames', () => {
@@ -75,5 +103,7 @@ describe('frames', () => {
     expect(u).toEqual({ type: FRAME_UPDATE, seq: 7, update: Uint8Array.of(1, 2, 3) });
     const p = decodeFrame(encodeSnapshotPost(5, { plain_text: 'x', title: 'T', preview: 'x' }, Uint8Array.of(9), true));
     expect(p).toMatchObject({ type: FRAME_SNAPSHOT_POST, throughSeq: 5, broadcast: true, meta: { title: 'T' } });
+    const m = decodeFrame(encodeSnapshotPost(6, { plain_text: 'x', markdown: '# x', title: '', preview: 'x' }, Uint8Array.of(9)));
+    expect(m).toMatchObject({ type: FRAME_SNAPSHOT_POST, meta: { markdown: '# x' } });
   });
 });

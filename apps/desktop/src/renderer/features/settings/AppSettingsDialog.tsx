@@ -5,7 +5,7 @@ import { localAuthority } from '../identity/model';
 import { AUDIO_TIERS_KBPS, audioTierKbps } from '@calaba/protocol';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AppWindow, Ban, Bell, CalendarDays, CircleUser, Headphones, Info, Keyboard, Mail, Mic, MonitorSmartphone, Plug, SlidersHorizontal, Trash2, Wifi } from 'lucide-react';
+import { AppWindow, Ban, Bell, CalendarDays, CircleUser, Headphones, Info, Keyboard, Mail, LockKeyhole, Mic, Plug, SlidersHorizontal, Trash2, Wifi } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { AppInfo, AppSettings, PermissionStatus } from '../../../shared/ipc';
 import { monoTrayIconSupported } from '../../../shared/trayIconFile';
@@ -33,6 +33,7 @@ import { platform } from '../../platform';
 import { shortcutHelp } from '../../services/hotkeys';
 import { logout } from '../../services/session';
 import { voice } from '../../services/voice';
+import { enableWebPush, webPushAvailable } from '../../services/webPush';
 import { useNow } from '../shell/voiceFormat';
 import { usePrefs, type Theme } from '../../stores/prefs';
 import { selectUpdatePending, useSession } from '../../stores/session';
@@ -71,6 +72,7 @@ import { MAIL_ENABLED } from '../mail/boot';
 import { TaskNotifyCard } from './TaskNotifyCard';
 import { BlockedTab } from './BlockedTab';
 import { McpTab } from './McpSettings';
+import { TwoFactorCard } from '../twoFactor/TwoFactorSettings';
 
 export function AppSettingsDialog({ tab, onClose }: { tab: string | undefined; onClose: () => void }): ReactNode {
   const superadmin = useSession((s) => s.me?.isSuperadmin === true);
@@ -92,7 +94,8 @@ export function AppSettingsDialog({ tab, onClose }: { tab: string | undefined; o
     // Settings → Почта (ADR-0088 §8): the local mail client — desktop app only.
     ...(MAIL_ENABLED ? [{ id: 'mail', label: t('mbox.section'), icon: Mail, content: <MailTab />, keywords: t('mbox.settings.keywords') }] : []),
     { id: 'connection', label: t('settings.connection'), icon: Wifi, content: <ConnectionTab /> },
-    { id: 'sessions', label: t('settings.sessions'), icon: MonitorSmartphone, content: <SessionsTab /> },
+    // «Безопасность» (ADR-0178 §10): two-factor authentication over the active sessions; the id stays `sessions` (links).
+    { id: 'sessions', label: t('tfa.settings.tab'), icon: LockKeyhole, content: <SessionsTab />, keywords: `${t('settings.sessions')} ${t('tfa.keywords')}` },
     // «MCP» (CBF-183, ADR-0158): connect an AI agent as yourself; next to «Сеансы», where it shows up.
     ...(guest ? [] : [{ id: 'mcp', label: t('mcpSettings.section'), icon: Plug, content: <McpTab />, keywords: t('mcpSettings.keywords') }]),
     // «Заблокированные» (ADR-0154): the people I blocked; unblock here.
@@ -523,8 +526,32 @@ function VoiceTab(): ReactNode {
 
       <SoundboardCard />
 
+      <QuitConfirmCard />
+
       <PermissionsCard />
     </>
+  );
+}
+
+/** Desktop only (a web tab / phone has no quit): «Спрашивать перед выходом во время звонка» (CBF-198). */
+function QuitConfirmCard(): ReactNode {
+  const settings = useSession((s) => s.settings);
+  if (platform.kind !== 'electron') return null;
+  return (
+    <Card title={t('voice.quitCard')}>
+      <Row label={t('voice.quitConfirm')} hint={t('voice.quitConfirmHint')}>
+        <Toggle
+          label={t('voice.quitConfirm')}
+          checked={settings?.confirmQuitInCall ?? true}
+          onChange={(v) =>
+            void platform.app
+              .setSettings({ confirmQuitInCall: v })
+              .then((s) => useSession.getState().set({ settings: s }))
+              .catch((e: unknown) => toast.fail(e, t('err.ctx.save')))
+          }
+        />
+      </Row>
+    </Card>
   );
 }
 
@@ -660,6 +687,7 @@ function NotificationsTab(): ReactNode {
         <Row label={t('notify.all')} hint={t('notify.allHint')}>
           <Toggle label={t('notify.all')} checked={p.notifyAll} onChange={(v) => p.setPrefs({ notifyAll: v })} />
         </Row>
+        <WebPushRow />
         <Row label={t('notify.test')} hint={platform.notifications ? t('notify.localTestHint') : undefined}>
           <Button
             variant="secondary"
@@ -675,6 +703,41 @@ function NotificationsTab(): ReactNode {
       <RemindersCard />
       <SoundSettings />
     </>
+  );
+}
+
+/**
+ * «Уведомления при закрытой вкладке» (ADR-0173): web build only, and only when the server announces
+ * Web Push (VAPID configured) for a local-account session. On: the browser permission (from this
+ * click), a push subscription and its registration; off: both dropped (services/webPush.ts).
+ */
+function WebPushRow(): ReactNode {
+  const enabled = usePrefs((s) => s.webPush);
+  const local = useSession((s) => localAuthority(s.authority) && !!s.me?.user && !s.me.user.isGuest && !s.me.user.isBot);
+  const [available, setAvailable] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!local) return;
+    const ac = new AbortController();
+    void webPushAvailable(ac.signal).then((v) => { if (!ac.signal.aborted) setAvailable(v); });
+    return () => ac.abort();
+  }, [local]);
+  if (!local || !available) return null;
+  const change = async (on: boolean): Promise<void> => {
+    usePrefs.getState().setPrefs({ webPush: on });
+    if (!on) return;
+    setBusy(true);
+    const result = await enableWebPush();
+    setBusy(false);
+    if (result === 'ok') return;
+    usePrefs.getState().setPrefs({ webPush: false });
+    if (result === 'denied') toast.info(t('onb.notifDeniedWeb'));
+    else toast.error(t('notify.webPushFailed'));
+  };
+  return (
+    <Row label={t('notify.webPush')} hint={t('notify.webPushHint')}>
+      <Toggle label={t('notify.webPush')} checked={enabled} disabled={busy} onChange={(v) => void change(v)} />
+    </Row>
   );
 }
 
@@ -872,6 +935,7 @@ function CheckResultRow({ id, row }: { id: CheckId; row: CheckRow | undefined })
 // ---------------------------------------------------------------- sessions
 
 function SessionsTab(): ReactNode {
+  const guest = useSession((st) => st.me?.user?.isGuest === true);
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['sessions'], queryFn: () => api.me.sessions() });
   const revoke = useMutation({
@@ -893,6 +957,8 @@ function SessionsTab(): ReactNode {
   });
   return (
     <>
+      {/* A guest account has no password of its own, so no second factor (ADR-0178). */}
+      {guest ? null : <TwoFactorCard />}
       {q.isLoading ? <Spinner /> : null}
       {q.error ? <p className="text-body text-danger-text">{errorText(q.error, t('err.ctx.load'))}</p> : null}
       {q.data ? (

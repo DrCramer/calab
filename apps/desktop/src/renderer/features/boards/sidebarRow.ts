@@ -1,0 +1,51 @@
+/**
+ * Row geometry of the boards column (ADR-0180), one for every row kind (my tasks, saved search,
+ * folder, favourite, board, hidden, group headers): 36 px, 12 px left inset + 18 px icon + 8 px
+ * gap, and the same 12 px right inset — the trailing cell (count badge, plain count, ⋯) ends 12 px
+ * from the row's edge whatever its width, so a «99+» pill on the highlighted plate leaves the
+ * same air on the right as the icon on the left. A board inside a folder is indented by 16 px.
+ * The phone keeps its own 56 px rows with an always-visible 44 px ⋯.
+ */
+export const BOARD_ROW = 'h-9 pl-3 pr-3 mobile:h-14 mobile:pl-3 mobile:pr-1.5';
+export const NESTED_ROW = 'h-9 pl-7 pr-3 mobile:h-14 mobile:pl-8 mobile:pr-1.5';
+/**
+ * The trailing area of a board row: the count cell plus 24 px kept free for the hover star, so a long
+ * name ends before the star and does not re-truncate when the star appears (nothing moves on hover).
+ * The phone sizes it by its content.
+ */
+export const ROW_TRAIL = 'flex min-w-[52px] shrink-0 items-center justify-end mobile:min-w-0';
+/**
+ * The star toggle of a board row (CBF-256): shown on hover or keyboard focus only, never at rest, also
+ * for a favourite (favourites are listed in «Избранное»). 24 px, 4 px left of the ⋯ (6 + 24 + 4 = 34 px
+ * from the row's edge); it replaces the count like the ⋯ does. Opacity only, no layout.
+ */
+export const STAR_TOGGLE = 'absolute right-[34px] top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-[var(--radius-icon)] transition-opacity motion-reduce:transition-none mobile:hidden';
+/**
+ * The trailing cell of every row of the column: at least 28 px, its content right-aligned on the
+ * row's 12 px inset (the ⋯ buttons are squares with an even 6 px inset on top, bottom and right). The phone keeps a 44 px
+ * centred cell.
+ */
+export const TRAIL_CELL = 'inline-flex h-6 min-w-7 shrink-0 items-center justify-end mobile:h-auto mobile:min-w-11 mobile:justify-center';
+/** A plain "how many" in the trailing cell (docs/08: a total is grey text, never a badge). */
+export const TRAIL_COUNT = 'text-caption font-medium tabular-nums text-muted';
+/** Hover actions of a row hide its resting marks (visibility, so nothing reflows). */
+export const REST = 'group-hover/board:invisible group-has-[:focus-visible]/board:invisible group-has-[[data-state=open]]/board:invisible';
+export const ACT =
+  'opacity-0 hover:bg-hover focus-visible:bg-hover focus-visible:opacity-100 group-hover/board:opacity-100 group-has-[:focus-visible]/board:opacity-100 group-has-[[data-state=open]]/board:opacity-100';
+/**
+ * Keyboard focus in the column (CBF-255) is the hover plate, not the app's outer ring: the ring
+ * sat 2 px outside the rounded row, and a mouse click followed by any key (dictation, a shortcut)
+ * lit it on the clicked row. `NO_RING` on the column drops the ring for everything in it; a row
+ * takes its hover plate while something in it has keyboard focus (`ROW_FOCUS`, not on the
+ * highlighted row — it keeps its own plate), a small button its own hover plate (`focus-visible:bg-hover`).
+ * A group header has no plate on hover, so none on focus either: its label brightens, as on hover
+ * (a plate there took the header's top padding and the ⋯'s own plate sat inside it).
+ * Neither changes a size: nothing moves.
+ */
+export const NO_RING = '[&_:focus-visible]:outline-none';
+export const ROW_FOCUS = 'has-[:focus-visible]:bg-row-hover';
+/** The ⋯ of a row: 24 px, 6 px from the top, bottom and right of the row (even inset around the hover plate). */
+export const ROW_MORE =
+  'absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-[var(--radius-icon)] text-muted hover:text-fg data-[state=open]:opacity-100 mobile:static mobile:size-11 mobile:translate-y-0 mobile:opacity-100';
+/** A drop into a folder or onto «Избранное»: the accent tint of drop targets. */
+export const DROP_INTO = 'bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] shadow-[inset_0_0_0_1px_var(--color-accent)]';
