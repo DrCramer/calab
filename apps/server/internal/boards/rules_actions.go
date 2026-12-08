@@ -2,6 +2,7 @@ package boards
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -609,8 +610,10 @@ func (a *actx) createSubtasks(x *v1.RuleAction_CreateSubtasks) error {
 	if err := requireFeature(a.disabled(), v1.BoardFeature_BOARD_FEATURE_SUBTASKS, "parentId", true); err != nil {
 		return err
 	}
-	if a.t.ParentID != nil {
-		return httpx.Validation("parentId", "subtasks have one level")
+	if depth, err := chainDepth(ctx, a.tx, a.t.ID, uuid.Nil); err != nil {
+		return err
+	} else if depth+1 > MaxSubtaskDepth {
+		return httpx.Validation("parentId", fmt.Sprintf("subtasks nest at most %d levels deep", MaxSubtaskDepth))
 	}
 	b, err := a.q.GetBoardForUpdate(ctx, a.t.BoardID)
 	if err != nil {
@@ -620,8 +623,8 @@ func (a *actx) createSubtasks(x *v1.RuleAction_CreateSubtasks) error {
 	if err != nil {
 		return err
 	}
-	if int(n)+len(titles) > MaxTasks {
-		return httpx.Conflict("at most 5000 live tasks per board").WithDetails(ReasonBoardTaskLimit, uint64(max(n, 0)), MaxTasks)
+	if err := a.e.s.checkTaskRoom(ctx, b.WorkspaceID, n, len(titles)); err != nil {
+		return err
 	}
 	kids, err := a.q.CountLiveSubtasks(ctx, &a.t.ID)
 	if err != nil {
@@ -657,12 +660,12 @@ func (a *actx) createSubtasks(x *v1.RuleAction_CreateSubtasks) error {
 			return err
 		}
 		sub := taskRow{BoardID: a.t.BoardID, Number: number, Title: title, StatusID: st.ID, ParentID: &a.t.ID, Position: pos,
-			RoomID: roomID, BoardKey: b.Key, WorkspaceID: b.WorkspaceID}
+			RoomID: roomID, BoardKey: b.Key, WorkspaceID: b.WorkspaceID, ProjectID: inheritedProject(b, a.t)}
 		finishFields(&sub, st.Type, uuid.Nil, now)
 		sub.CompletedBy = nil
 		if sub.ID, err = a.q.InsertTask(ctx, sqlc.InsertTaskParams{BoardID: sub.BoardID, Number: sub.Number, Title: sub.Title,
 			StatusID: sub.StatusID, ParentID: sub.ParentID, Position: sub.Position, RoomID: sub.RoomID,
-			StartedAt: sub.StartedAt, CompletedAt: sub.CompletedAt}); err != nil {
+			StartedAt: sub.StartedAt, CompletedAt: sub.CompletedAt, ProjectID: sub.ProjectID}); err != nil {
 			return err
 		}
 		if err := a.c.record(ctx, a.q, sub, uuid.Nil, "created", nil, map[string]any{"title": title, "status_id": st.ID.String(),
@@ -693,7 +696,7 @@ func (a *actx) archive() error {
 // ---- dry run (POST /api/rules/{id}/test) ----
 
 // dryRun says what each action of r would do on task t, changing nothing.
-func (s *Service) dryRun(ctx context.Context, q *sqlc.Queries, b sqlc.Board, r rule, t taskRow) ([]*v1.RuleTestResponse_Action, error) {
+func (s *Service) dryRun(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, b sqlc.Board, r rule, t taskRow) ([]*v1.RuleTestResponse_Action, error) {
 	it, err := items(ctx, q, t.BoardID)
 	if err != nil {
 		return nil, err
@@ -809,8 +812,10 @@ func (s *Service) dryRun(ctx context.Context, q *sqlc.Queries, b sqlc.Board, r r
 			}
 		case *v1.RuleAction_CreateSubtasks_:
 			x.Summary = strconv.Itoa(len(k.CreateSubtasks.GetTitles())) + " subtask(s)"
-			if x.Problem = feature(v1.BoardFeature_BOARD_FEATURE_SUBTASKS); x.Problem == "" && t.ParentID != nil {
-				x.Problem = "subtasks have one level"
+			if x.Problem = feature(v1.BoardFeature_BOARD_FEATURE_SUBTASKS); x.Problem == "" {
+				if depth, err := chainDepth(ctx, tx, t.ID, uuid.Nil); err == nil && depth+1 > MaxSubtaskDepth {
+					x.Problem = fmt.Sprintf("subtasks nest at most %d levels deep", MaxSubtaskDepth)
+				}
 			}
 		case *v1.RuleAction_Archive_:
 			x.Summary = "archive the task"

@@ -11,11 +11,15 @@ import { esMusic } from './music';
 import { esMedia } from './media';
 import { esMail } from './mail';
 import { esRecording } from './recording';
+import { esConversations } from './conversations';
 import { esAnnot } from './annot';
+import { esStreamQuality } from './streamQuality';
 import { esPeople } from './people';
 import { esFormer } from './former';
 import { esAccount } from './account';
+import { esTwoFactor } from './twoFactor';
 import { esPrivacy } from './privacy';
+import { esCrr } from './crr';
 import { esModeration } from './moderation';
 import { esReport } from './report';
 import { esPicker } from './picker';
@@ -33,6 +37,7 @@ import { esBoards } from './boards';
 import { esBoards2 } from './boards2';
 import { esHistory } from './history';
 import { esMilestones } from './milestones';
+import { esProjects } from './projects';
 import { esTaskNotify } from './taskNotify';
 import { esAutomations } from './automations';
 import { esPlan } from './plan';
@@ -95,12 +100,16 @@ export const es: Dict = {
   ...esCustomPlan,
   ...esFormer,
   ...esAccount,
+  ...esTwoFactor,
   ...esPrivacy,
+  ...esCrr,
   ...esModeration,
   ...esReport,
   ...esMail,
   ...esRecording,
+  ...esConversations,
   ...esAnnot,
+  ...esStreamQuality,
   ...esPicker,
   ...esRoles,
   ...esCalendar,
@@ -116,6 +125,7 @@ export const es: Dict = {
   ...esBoards2,
   ...esHistory,
   ...esMilestones,
+  ...esProjects,
   ...esTaskNotify,
   ...esAutomations,
   'voice.pendingMember': 'Conectando…',
@@ -623,6 +633,9 @@ export const es: Dict = {
   'voice.panel': 'Conexión de voz',
   'voice.level': 'Nivel del micrófono',
   'voice.devices': 'Dispositivos',
+  'voice.quitCard': 'Salir de Calab',
+  'voice.quitConfirm': 'Preguntar antes de salir durante una llamada',
+  'voice.quitConfirmHint': 'Si está desactivado, Calab sale de la sala y se cierra sin preguntar',
   'voice.processing': 'Procesamiento de audio',
   'voice.thresholdLabel': 'Umbral de activación',
   'perm.title': 'Permisos',
@@ -782,6 +795,7 @@ export const es: Dict = {
   'main.quitInCallDetail': 'La llamada terminará.',
   'main.quitConfirm': 'Salir',
   'main.quitCancel': 'Cancelar',
+  'main.quitDontAsk': 'No volver a preguntar',
   'main.trayHintTitle': 'Calab sigue funcionando en la bandeja',
   'main.trayHintBody': 'La llamada continúa. Para salir, usa el menú del icono de la bandeja.',
   'main.menuAbout': 'Acerca de Calab',

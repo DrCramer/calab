@@ -15,6 +15,11 @@ import { timestampFromMs, timestampMs, type Timestamp } from '@bufbuild/protobuf
 import {
   ApproverState,
   BoardCategorySchema,
+  LockedTaskSchema,
+  type LockedTask,
+  BoardFavoriteFolderSchema,
+  BoardProjectFavoriteSchema,
+  BoardPlacementSchema,
   BoardFeature,
   BoardWebhookPauseReason,
   ApprovalGate,
@@ -27,6 +32,9 @@ import {
   BoardStatusType,
   BoardLabelSchema,
   BoardMilestoneSchema,
+  BoardProjectProgressSchema,
+  BoardProjectSchema,
+  BoardProjectStatus,
   BoardTemplate,
   BoardViewKind,
   BoardViewSchema,
@@ -38,6 +46,8 @@ import {
   RoomSchema,
   RoomType,
   TaskActivitySchema,
+  TaskStatusSpanSchema,
+  TaskStatusSpansResponseSchema,
   TaskApprovalDecision,
   TaskApprovalState,
   TaskApproverSchema,
@@ -54,6 +64,9 @@ import {
   WorkspaceRole,
   type Board,
   type BoardCategory,
+  type BoardFavoriteFolder,
+  type BoardProjectFavorite,
+  type BoardProject,
   type BoardView,
   type BoardWebhook,
   type TaskChecklist,
@@ -163,7 +176,18 @@ export interface BoardRec {
   personal: Map<string, BoardView[]>;
   /** CBF-68: «Инструкция для ИИ» — only in GET / PATCH answers, never in lists or events. */
   aiInstruction?: string;
+  /** CBF-242: who starred the board (each sees only their own star) → the place in their order (ADR-0180). */
+  favorites?: Map<string, number>;
+  /** ADR-0180: who hid the board from their sidebar. */
+  hidden?: Set<string>;
+  /** ADR-0180: the folder of «Избранное» holding the star, per person (absent = the section root). */
+  favFolder?: Map<string, string>;
+  /** ADR-0180: where a person put the board in their column (absent = the shared layout). */
+  placed?: Map<string, { categoryId: string; folderId: string; position: number }>;
 }
+
+/** ADR-0180: an item of the root of a person's «Избранное»: a folder with its boards, or a board. */
+type FavEntry = { folder: string; boards: string[] } | { board: string };
 
 export interface TaskRec {
   task: Task;
@@ -270,6 +294,8 @@ export function matchCondition(rec: TaskRec, c: TaskCondition, ctx: { me: string
       return set(t.labelIds, true);
     case TaskField.MILESTONE:
       return set(t.milestoneId ? [t.milestoneId] : []);
+    case TaskField.PROJECT:
+      return set(t.projectId ? [t.projectId] : []);
     case TaskField.PARENT:
       return set(t.parentId ? [t.parentId] : []);
     case TaskField.RELATION: {
@@ -362,6 +388,10 @@ export class BoardsMock {
   readonly roomTask = new Map<string, string>();
   /** Board categories (ADR-0058 §1), by id. */
   readonly categories = new Map<string, BoardCategory>();
+  /** ADR-0180: people's own folders in «Избранное»: id → the folder and its owner. */
+  readonly favFolders = new Map<string, { folder: BoardFavoriteFolder; userId: string }>();
+  /** ADR-0184: my pinned projects — project id → user id → my place in the workspace's order. */
+  readonly projectFavs = new Map<string, Map<string, number>>();
   /** Task id → its checklists (ADR-0058 §2). */
   readonly checklists = new Map<string, TaskChecklist[]>();
   /** Board id → its webhook and secret (ADR-0058 §4). */
@@ -374,9 +404,9 @@ export class BoardsMock {
    * Own id ranges (`80bN`), so boards never shift the fixture counters (rooms, messages) that
    * other tests rely on; the task room ids are `80b8`.
    */
-  private id(kind: 'board' | 'task' | 'status' | 'label' | 'milestone' | 'view' | 'activity' | 'room' | 'category' | 'checklist' | 'item'): string {
+  private id(kind: 'board' | 'task' | 'status' | 'label' | 'milestone' | 'view' | 'activity' | 'room' | 'category' | 'checklist' | 'item' | 'project' | 'folder'): string {
     this.seq += 1;
-    const code = { board: 0xb1, task: 0xb2, status: 0xb3, label: 0xb4, milestone: 0xb5, view: 0xb6, activity: 0xb7, room: 0xb8, category: 0xb9, checklist: 0xba, item: 0xbb }[kind];
+    const code = { board: 0xb1, task: 0xb2, status: 0xb3, label: 0xb4, milestone: 0xb5, view: 0xb6, activity: 0xb7, room: 0xb8, category: 0xb9, checklist: 0xba, item: 0xbb, project: 0xbc, folder: 0xbd }[kind];
     return `00000000-0000-7000-80${code.toString(16)}-${this.seq.toString(16).padStart(12, '0')}`;
   }
 
@@ -494,9 +524,21 @@ export class BoardsMock {
     const c = this.openCounts(rec.board.id, userId);
     out.openTasks = c.open;
     out.myOpenTasks = o.event ? 0 : c.mine;
+    out.favorite = !o.event && !!rec.favorites?.has(userId);
+    out.favoritePosition = o.event ? 0 : (rec.favorites?.get(userId) ?? 0);
+    out.hidden = !o.event && !!rec.hidden?.has(userId);
+    out.favoriteFolderId = o.event ? '' : (rec.favFolder?.get(userId) ?? '');
+    const pl = o.event ? undefined : rec.placed?.get(userId);
+    if (pl) out.placement = create(BoardPlacementSchema, { boardId: rec.board.id, ...pl });
     out.keyLocked = rec.nextNumber > 1;
     if (!out.estimateScale) out.estimateScale = EstimateScale.FIBONACCI;
-    if (!(p & MANAGE_BOARD)) out.permissionOverrides = [];
+    // As the server (boards.ScopedForm): every VIEW_BOARD viewer gets the overrides (CBF-266, the
+    // read-only «Доступ»); a create-only viewer is task-scoped and gets none.
+    if (!(p & VIEW_BOARD)) {
+      out.permissionOverrides = [];
+      out.taskScoped = true;
+      out.openTasks = 0;
+    }
     if (o.personal) out.views = [...out.views, ...(rec.personal.get(userId) ?? [])];
     return out;
   }
@@ -516,14 +558,14 @@ export class BoardsMock {
   }
 
   /** READY: the boards a user sees and their unread tasks. */
-  snapshot(wsId: string, userId: string): { boards: Board[]; unreadTaskIds: string[]; boardCategories: BoardCategory[] } {
+  snapshot(wsId: string, userId: string): { boards: Board[]; unreadTaskIds: string[]; boardCategories: BoardCategory[]; boardFavoriteFolders: BoardFavoriteFolder[]; boardProjectFavorites: BoardProjectFavorite[] } {
     const boards = [...this.boards.values()]
       .filter((r) => r.board.workspaceId === wsId && !r.board.archivedAt && this.perms(r.board, userId))
       .sort((a, b) => a.board.position - b.board.position)
       .map((r) => this.boardOut(r, userId));
     const visible = new Set(boards.map((b) => b.id));
     const unreadTaskIds = [...this.tasks.values()].filter((t) => visible.has(t.task.boardId) && t.unread.has(userId) && !t.task.archivedAt).map((t) => t.task.id);
-    return { boards, unreadTaskIds, boardCategories: this.categoriesOf(wsId) };
+    return { boards, unreadTaskIds, boardCategories: this.categoriesOf(wsId), boardFavoriteFolders: this.foldersOf(wsId, userId), boardProjectFavorites: this.projectFavoritesOf(wsId, userId) };
   }
 
   // ---------------------------------------------------------------- events
@@ -558,6 +600,8 @@ export class BoardsMock {
   }
 
   /** Task notices as the server keeps them (ADR-0141): one row per recipient. */
+  /** When a user last opened a task (task_subscribers.opened_at, CBF-223), by `user|taskId`. */
+  private readonly openedAt = new Map<string, Timestamp>();
   private readonly noticeLog: Array<{ id: string; user: string; taskId: string; notice: MessageInitShape<typeof TaskNoticeSchema>; at: Timestamp; dismissed?: boolean }> = [];
 
   private noticeSeq = 0;
@@ -586,10 +630,14 @@ export class BoardsMock {
     }
   }
 
-  /** GET /me/task-notices (ADR-0141): mine, newest first, of tasks I see now, with the current key and title. */
-  notices(userId: string, before: string, limit: number, withDismissed = false): MessageInitShape<typeof ListTaskNoticesResponseSchema> {
+  /**
+   * GET /me/task-notices (ADR-0141): mine, newest first, of tasks I see now, with the current key,
+   * title and board; unread while the task is unread for me (ADR-0176, the mock keeps it per task).
+   */
+  notices(userId: string, before: string, limit: number, withDismissed = false, unreadOnly = false): MessageInitShape<typeof ListTaskNoticesResponseSchema> {
     const all = this.noticeLog
       .filter((l) => l.user === userId && (withDismissed || !l.dismissed) && (!before || l.id < before))
+      .filter((l) => !unreadOnly || !!this.tasks.get(l.taskId)?.unread.has(userId))
       .filter((l) => {
         const t = this.tasks.get(l.taskId);
         const b = t ? this.boards.get(t.task.boardId) : undefined;
@@ -598,8 +646,20 @@ export class BoardsMock {
       .sort((a, b) => (a.id < b.id ? 1 : -1));
     return {
       entries: all.slice(0, limit).map((l) => {
-        const t = this.tasks.get(l.taskId)?.task;
-        return { id: l.id, workspaceId: t?.workspaceId ?? '', boardId: t?.boardId ?? '', taskId: l.taskId, taskKey: t?.key ?? '', taskTitle: t?.title ?? '', notice: l.notice, createdAt: l.at };
+        const rec = this.tasks.get(l.taskId);
+        const t = rec?.task;
+        return {
+          id: l.id,
+          workspaceId: t?.workspaceId ?? '',
+          boardId: t?.boardId ?? '',
+          taskId: l.taskId,
+          taskKey: t?.key ?? '',
+          taskTitle: t?.title ?? '',
+          boardName: (t && this.boards.get(t.boardId)?.board.name) ?? '',
+          notice: l.notice,
+          createdAt: l.at,
+          unread: !!rec?.unread.has(userId),
+        };
       }),
       hasMore: all.length > limit,
     };
@@ -613,7 +673,20 @@ export class BoardsMock {
       seen.add(e.taskId);
       return true;
     });
-    return { entries: entries.slice(0, 50), hasMore: false };
+    return {
+      entries: entries.slice(0, 50).map((e) => {
+        const opened = this.openedAt.get(`${userId}|${e.taskId}`);
+        return { ...e, taskDueOn: this.tasks.get(e.taskId ?? '')?.task.dueOn ?? '', ...(opened ? { openedAt: opened } : {}) };
+      }),
+      hasMore: false,
+    };
+  }
+
+  /** Test helper (CBF-223): `userId` opened the task `key` at `at` ms. */
+  seedOpened(userId: string, key: string, at: number): void {
+    const t = this.taskByKey(key);
+    if (!t) throw new Error(`no ${key}`);
+    this.openedAt.set(`${userId}|${t.task.id}`, timestampFromMs(at));
   }
 
   private emitTaskDelete(t: TaskRec, purged: boolean, board: BoardRec): void {
@@ -696,6 +769,7 @@ export class BoardsMock {
       autoArchiveDays: 30,
       approvalNotifyDelaySeconds: 60,
       approvalGate: ApprovalGate.HOLD,
+      relationTitles: true, // CBF-248: on by default
       createdBy: userId,
       createdAt: this.host.tick(),
       statuses,
@@ -742,6 +816,7 @@ export class BoardsMock {
       approvalGate?: ApprovalGate | undefined;
       humansOnly?: boolean | undefined;
       planRequired?: boolean | undefined;
+      relationTitles?: boolean | undefined;
     },
   ): Board {
     const rec = this.boardFor(id, userId);
@@ -775,6 +850,7 @@ export class BoardsMock {
     }
     if (req.humansOnly !== undefined) b.humansOnly = req.humansOnly; // ADR-0171 (the mock has no agents)
     if (req.planRequired !== undefined) b.planRequired = req.planRequired;
+    if (req.relationTitles !== undefined) b.relationTitles = req.relationTitles; // CBF-248
     if (req.description !== undefined) b.description = req.description.slice(0, 2000);
     if (req.autoArchiveDays !== undefined) b.autoArchiveDays = Math.min(3650, req.autoArchiveDays);
     if (req.defaultViewId !== undefined) b.defaultViewId = req.defaultViewId;
@@ -844,6 +920,313 @@ export class BoardsMock {
     delete rec.board.archivedAt;
     this.host.fanout((u) => (this.perms(rec.board, u) ? { event: { case: 'boardCreate', value: { board: this.boardOut(rec, u, { event: true }) } } } : null));
     return this.boardOut(rec, userId, { personal: true });
+  }
+
+  /** CBF-242: PUT / DELETE /api/boards/{id}/favorite — my star (a new one goes to the end of the root, ADR-0180, and shows a hidden board again); events to me only. */
+  setFavorite(id: string, userId: string, on: boolean): void {
+    const rec = this.boardFor(id, userId);
+    if (rec.board.archivedAt) throw notFound('board not found');
+    rec.favorites ??= new Map();
+    const ws = rec.board.workspaceId;
+    let position = rec.favorites.get(userId) ?? 0;
+    if (on && !rec.favorites.has(userId)) {
+      position =
+        Math.max(-1, ...[...this.boards.values()].map((r) => r.favorites?.get(userId) ?? -1), ...[...this.favFolders.values()].filter((f) => f.userId === userId).map((f) => f.folder.position)) + 1;
+      rec.favorites.set(userId, position);
+      rec.favFolder?.delete(userId);
+    } else if (!on) {
+      rec.favorites.delete(userId);
+      rec.favFolder?.delete(userId);
+    }
+    if (on && rec.hidden?.delete(userId)) this.toMe(userId, { case: 'boardHiddenUpdate', value: { workspaceId: ws, boardId: id, hidden: false } });
+    this.toMe(userId, { case: 'boardFavoriteUpdate', value: { workspaceId: ws, boardId: id, favorite: on, position: on ? position : 0 } });
+  }
+
+  /** ADR-0180: PUT / DELETE /api/boards/{id}/hidden — hide a board from my sidebar (unstars it); events to me only. */
+  setHidden(id: string, userId: string, on: boolean): void {
+    const rec = this.boardFor(id, userId);
+    if (rec.board.archivedAt) throw notFound('board not found');
+    rec.hidden ??= new Set();
+    const ws = rec.board.workspaceId;
+    if (on) {
+      rec.hidden.add(userId);
+      if (rec.favorites?.delete(userId)) this.toMe(userId, { case: 'boardFavoriteUpdate', value: { workspaceId: ws, boardId: id, favorite: false } });
+    } else rec.hidden.delete(userId);
+    this.toMe(userId, { case: 'boardHiddenUpdate', value: { workspaceId: ws, boardId: id, hidden: on } });
+  }
+
+  /** ADR-0180: my folders of a workspace by position. */
+/** ADR-0184: my pinned projects of a workspace, only the visible boards', in my order. */
+  projectFavoritesOf(wsId: string, userId: string): BoardProjectFavorite[] {
+    const out: BoardProjectFavorite[] = [];
+    for (const [pid, users] of this.projectFavs) {
+      const position = users.get(userId);
+      if (position === undefined) continue;
+      const onBoard = [...this.boards.values()].some((r) => r.board.workspaceId === wsId && !r.board.archivedAt && this.perms(r.board, userId) && r.board.projects.some((p) => p.id === pid));
+      if (onBoard) out.push(create(BoardProjectFavoriteSchema, { projectId: pid, position }));
+    }
+    return out.sort((a, b) => a.position - b.position || (a.projectId < b.projectId ? -1 : 1));
+  }
+
+  private pinOf(pid: string): Map<string, number> {
+    let m = this.projectFavs.get(pid);
+    if (!m) {
+      m = new Map();
+      this.projectFavs.set(pid, m);
+    }
+    return m;
+  }
+
+  private emitProjectFavs(wsId: string, userId: string): void {
+    this.toMe(userId, { case: 'boardProjectFavoriteUpdate', value: { workspaceId: wsId, favorites: this.projectFavoritesOf(wsId, userId) } });
+  }
+
+  /** ADR-0184: PUT / DELETE /api/boards/{id}/projects/{pid}/favorite — my pin (a new one goes last); events to me only. */
+  setProjectFavorite(boardId: string, projectId: string, userId: string, on: boolean): void {
+    const rec = this.boardFor(boardId, userId);
+    if (!rec.board.projects.some((p) => p.id === projectId)) throw notFound('project not found');
+    const ws = rec.board.workspaceId;
+    if (on) {
+      const mine = this.projectFavoritesOf(ws, userId);
+      if (!mine.some((f) => f.projectId === projectId)) this.pinOf(projectId).set(userId, mine.length ? (mine[mine.length - 1] as BoardProjectFavorite).position + 1 : 0);
+    } else this.projectFavs.get(projectId)?.delete(userId);
+    this.emitProjectFavs(ws, userId);
+  }
+
+  /** ADR-0184: PUT /api/workspaces/{id}/boards/project-favorites — my order in one request; unseen or doubled — 422. */
+  setProjectFavoriteItems(wsId: string, userId: string, projectIds: string[]): void {
+    const cur = this.projectFavoritesOf(wsId, userId).map((f) => f.projectId);
+    const seen = new Set<string>();
+    for (const pid of projectIds) {
+      if (seen.has(pid)) throw invalid('project_ids', 'duplicate project id');
+      seen.add(pid);
+      const onBoard = [...this.boards.values()].some((r) => r.board.workspaceId === wsId && !r.board.archivedAt && this.perms(r.board, userId) && r.board.projects.some((p) => p.id === pid));
+      if (!onBoard) throw invalid('project_ids', 'project not found in this workspace');
+    }
+    const next = [...projectIds, ...cur.filter((id) => !seen.has(id))];
+    for (const users of this.projectFavs.values()) users.delete(userId);
+    next.forEach((pid, position) => this.pinOf(pid).set(userId, position));
+    this.emitProjectFavs(wsId, userId);
+  }
+
+  foldersOf(wsId: string, userId: string): BoardFavoriteFolder[] {
+    return [...this.favFolders.values()]
+      .filter((f) => f.userId === userId && f.folder.workspaceId === wsId)
+      .map((f) => f.folder)
+      .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : 1));
+  }
+
+  /** ADR-0180: my «Избранное» of a workspace as the server merges it (folders first on a tie). */
+  private favLayoutOf(wsId: string, userId: string): FavEntry[] {
+    const folders = this.foldersOf(wsId, userId).filter((f) => !f.topLevel);
+    const known = new Set(folders.map((f) => f.id));
+    const favs = [...this.boards.values()]
+      .filter((r) => r.board.workspaceId === wsId && !r.board.archivedAt && r.favorites?.has(userId))
+      .sort((a, b) => (a.favorites?.get(userId) ?? 0) - (b.favorites?.get(userId) ?? 0) || (a.board.id < b.board.id ? -1 : 1));
+    const inside = new Map<string, string[]>(folders.map((f) => [f.id, []]));
+    const roots: BoardRec[] = [];
+    for (const r of favs) {
+      const f = r.favFolder?.get(userId);
+      if (f && known.has(f)) inside.get(f)?.push(r.board.id);
+      else roots.push(r);
+    }
+    const out: FavEntry[] = [];
+    let i = 0;
+    for (const f of folders) {
+      for (; i < roots.length && (roots[i]?.favorites?.get(userId) ?? 0) < f.position; i++) out.push({ board: roots[i]?.board.id ?? '' });
+      out.push({ folder: f.id, boards: inside.get(f.id) ?? [] });
+    }
+    for (; i < roots.length; i++) out.push({ board: roots[i]?.board.id ?? '' });
+    return out;
+  }
+
+  /** ADR-0180: stores a layout (places 0..n) and sends it whole to my sessions. */
+  private writeFavLayout(wsId: string, userId: string, layout: FavEntry[], unhide: string[] = []): void {
+    const star = (id: string, position: number, folder: string): void => {
+      const r = this.boards.get(id);
+      if (!r) return;
+      r.favorites ??= new Map();
+      r.favFolder ??= new Map();
+      r.favorites.set(userId, position);
+      if (folder) r.favFolder.set(userId, folder);
+      else r.favFolder.delete(userId);
+    };
+    layout.forEach((it, i) => {
+      if ('board' in it) star(it.board, i, '');
+      else {
+        const f = this.favFolders.get(it.folder);
+        if (f) f.folder.position = i;
+        it.boards.forEach((b, j) => star(b, j, it.folder));
+      }
+    });
+    for (const id of unhide) if (this.boards.get(id)?.hidden?.delete(userId)) this.toMe(userId, { case: 'boardHiddenUpdate', value: { workspaceId: wsId, boardId: id, hidden: false } });
+    const seen = (id: string): boolean => {
+      const r = this.boards.get(id);
+      return !!r && !!this.perms(r.board, userId);
+    };
+    const boards: Array<{ boardId: string; folderId: string; position: number }> = [];
+    const folders: BoardFavoriteFolder[] = [];
+    layout.forEach((it, i) => {
+      if ('board' in it) {
+        if (seen(it.board)) boards.push({ boardId: it.board, folderId: '', position: i });
+      } else {
+        const f = this.favFolders.get(it.folder);
+        if (f) folders.push(clone(BoardFavoriteFolderSchema, f.folder));
+        it.boards.forEach((b, j) => seen(b) && boards.push({ boardId: b, folderId: it.folder, position: j }));
+      }
+    });
+    // The folders among the groups ride along (the server sends every folder of mine).
+    for (const f of this.foldersOf(wsId, userId)) if (f.topLevel) folders.push(clone(BoardFavoriteFolderSchema, f));
+    this.toMe(userId, { case: 'boardFavoriteUpdate', value: { workspaceId: wsId, layout: { folders, boards } } });
+  }
+
+  private favBoard(wsId: string, userId: string, id: string, field: string): string {
+    const rec = this.boards.get(id);
+    if (!rec || rec.board.workspaceId !== wsId || rec.board.archivedAt || !this.perms(rec.board, userId)) throw invalid(field, 'board not found in this workspace');
+    return id;
+  }
+
+  /** ADR-0180: PUT /api/workspaces/{id}/boards/favorites — my whole «Избранное» (unlisted stars and folders keep their place after the listed ones). */
+  setFavoriteItems(wsId: string, userId: string, items: ReadonlyArray<{ boardId: string; folderId: string; boardIds: readonly string[] }>): void {
+    if (!this.host.member(wsId, userId)) throw notFound('workspace not found');
+    const boards = new Set<string>();
+    const folders = new Set<string>();
+    const want: FavEntry[] = items.map((it, i) => {
+      const field = `items[${i}]`;
+      const add = (id: string, f: string): string => {
+        if (boards.has(id)) throw invalid(f, 'duplicate board id');
+        boards.add(this.favBoard(wsId, userId, id, f));
+        return id;
+      };
+      if (it.boardId && !it.folderId && !it.boardIds.length) return { board: add(it.boardId, `${field}.boardId`) };
+      if (it.folderId && !it.boardId) {
+        const f = this.favFolders.get(it.folderId);
+        if (folders.has(it.folderId) || !f || f.userId !== userId || f.folder.workspaceId !== wsId || f.folder.topLevel) throw invalid(`${field}.folderId`, 'folder not found');
+        folders.add(it.folderId);
+        return { folder: it.folderId, boards: it.boardIds.map((id, j) => add(id, `${field}.boardIds[${j}]`)) };
+      }
+      throw invalid(field, 'an item is a board or a folder');
+    });
+    const rest = this.favLayoutOf(wsId, userId)
+      .map((it): FavEntry => ('board' in it ? it : { folder: it.folder, boards: it.boards.filter((b) => !boards.has(b)) }))
+      .filter((it) => !('board' in it) || !boards.has(it.board));
+    const next: FavEntry[] = want.map((it) => {
+      if ('board' in it) return it;
+      const old = rest.find((x): x is { folder: string; boards: string[] } => 'folder' in x && x.folder === it.folder);
+      return { folder: it.folder, boards: [...it.boards, ...(old?.boards ?? [])] };
+    });
+    for (const x of rest) if ('board' in x || !folders.has(x.folder)) next.push(x);
+    this.writeFavLayout(wsId, userId, next, [...boards]);
+  }
+
+  /** ADR-0180: POST /api/workspaces/{id}/boards/favorite-folders — a new folder last (`boardId` starred into it). */
+  createFavFolder(wsId: string, userId: string, name: string, boardId: string, topLevel = false): BoardFavoriteFolder {
+    if (!this.host.member(wsId, userId)) throw notFound('workspace not found');
+    const n = name.trim();
+    if (!n || chars(n) > 100) throw invalid('name', 'name must be 1..100 characters');
+    if (boardId) this.favBoard(wsId, userId, boardId, 'boardId');
+    if (this.foldersOf(wsId, userId).length >= 50) throw conflict('too many folders', '', 'BOARD_FAVORITE_FOLDER_LIMIT');
+    if (topLevel) {
+      // ADR-0180: a group of my column, last among my top-level folders; the board is placed into it.
+      const position = this.foldersOf(wsId, userId).filter((f) => f.topLevel).length;
+      const folder = create(BoardFavoriteFolderSchema, { id: this.id('folder'), workspaceId: wsId, name: n, position, topLevel: true });
+      this.favFolders.set(folder.id, { folder, userId });
+      const r = boardId ? this.boards.get(boardId) : undefined;
+      if (r) (r.placed ??= new Map()).set(userId, { categoryId: '', folderId: folder.id, position: 0 });
+      this.writeFavLayout(wsId, userId, this.favLayoutOf(wsId, userId));
+      this.sendPlacements(wsId, userId);
+      return clone(BoardFavoriteFolderSchema, folder);
+    }
+    const cur = this.favLayoutOf(wsId, userId);
+    const folder = create(BoardFavoriteFolderSchema, { id: this.id('folder'), workspaceId: wsId, name: n, position: cur.length });
+    this.favFolders.set(folder.id, { folder, userId });
+    const layout = cur
+      .map((it): FavEntry => ('board' in it ? it : { folder: it.folder, boards: it.boards.filter((b) => b !== boardId) }))
+      .filter((it) => !('board' in it) || it.board !== boardId);
+    layout.push({ folder: folder.id, boards: boardId ? [boardId] : [] });
+    this.writeFavLayout(wsId, userId, layout, boardId ? [boardId] : []);
+    return clone(BoardFavoriteFolderSchema, folder);
+  }
+
+  private myFolder(wsId: string, userId: string, id: string): { folder: BoardFavoriteFolder; userId: string } {
+    const f = this.favFolders.get(id);
+    if (!f || f.userId !== userId || f.folder.workspaceId !== wsId) throw notFound('folder not found');
+    return f;
+  }
+
+  /** ADR-0180: PATCH …/favorite-folders/{fid} — rename. */
+  renameFavFolder(wsId: string, userId: string, id: string, name: string): BoardFavoriteFolder {
+    const f = this.myFolder(wsId, userId, id);
+    const n = name.trim();
+    if (!n || chars(n) > 100) throw invalid('name', 'name must be 1..100 characters');
+    f.folder.name = n;
+    this.writeFavLayout(wsId, userId, this.favLayoutOf(wsId, userId));
+    return clone(BoardFavoriteFolderSchema, f.folder);
+  }
+
+  /** ADR-0180: DELETE …/favorite-folders/{fid} — its boards go to the end of the root. */
+  deleteFavFolder(wsId: string, userId: string, id: string): void {
+    const mine = this.myFolder(wsId, userId, id);
+    if (mine.folder.topLevel) {
+      // Its boards go back to the shared layout (ON DELETE CASCADE of board_placements).
+      this.favFolders.delete(id);
+      for (const r of this.boards.values()) if (r.placed?.get(userId)?.folderId === id) r.placed.delete(userId);
+      this.writeFavLayout(wsId, userId, this.favLayoutOf(wsId, userId));
+      this.sendPlacements(wsId, userId);
+      return;
+    }
+    const cur = this.favLayoutOf(wsId, userId);
+    const gone = cur.find((it): it is { folder: string; boards: string[] } => 'folder' in it && it.folder === id);
+    this.favFolders.delete(id);
+    this.writeFavLayout(wsId, userId, [...cur.filter((it) => it !== gone), ...(gone?.boards ?? []).map((board) => ({ board }))]);
+  }
+
+  /** ADR-0180: my placements of a workspace, whole, to my sessions (boards I see only). */
+  private sendPlacements(wsId: string, userId: string): void {
+    const placements = [...this.boards.values()]
+      .filter((r) => r.board.workspaceId === wsId && !r.board.archivedAt && r.placed?.has(userId) && this.perms(r.board, userId))
+      .map((r) => create(BoardPlacementSchema, { boardId: r.board.id, ...r.placed?.get(userId) }));
+    this.toMe(userId, { case: 'boardPlacementUpdate', value: { workspaceId: wsId, placements } });
+  }
+
+  /** ADR-0180: PUT /api/workspaces/{id}/boards/placements — one drop in my column (or «Сбросить к общему виду»). */
+  setPlacements(
+    wsId: string,
+    userId: string,
+    req: { boards: ReadonlyArray<{ boardId: string; categoryId: string; folderId: string; position: number }>; folders: ReadonlyArray<{ folderId: string; position: number }>; resetToShared: boolean },
+  ): void {
+    if (!this.host.member(wsId, userId)) throw notFound('workspace not found');
+    const seen = new Set<string>();
+    req.boards.forEach((p, i) => {
+      const f = `boards[${i}]`;
+      if (seen.has(p.boardId)) throw invalid(`${f}.boardId`, 'duplicate board id');
+      seen.add(this.favBoard(wsId, userId, p.boardId, `${f}.boardId`));
+      if (p.categoryId && p.folderId) throw invalid(f, 'a category or a folder, not both');
+      if (p.categoryId && this.categories.get(p.categoryId)?.workspaceId !== wsId) throw invalid(`${f}.categoryId`, 'unknown category');
+      if (p.folderId) {
+        const x = this.favFolders.get(p.folderId);
+        if (!x || x.userId !== userId || x.folder.workspaceId !== wsId || !x.folder.topLevel) throw invalid(`${f}.folderId`, 'folder not found');
+      }
+    });
+    req.folders.forEach((p, i) => {
+      const x = this.favFolders.get(p.folderId);
+      if (!x || x.userId !== userId || x.folder.workspaceId !== wsId || !x.folder.topLevel) throw invalid(`folders[${i}].folderId`, 'folder not found');
+    });
+    if (req.resetToShared) for (const r of this.boards.values()) if (r.board.workspaceId === wsId) r.placed?.delete(userId);
+    for (const p of req.boards) {
+      const r = this.boards.get(p.boardId);
+      if (r) (r.placed ??= new Map()).set(userId, { categoryId: p.categoryId, folderId: p.folderId, position: p.position });
+    }
+    for (const p of req.folders) {
+      const x = this.favFolders.get(p.folderId);
+      if (x) x.folder.position = p.position;
+    }
+    this.sendPlacements(wsId, userId);
+    if (req.folders.length) this.writeFavLayout(wsId, userId, this.favLayoutOf(wsId, userId));
+  }
+
+  private toMe(userId: string, event: EventInit['event']): void {
+    this.host.fanout((u) => (u === userId ? { event } : null));
   }
 
   moveBoard(id: string, userId: string, index: number, categoryId?: string): Board {
@@ -1045,6 +1428,140 @@ export class BoardsMock {
     this.emitBoard(rec, 'boardUpdate');
   }
 
+  // ---------------------------------------------------------------- projects (ADR-0175)
+
+  /** Descriptions live apart: Board.projects (READY, BOARD_UPDATE) carries none. */
+  private readonly projectText = new Map<string, string>();
+
+  private projectDates(startOn: string, targetOn: string): void {
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    if (startOn && !day.test(startOn)) throw invalid('startOn', 'YYYY-MM-DD');
+    if (targetOn && !day.test(targetOn)) throw invalid('targetOn', 'YYYY-MM-DD');
+    if (startOn && targetOn && targetOn < startOn) throw invalid('targetOn', 'target before start');
+  }
+
+  /** GET …/projects: by position, with description and progress (live tasks + archived finished ones). */
+  listProjects(id: string, userId: string): BoardProject[] {
+    const rec = this.boardFor(id, userId);
+    const type = this.statusType(rec);
+    return [...rec.board.projects]
+      .sort((a, b) => a.position - b.position)
+      .map((p) => {
+        const progress = create(BoardProjectProgressSchema, {});
+        for (const t of this.tasks.values()) {
+          if (t.task.boardId !== id || t.task.projectId !== p.id) continue;
+          const ty = type(t.task.statusId);
+          const finished = ty === BoardStatusType.COMPLETED || ty === BoardStatusType.CANCELLED;
+          if (t.task.archivedAt && !finished) continue;
+          if (ty === BoardStatusType.BACKLOG) progress.backlog += 1;
+          else if (ty === BoardStatusType.STARTED) progress.started += 1;
+          else if (ty === BoardStatusType.COMPLETED) progress.completed += 1;
+          else if (ty === BoardStatusType.CANCELLED) progress.cancelled += 1;
+          else progress.unstarted += 1;
+        }
+        return create(BoardProjectSchema, { ...p, description: this.projectText.get(p.id) ?? '', progress });
+      });
+  }
+
+  createProject(id: string, userId: string, req: { name: string; description: string; status: BoardProjectStatus; leadId: string; startOn: string; targetOn: string; position?: number | undefined }): Board {
+    const rec = this.boardFor(id, userId);
+    this.need(rec, userId, EDIT_TASKS);
+    this.requireFeature(rec.board, BoardFeature.PROJECTS, 'projects', true);
+    const name = req.name.trim();
+    if (!name || chars(name) > 80) throw invalid('name', 'name must be 1..80 characters');
+    if (chars(req.description) > 10_000) throw invalid('description', 'at most 10000 characters');
+    if (rec.board.projects.length >= 500) throw conflict('too many projects', '', 'BOARD_PROJECT_LIMIT');
+    if (rec.board.projects.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw conflict('the name is taken', 'name', 'BOARD_PROJECT_EXISTS');
+    this.projectDates(req.startOn, req.targetOn);
+    const now = this.host.tick();
+    const p = create(BoardProjectSchema, {
+      id: this.id('project'),
+      boardId: id,
+      name,
+      status: req.status || BoardProjectStatus.BACKLOG,
+      leadId: req.leadId,
+      startOn: req.startOn,
+      targetOn: req.targetOn,
+      position: rec.board.projects.length,
+      createdBy: userId,
+      createdAt: now,
+      updatedAt: now,
+    });
+    rec.board.projects.push(p);
+    this.projectText.set(p.id, req.description);
+    if (req.position !== undefined) this.reorder(rec.board.projects, p.id, req.position);
+    this.emitBoard(rec, 'boardUpdate');
+    return this.boardOut(rec, userId, { personal: true });
+  }
+
+  updateProject(
+    id: string,
+    userId: string,
+    pid: string,
+    req: { name?: string | undefined; description?: string | undefined; status?: BoardProjectStatus | undefined; leadId?: string | undefined; startOn?: string | undefined; targetOn?: string | undefined; position?: number | undefined },
+  ): Board {
+    const rec = this.boardFor(id, userId);
+    this.need(rec, userId, EDIT_TASKS);
+    const p = rec.board.projects.find((x) => x.id === pid);
+    if (!p) throw notFound('project not found');
+    if (req.name !== undefined) {
+      const name = req.name.trim();
+      if (!name || chars(name) > 80) throw invalid('name', 'name must be 1..80 characters');
+      if (rec.board.projects.some((x) => x.id !== pid && x.name.toLowerCase() === name.toLowerCase())) throw conflict('the name is taken', 'name', 'BOARD_PROJECT_EXISTS');
+      p.name = name;
+    }
+    this.projectDates(req.startOn ?? p.startOn, req.targetOn ?? p.targetOn);
+    if (req.description !== undefined) this.projectText.set(pid, req.description);
+    if (req.status !== undefined && req.status !== BoardProjectStatus.UNSPECIFIED) p.status = req.status;
+    if (req.leadId !== undefined) p.leadId = req.leadId;
+    if (req.startOn !== undefined) p.startOn = req.startOn;
+    if (req.targetOn !== undefined) p.targetOn = req.targetOn;
+    if (req.position !== undefined) this.reorder(rec.board.projects, pid, req.position);
+    p.updatedAt = this.host.tick();
+    this.emitBoard(rec, 'boardUpdate');
+    return this.boardOut(rec, userId, { personal: true });
+  }
+
+  deleteProject(id: string, userId: string, pid: string): Board {
+    const rec = this.boardFor(id, userId);
+    this.need(rec, userId, EDIT_TASKS);
+    if (!rec.board.projects.some((x) => x.id === pid)) throw notFound('project not found');
+    rec.board.projects = rec.board.projects.filter((x) => x.id !== pid);
+    this.projectText.delete(pid);
+    this.projectFavs.delete(pid); // the server drops the pins by cascade, without an event
+    for (const t of this.tasks.values()) {
+      if (t.task.boardId === id && t.task.projectId === pid) {
+        t.task.projectId = '';
+        if (!t.task.archivedAt) this.emitTask(t, 'taskUpdate');
+      }
+    }
+    this.emitBoard(rec, 'boardUpdate');
+    return this.boardOut(rec, userId, { personal: true });
+  }
+
+  /** POST /api/tasks/{id}/convert-to-project (ADR-0175 §7): a project from the task, its subtasks move in, the task is archived. */
+  convertToProject(taskId: string, userId: string): { project: BoardProject; moved: number; board: Board } {
+    const { t, b: rec } = this.taskFor(taskId, userId);
+    const b = t.task.boardId;
+    this.need(rec, userId, MANAGE_BOARD);
+    if (t.task.parentId) throw invalid('id', 'a subtask cannot become a project');
+    if (t.task.archivedAt) throw conflict('the task is archived');
+    this.requireFeature(rec.board, BoardFeature.PROJECTS, 'projects', true);
+    const board = this.createProject(b, userId, { name: t.task.title.slice(0, 80), description: t.task.description, status: BoardProjectStatus.PLANNED, leadId: '', startOn: t.task.startOn, targetOn: t.task.dueOn });
+    const project = rec.board.projects[rec.board.projects.length - 1] as BoardProject;
+    let moved = 0;
+    for (const x of this.tasks.values()) {
+      if (x.task.parentId !== taskId) continue;
+      x.task.parentId = '';
+      x.task.projectId = project.id;
+      moved++;
+      if (!x.task.archivedAt) this.emitTask(x, 'taskUpdate');
+    }
+    t.task.subtaskCount = 0;
+    this.archiveTask(taskId, userId, true);
+    return { project, moved, board };
+  }
+
   // ---------------------------------------------------------------- views
 
   createView(id: string, userId: string, req: { name: string; kind: BoardViewKind; filter?: TaskFilter | undefined; groupBy: string; sort: string; shared: boolean }): BoardView {
@@ -1163,6 +1680,8 @@ export class BoardsMock {
       estimate: number;
       parentId: string;
       milestoneId: string;
+      /** ADR-0175: a project of the board; '' / unset on a subtask = the parent's. */
+      projectId?: string;
       afterTaskId: string;
       approverIds?: readonly string[];
       approvalRequired?: number;
@@ -1175,13 +1694,16 @@ export class BoardsMock {
     this.checkApprovers(rec, approverIds, req.approvalRequired ?? 0, 'approverIds', 'approvalRequired');
     const title = req.title.trim();
     if (!title || chars(title) > 200) throw invalid('title', 'title must be 1..200 characters');
-    if ([...this.tasks.values()].filter((t) => t.task.boardId === boardId && !t.task.archivedAt).length >= 5000) throw conflict('too many tasks', '', 'BOARD_TASK_LIMIT');
+    // CBF-270: the built-in plan limit of live tasks per board (the mock has no per-workspace plan here).
+    if ([...this.tasks.values()].filter((t) => t.task.boardId === boardId && !t.task.archivedAt).length >= 10_000) throw conflict('too many tasks', '', 'BOARD_TASK_LIMIT');
     const status = req.statusId ? rec.board.statuses.find((s) => s.id === req.statusId) : rec.board.statuses.find((s) => s.isDefault);
     if (!status) throw invalid('status_id', 'unknown status');
     this.checkAssignees(rec, req.assignees);
     if (approverIds.length && status.type === BoardStatusType.COMPLETED && rec.board.approvalGate !== ApprovalGate.OFF) throw new BoardError(409, ErrorCode.CONFLICT, 'approval required', '', 'TASK_APPROVAL_REQUIRED', { used: 0, limit: req.approvalRequired || approverIds.length });
     for (const l of req.labelIds) if (!rec.board.labels.some((x) => x.id === l)) throw invalid('label_ids', 'unknown label');
     if (req.parentId && this.tasks.get(req.parentId)?.task.boardId !== boardId) throw invalid('parent_id', 'unknown parent');
+    if (req.projectId && !rec.board.projects.some((p) => p.id === req.projectId)) throw invalid('project_id', 'unknown project');
+    const projectId = req.projectId || (req.parentId ? (this.tasks.get(req.parentId)?.task.projectId ?? '') : '');
     let position = this.lastPosition(boardId, status.id) + 1024;
     if (req.afterTaskId) {
       const after = this.tasks.get(req.afterTaskId)?.task;
@@ -1214,6 +1736,7 @@ export class BoardsMock {
       dueOn: req.dueOn,
       parentId: req.parentId,
       milestoneId: req.milestoneId,
+      projectId,
       position,
       roomId,
       labelIds: [...req.labelIds],
@@ -1236,7 +1759,7 @@ export class BoardsMock {
     this.tasks.set(id, t);
     this.roomTask.set(roomId, id);
     if (req.parentId) this.bumpParent(req.parentId);
-    this.journal(t, userId, 'created', {}, { title });
+    this.journal(t, userId, 'created', {}, { title, status_id: status.id, status_type: TYPE_TOKEN[status.type] ?? '' });
     this.emitTask(t, 'taskCreate');
     const assigned = new Set(task.assignees.map((a) => a.userId).filter((u) => u !== userId));
     if (assigned.size) this.emitTask(t, 'taskUpdate', { kind: TaskNoticeKind.ASSIGNED, actor: userId, to: assigned });
@@ -1259,12 +1782,23 @@ export class BoardsMock {
     this.emitTask(p, 'taskUpdate');
   }
 
-  /** GET /tasks/{id}: the task, subtasks, related, parent, room. */
-  getTask(id: string, userId: string): { task: Task; subtasks: Task[]; related: Task[]; parent?: Task; room?: ReturnType<typeof create<typeof RoomSchema>>; board: Board } {
+  /**
+   * GET /tasks/{id}: the task, subtasks, related, parent, room; lockedRelated — the related tasks
+   * the caller does not see, key / title / status only, when their board shares titles (CBF-248).
+   */
+  getTask(id: string, userId: string): { task: Task; subtasks: Task[]; related: Task[]; lockedRelated: LockedTask[]; parent?: Task; room?: ReturnType<typeof create<typeof RoomSchema>>; board: Board } {
     const { t, b } = this.taskFor(id, userId);
     const subtasks = [...this.tasks.values()].filter((x) => x.task.parentId === id && !x.task.archivedAt).sort((x, y) => x.task.position - y.task.position);
     const relatedIds = new Set(t.task.relations.map((r) => (r.taskId === id ? r.relatedId : r.taskId)));
-    const related = [...relatedIds].map((rid) => this.tasks.get(rid)).filter((x): x is TaskRec => !!x && this.perms(this.boards.get(x.task.boardId)?.board ?? create(BoardSchema), userId) !== 0n);
+    const sees = (x: TaskRec): boolean => this.perms(this.boards.get(x.task.boardId)?.board ?? create(BoardSchema), userId) !== 0n;
+    const relRecs = [...relatedIds].map((rid) => this.tasks.get(rid)).filter((x): x is TaskRec => !!x);
+    const related = relRecs.filter(sees);
+    const lockedRelated = relRecs.flatMap((x) => {
+      const ob = this.boards.get(x.task.boardId)?.board;
+      if (sees(x) || !ob?.relationTitles) return [];
+      const st = ob.statuses.find((s) => s.id === x.task.statusId);
+      return [create(LockedTaskSchema, { id: x.task.id, key: x.task.key, title: x.task.title, statusName: st?.name ?? '', statusType: st?.type ?? BoardStatusType.UNSPECIFIED, statusColor: st?.color ?? 0, statusIcon: st?.icon ?? '' })];
+    });
     const parent = t.task.parentId ? this.tasks.get(t.task.parentId) : undefined;
     const room = this.host.state.rooms.get(t.task.roomId);
     const out = this.taskOut(t, userId, true);
@@ -1275,6 +1809,7 @@ export class BoardsMock {
       task: out,
       subtasks: subtasks.map((x) => this.taskOut(x, userId, false)),
       related: related.map((x) => this.taskOut(x, userId, false)),
+      lockedRelated,
       ...(parent ? { parent: this.taskOut(parent, userId, false) } : {}),
       ...(room ? { room: clone(RoomSchema, room) } : {}),
       board: this.boardOut(b, userId),
@@ -1304,6 +1839,7 @@ export class BoardsMock {
       dueOn?: string | undefined;
       parentId?: string | undefined;
       milestoneId?: string | undefined;
+      projectId?: string | undefined;
       setLabels?: boolean;
       labelIds?: readonly string[];
       afterTaskId?: string;
@@ -1369,6 +1905,12 @@ export class BoardsMock {
       if (req.milestoneId && !b.board.milestones.some((m) => m.id === req.milestoneId)) throw invalid('milestone_id', 'unknown milestone');
       log.push(['milestone', { milestone_id: task.milestoneId }, { milestone_id: req.milestoneId }]);
       task.milestoneId = req.milestoneId;
+    }
+    if (req.projectId !== undefined && req.projectId !== task.projectId) {
+      const name = (pid: string): string => b.board.projects.find((p) => p.id === pid)?.name ?? '';
+      if (req.projectId && !name(req.projectId)) throw invalid('project_id', 'unknown project');
+      log.push(['project', { project_id: task.projectId, name: name(task.projectId) }, { project_id: req.projectId, name: name(req.projectId) }]);
+      task.projectId = req.projectId;
     }
     if (req.setLabels) {
       for (const l of req.labelIds ?? []) if (!b.board.labels.some((x) => x.id === l)) throw invalid('label_ids', 'unknown label');
@@ -1527,6 +2069,7 @@ export class BoardsMock {
     const labelNames = new Map(from.board.labels.map((l) => [l.id, l.name.toLowerCase()]));
     task.labelIds = to.board.labels.filter((l) => task.labelIds.some((id) => labelNames.get(id) === l.name.toLowerCase())).map((l) => l.id);
     task.milestoneId = '';
+    task.projectId = ''; // ADR-0175: a project does not cross boards
     task.boardId = to.board.id;
     task.number = to.nextNumber;
     task.key = `${to.board.key}-${to.nextNumber}`;
@@ -1593,9 +2136,13 @@ export class BoardsMock {
     if (relatedId === id) throw invalid('related_id', 'not itself');
     const other = this.tasks.get(relatedId);
     const ob = other ? this.boards.get(other.task.boardId) : undefined;
-    if (!other || !ob || ob.board.workspaceId !== t.task.workspaceId || !this.perms(ob.board, userId)) throw invalid('related_id', 'unknown task');
-    const same = (r: { taskId: string; relatedId: string; kind: TaskRelationKind }): boolean =>
-      r.kind === kind && ((r.taskId === id && r.relatedId === relatedId) || (kind !== TaskRelationKind.BLOCKS && r.taskId === relatedId && r.relatedId === id));
+    if (!other || !ob || ob.board.workspaceId !== t.task.workspaceId) throw invalid('related_id', 'unknown task');
+    // CBF-248, ADR-0182: a relation to a task I cannot see is only removed — from my side, a
+    // hidden blocker too; one that is not there is the same refusal.
+    const locked = !this.perms(ob.board, userId);
+    const back = (r: { taskId: string; relatedId: string; kind: TaskRelationKind }): boolean => r.taskId === relatedId && r.relatedId === id && (kind !== TaskRelationKind.BLOCKS || locked);
+    const same = (r: { taskId: string; relatedId: string; kind: TaskRelationKind }): boolean => r.kind === kind && ((r.taskId === id && r.relatedId === relatedId) || back(r));
+    if (locked && (on || !t.task.relations.some(same))) throw invalid('related_id', 'unknown task');
     for (const x of [t, other]) {
       x.task.relations = x.task.relations.filter((r) => !same(r));
       if (on) x.task.relations.push(create(TaskRelationSchema, { taskId: id, relatedId, kind }));
@@ -1614,8 +2161,16 @@ export class BoardsMock {
     return t;
   }
 
+  /** POST /me/inbox/read (ADR-0176): my unread tasks among `taskIds`, or all of them, become read; returns those. */
+  readInbox(userId: string, taskIds: readonly string[], all: boolean): string[] {
+    const read: string[] = [];
+    for (const t of this.tasks.values()) if ((all || taskIds.includes(t.task.id)) && t.unread.delete(userId)) read.push(t.task.id);
+    return read;
+  }
+
   markRead(id: string, userId: string): void {
     const { t } = this.taskFor(id, userId);
+    if (t.subscribers.has(userId)) this.openedAt.set(`${userId}|${t.task.id}`, this.host.tick());
     if (!t.unread.delete(userId)) return;
     this.host.fanout((u) => (u === userId ? { event: { case: 'taskUpdate', value: { task: this.taskOut(t, u, true) } } } : null));
   }
@@ -1670,6 +2225,24 @@ export class BoardsMock {
       items: page.map((x) => ('message' in x ? { message: x.message } : { activity: x.activity })),
       hasMore: start + n < all.length,
     };
+  }
+
+  /** GET /tasks/{id}/status-spans: the status periods of the task, oldest first (`to` unset = open). */
+  statusSpans(id: string, userId: string): MessageInitShape<typeof TaskStatusSpansResponseSchema>['spans'] {
+    this.taskFor(id, userId); // 404 for a task the caller does not see
+    const rows: { boardId: string; statusId: string; from: Timestamp; to?: Timestamp }[] = [];
+    const acts = this.activity
+      .filter((a) => a.taskId === id && (a.kind === 'created' || a.kind === 'status' || a.kind === 'moved_board'))
+      .sort((a, b) => (a.createdAt && b.createdAt ? timestampMs(a.createdAt) - timestampMs(b.createdAt) : a.id.localeCompare(b.id)));
+    for (const a of acts) {
+      const statusId = a.after?.['status_id'];
+      if (typeof statusId !== 'string' || !statusId || !a.createdAt) continue;
+      const last = rows.at(-1);
+      if (last && last.statusId === statusId) continue; // the period goes on
+      if (last) last.to = a.createdAt;
+      rows.push({ boardId: a.boardId, statusId, from: a.createdAt });
+    }
+    return rows.map((r) => create(TaskStatusSpanSchema, r));
   }
 
   /** GET /me/tasks. */
@@ -2037,6 +2610,8 @@ export class BoardsMock {
       this.emitBoard(r, 'boardUpdate');
     }
     this.categories.delete(id);
+    // ADR-0180: placements into it go (ON DELETE CASCADE); those boards follow the shared layout.
+    for (const r of this.boards.values()) for (const [u, p] of r.placed ?? []) if (p.categoryId === id) r.placed?.delete(u);
     this.emitCategory(c.workspaceId, { case: 'boardCategoryDelete', value: { workspaceId: c.workspaceId, categoryId: id } });
   }
 
@@ -2078,7 +2653,7 @@ export class BoardsMock {
   }
 
   /** Every field a task write sets to a non-empty value, checked against the board's features. */
-  private requireTaskFeatures(b: Board, prev: Task | undefined, req: { priority?: TaskPriority | undefined; estimate?: number | undefined; startOn?: string | undefined; dueOn?: string | undefined; labelIds?: readonly string[] | undefined; milestoneId?: string | undefined; parentId?: string | undefined; approverIds?: readonly string[] | undefined }): void {
+  private requireTaskFeatures(b: Board, prev: Task | undefined, req: { priority?: TaskPriority | undefined; estimate?: number | undefined; startOn?: string | undefined; dueOn?: string | undefined; labelIds?: readonly string[] | undefined; milestoneId?: string | undefined; projectId?: string | undefined; parentId?: string | undefined; approverIds?: readonly string[] | undefined }): void {
     const sets = <T>(v: T | undefined, empty: (x: T) => boolean, same: (x: T) => boolean): boolean => v !== undefined && !empty(v) && !same(v);
     this.requireFeature(b, BoardFeature.PRIORITY, 'priority', sets(req.priority, (x) => x === TaskPriority.NONE, (x) => prev?.priority === x));
     this.requireFeature(b, BoardFeature.ESTIMATE, 'estimate', sets(req.estimate, (x) => x === 0, (x) => prev?.estimate === x));
@@ -2086,6 +2661,7 @@ export class BoardsMock {
     this.requireFeature(b, BoardFeature.DUE_DATE, 'dueOn', sets(req.dueOn, (x) => x === '', (x) => prev?.dueOn === x));
     this.requireFeature(b, BoardFeature.LABELS, 'labelIds', sets(req.labelIds, (x) => x.length === 0, (x) => !!prev && x.join() === prev.labelIds.join()));
     this.requireFeature(b, BoardFeature.MILESTONES, 'milestoneId', sets(req.milestoneId, (x) => x === '', (x) => prev?.milestoneId === x));
+    this.requireFeature(b, BoardFeature.PROJECTS, 'projectId', sets(req.projectId, (x) => x === '', (x) => prev?.projectId === x));
     this.requireFeature(b, BoardFeature.SUBTASKS, 'parentId', sets(req.parentId, (x) => x === '', (x) => prev?.parentId === x));
     this.requireFeature(b, BoardFeature.APPROVALS, 'approverIds', sets(req.approverIds, (x) => x.length === 0, () => false));
     // The estimate scale (ADR-0058 §3): a new value outside it is 422.

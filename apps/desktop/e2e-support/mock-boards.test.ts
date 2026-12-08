@@ -1,7 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import { GatewayFrameSchema, GatewayOpcode, RoomType, type DispatchEvent, type Ready } from '@calaba/protocol';
+import { GatewayFrameSchema, GatewayOpcode, RoomType, TaskPriority, TaskRelationKind, TaskRelationSchema, type DispatchEvent, type Ready } from '@calaba/protocol';
 import { IDS, startMockServer, type MockServer } from './mock-server';
 
 // Task boards in the mock (ADR-0042): pnpm -F @calaba/desktop exec vitest run --config e2e-support/vitest.config.ts
@@ -99,6 +99,184 @@ describe('boards mock (ADR-0042)', () => {
     vera.close();
     const dina = await login('dina@calaba.test');
     expect((await api(dina, `/api/workspaces/${IDS.workspaces.main}/boards`)).status).toBe(403);
+  });
+
+  it('CBF-242: a star is mine — listed and heard by me only', async () => {
+    server.reset();
+    const anna = await login();
+    const boris = await login('boris@calaba.test');
+    const ag = await gateway(anna);
+    const bg = await gateway(boris);
+    const cal = (await json<{ boards: (BoardJ & { favorite?: boolean })[] }>(api(anna, `/api/workspaces/${IDS.workspaces.main}/boards`))).boards[0] as BoardJ;
+    expect((await api(anna, `/api/boards/${cal.id}/favorite`, { method: 'PUT' })).status).toBe(204);
+    await wait(50);
+    expect(ag.events.some((e) => e.event.case === 'boardFavoriteUpdate' && e.event.value.boardId === cal.id && e.event.value.favorite)).toBe(true);
+    expect(bg.events.some((e) => e.event.case === 'boardFavoriteUpdate')).toBe(false);
+    const fav = async (t: string): Promise<boolean> =>
+      !!(await json<{ boards: { id: string; favorite?: boolean }[] }>(api(t, `/api/workspaces/${IDS.workspaces.main}/boards`))).boards.find((b) => b.id === cal.id)?.favorite;
+    expect(await fav(anna)).toBe(true);
+    expect(await fav(boris)).toBe(false);
+    expect((await api(anna, `/api/boards/${cal.id}/favorite`, { method: 'DELETE' })).status).toBe(204);
+    expect(await fav(anna)).toBe(false);
+    expect((await api(anna, '/api/boards/nope/favorite', { method: 'PUT' })).status).toBe(404);
+    ag.close();
+    bg.close();
+  });
+
+  it('ADR-0184: my pinned projects — set, order, listed and heard by me only', async () => {
+    server.reset();
+    const anna = await login();
+    const boris = await login('boris@calaba.test');
+    const ag = await gateway(anna);
+    const bg = await gateway(boris);
+    const cal = (await json<{ boards: BoardJ[] }>(api(anna, `/api/workspaces/${IDS.workspaces.main}/boards`))).boards[0] as BoardJ;
+    const mk = async (name: string): Promise<string> => {
+      const r = await json<{ board: { projects: { id: string }[] } }>(api(anna, `/api/boards/${cal.id}/projects`, { method: 'POST', body: { name } }));
+      const last = r.board.projects.at(-1);
+      if (!last) throw new Error('no project made');
+      return last.id;
+    };
+    const a = await mk('Звонки');
+    const b = await mk('Доски');
+    expect((await api(anna, `/api/boards/${cal.id}/projects/${a}/favorite`, { method: 'PUT' })).status).toBe(204);
+    expect((await api(anna, `/api/boards/${cal.id}/projects/${a}/favorite`, { method: 'PUT' })).status).toBe(204); // idempotent
+    await wait(50);
+    expect(ag.events.some((e) => e.event.case === 'boardProjectFavoriteUpdate' && e.event.value.favorites.length === 1 && e.event.value.favorites[0]?.projectId === a)).toBe(true);
+    expect(bg.events.some((e) => e.event.case === 'boardProjectFavoriteUpdate')).toBe(false);
+    const pins = async (t: string): Promise<string[]> =>
+      (await json<{ boardProjectFavorites: { projectId: string; position: number }[] }>(api(t, `/api/workspaces/${IDS.workspaces.main}/boards`)))
+        .boardProjectFavorites.slice().sort((x, y) => x.position - y.position).map((x) => x.projectId);
+    expect(await pins(anna)).toEqual([a]);
+    expect(await pins(boris)).toEqual([]);
+    // The order request pins the unlisted one and puts the listed ones first.
+    expect((await api(anna, `/api/workspaces/${IDS.workspaces.main}/boards/project-favorites`, { method: 'PUT', body: { projectIds: [b, a] } })).status).toBe(204);
+    expect(await pins(anna)).toEqual([b, a]);
+    expect((await api(anna, `/api/workspaces/${IDS.workspaces.main}/boards/project-favorites`, { method: 'PUT', body: { projectIds: [b, b] } })).status).toBe(422);
+    expect((await api(anna, `/api/workspaces/${IDS.workspaces.main}/boards/project-favorites`, { method: 'PUT', body: { projectIds: ['nope'] } })).status).toBe(422);
+    expect((await api(anna, `/api/boards/${cal.id}/projects/${a}/favorite`, { method: 'DELETE' })).status).toBe(204);
+    expect((await api(anna, `/api/boards/${cal.id}/projects/${a}/favorite`, { method: 'DELETE' })).status).toBe(204); // idempotent
+    expect(await pins(anna)).toEqual([b]);
+    expect((await api(anna, `/api/boards/${cal.id}/projects/nope/favorite`, { method: 'PUT' })).status).toBe(404);
+    ag.close();
+    bg.close();
+  });
+
+  it('ADR-0180: my favourite order and hidden boards — mine only', async () => {
+    server.reset();
+    const anna = await login();
+    const boris = await login('boris@calaba.test');
+    const ag = await gateway(anna);
+    const bg = await gateway(boris);
+    type FavJ = { id: string; favorite?: boolean; favoritePosition?: number; hidden?: boolean };
+    const list = async (t: string): Promise<FavJ[]> => (await json<{ boards: FavJ[] }>(api(t, `/api/workspaces/${IDS.workspaces.main}/boards`))).boards;
+    const [a, b] = (await list(anna)).map((x) => x.id);
+    if (!a || !b) throw new Error('two boards expected');
+    const put = (t: string, path: string, body?: unknown): Promise<Response> => api(t, path, { method: 'PUT', ...(body !== undefined ? { body } : {}) });
+    expect((await put(anna, `/api/boards/${a}/favorite`)).status).toBe(204);
+    // b first: starred there, a after it.
+    expect((await put(anna, `/api/workspaces/${IDS.workspaces.main}/boards/favorites`, { items: [{ boardId: b }] })).status).toBe(204);
+    await wait(50);
+    const rootOrder = (l: { boards: { boardId: string; folderId: string; position: number }[] } | undefined): string =>
+      (l?.boards ?? []).filter((p) => !p.folderId).sort((p, q) => p.position - q.position).map((p) => p.boardId).join();
+    expect(ag.events.some((e) => e.event.case === 'boardFavoriteUpdate' && rootOrder(e.event.value.layout) === [b, a].join())).toBe(true);
+    const mine = await list(anna);
+    expect(mine.find((x) => x.id === b)?.favoritePosition ?? 0).toBeLessThan(mine.find((x) => x.id === a)?.favoritePosition ?? 0);
+    expect((await put(anna, `/api/workspaces/${IDS.workspaces.main}/boards/favorites`, { items: [{ boardId: 'nope' }] })).status).toBe(422);
+    // A folder of mine: created with b inside, a moved in by one PUT, renamed, deleted (boards stay starred).
+    const made = await api(anna, `/api/workspaces/${IDS.workspaces.main}/boards/favorite-folders`, { method: 'POST', body: { name: ' Работа ', boardId: b } });
+    expect(made.status).toBe(201);
+    const fid = ((await made.json()) as { folder: { id: string; name: string } }).folder.id;
+    type FolderJ = FavJ & { favoriteFolderId?: string };
+    const inFolder = async (): Promise<string[]> => ((await list(anna)) as FolderJ[]).filter((y) => y.favoriteFolderId === fid).map((y) => y.id);
+    expect(await inFolder()).toEqual([b]);
+    expect((await put(anna, `/api/workspaces/${IDS.workspaces.main}/boards/favorites`, { items: [{ folderId: fid, boardIds: [a, b] }] })).status).toBe(204);
+    expect((await inFolder()).sort()).toEqual([a, b].sort());
+    expect((await put(boris, `/api/workspaces/${IDS.workspaces.main}/boards/favorites`, { items: [{ folderId: fid }] })).status).toBe(422);
+    expect((await api(boris, `/api/workspaces/${IDS.workspaces.main}/boards/favorite-folders/${fid}`, { method: 'PATCH', body: { name: 'x' } })).status).toBe(404);
+    expect((await api(anna, `/api/workspaces/${IDS.workspaces.main}/boards/favorite-folders/${fid}`, { method: 'PATCH', body: { name: 'Личное' } })).status).toBe(200);
+    const folders = (await json<{ favoriteFolders?: { name: string }[] }>(api(anna, `/api/workspaces/${IDS.workspaces.main}/boards`))).favoriteFolders ?? [];
+    expect(folders.map((f) => f.name)).toEqual(['Личное']);
+    expect((await api(anna, `/api/workspaces/${IDS.workspaces.main}/boards/favorite-folders/${fid}`, { method: 'DELETE' })).status).toBe(204);
+    expect(await inFolder()).toEqual([]);
+    expect((await list(anna)).filter((y) => y.favorite).length).toBe(2);
+    // Hiding unstars; a star shows it again.
+    expect((await put(anna, `/api/boards/${a}/hidden`)).status).toBe(204);
+    await wait(50);
+    expect(ag.events.some((e) => e.event.case === 'boardHiddenUpdate' && e.event.value.boardId === a && e.event.value.hidden)).toBe(true);
+    expect(bg.events.some((e) => e.event.case === 'boardHiddenUpdate' || e.event.case === 'boardFavoriteUpdate')).toBe(false);
+    let x = (await list(anna)).find((y) => y.id === a);
+    expect([!!x?.hidden, !!x?.favorite]).toEqual([true, false]);
+    expect((await list(boris)).find((y) => y.id === a)?.hidden ?? false).toBe(false);
+    expect((await put(anna, `/api/boards/${a}/favorite`)).status).toBe(204);
+    x = (await list(anna)).find((y) => y.id === a);
+    expect([!!x?.hidden, !!x?.favorite]).toEqual([false, true]);
+    expect((await api(anna, `/api/boards/${a}/hidden`, { method: 'DELETE' })).status).toBe(204);
+    ag.close();
+    bg.close();
+  });
+
+  it('ADR-0180: the column items — «Не показывать», «Когда есть счётчик» and my order in PATCH /api/me, each list on its own', async () => {
+    server.reset();
+    const anna = await login();
+    type MeJ = { me: { settings: { boardSidebarHidden?: string[]; boardSidebarCounted?: string[]; boardSidebarOrder?: string[] } } };
+    const patch = (body: unknown): Promise<Response> => api(anna, '/api/me', { method: 'PATCH', body });
+    const set = await json<MeJ>(
+      patch({ boardSidebarHidden: { items: ['archive'] }, boardSidebarCounted: { items: ['my_tasks', ' favorites ', 'my_tasks'] }, boardSidebarOrder: { items: ['w/cat:1', 'w/favorites'] } }),
+    );
+    expect(set.me.settings.boardSidebarHidden).toEqual(['archive']);
+    expect(set.me.settings.boardSidebarCounted).toEqual(['my_tasks', 'favorites']);
+    expect(set.me.settings.boardSidebarOrder).toEqual(['w/cat:1', 'w/favorites']);
+    // One list changes, the others stay; a settings replace keeps all three.
+    const one = await json<MeJ>(patch({ boardSidebarOrder: { items: [] } }));
+    expect(one.me.settings.boardSidebarOrder ?? []).toEqual([]);
+    expect(one.me.settings.boardSidebarCounted).toEqual(['my_tasks', 'favorites']);
+    const kept = await json<MeJ>(patch({ settings: { micMode: 'MIC_MODE_VAD' } }));
+    expect(kept.me.settings.boardSidebarHidden).toEqual(['archive']);
+    expect(kept.me.settings.boardSidebarCounted).toEqual(['my_tasks', 'favorites']);
+    expect((await patch({ boardSidebarOrder: { items: ['o'.repeat(129)] } })).status).toBe(422);
+    expect((await patch({ boardSidebarCounted: { items: [''] } })).status).toBe(422);
+  });
+
+  it('ADR-0180: my placement of boards — any member, mine only, one request per drop, reset to the shared layout', async () => {
+    server.reset();
+    const anna = await login();
+    const boris = await login('boris@calaba.test');
+    const ag = await gateway(anna);
+    const bg = await gateway(boris);
+    const ws = IDS.workspaces.main;
+    type PlJ = { id: string; categoryId?: string; placement?: { categoryId?: string; folderId?: string; position?: number } };
+    const list = async (t: string): Promise<PlJ[]> => (await json<{ boards: PlJ[] }>(api(t, `/api/workspaces/${ws}/boards`))).boards;
+    const [a, b] = (await list(boris)).map((x) => x.id);
+    if (!a || !b) throw new Error('two boards expected');
+    const cat = await json<{ category: { id: string } }>(api(anna, `/api/workspaces/${ws}/board-categories`, { method: 'POST', body: { name: 'Общая' } }));
+    const put = (t: string, body: unknown): Promise<Response> => api(t, `/api/workspaces/${ws}/boards/placements`, { method: 'PUT', body });
+    // Boris (no MANAGE_BOARD) puts a board into a shared category — in his column only.
+    expect((await put(boris, { boards: [{ boardId: a, categoryId: cat.category.id, position: 0 }] })).status).toBe(204);
+    await wait(50);
+    expect(bg.events.some((e) => e.event.case === 'boardPlacementUpdate' && e.event.value.placements.some((p) => p.boardId === a && p.categoryId === cat.category.id))).toBe(true);
+    expect(ag.events.some((e) => e.event.case === 'boardPlacementUpdate')).toBe(false);
+    expect((await list(boris)).find((x) => x.id === a)?.placement?.categoryId).toBe(cat.category.id);
+    expect((await list(anna)).find((x) => x.id === a)?.placement).toBeUndefined();
+    expect((await list(anna)).find((x) => x.id === a)?.categoryId ?? '').toBe('');
+    // A folder of his among the groups, with b in it; not a folder of «Избранное».
+    const made = await api(boris, `/api/workspaces/${ws}/boards/favorite-folders`, { method: 'POST', body: { name: 'Моё', boardId: b, topLevel: true } });
+    expect(made.status).toBe(201);
+    const fid = ((await made.json()) as { folder: { id: string; topLevel?: boolean } }).folder.id;
+    expect((await list(boris)).find((x) => x.id === b)?.placement?.folderId).toBe(fid);
+    expect((await api(boris, `/api/workspaces/${ws}/boards/favorites`, { method: 'PUT', body: { items: [{ folderId: fid }] } })).status).toBe(422);
+    // Someone else's folder, both targets, an unknown board: refused.
+    expect((await put(anna, { boards: [{ boardId: a, folderId: fid, position: 0 }] })).status).toBe(422);
+    expect((await put(boris, { boards: [{ boardId: a, folderId: fid, categoryId: cat.category.id, position: 0 }] })).status).toBe(422);
+    expect((await put(boris, { boards: [{ boardId: 'nope', position: 0 }] })).status).toBe(422);
+    // «Сбросить к общему виду»: every placement goes, the folder stays (empty).
+    expect((await put(boris, { resetToShared: true })).status).toBe(204);
+    expect((await list(boris)).some((x) => x.placement)).toBe(false);
+    // Deleting the folder sends its boards back to the shared layout.
+    expect((await put(boris, { boards: [{ boardId: b, folderId: fid, position: 0 }] })).status).toBe(204);
+    expect((await api(boris, `/api/workspaces/${ws}/boards/favorite-folders/${fid}`, { method: 'DELETE' })).status).toBe(204);
+    expect((await list(boris)).find((x) => x.id === b)?.placement).toBeUndefined();
+    ag.close();
+    bg.close();
   });
 
   it('creates a task, moves it between columns, assigns people with a lead and notes', async () => {
@@ -377,5 +555,28 @@ describe('task notice history (ADR-0141)', () => {
     const r = await json<{ entries: Array<{ taskKey: string; notice: { actorId: string } }> }>(api(token, '/api/me/task-notices'));
     expect(r.entries[0]?.taskKey).toBe('CAL-3');
     expect(r.entries[0]?.notice.actorId).toBe(IDS.users.vera);
+  });
+});
+
+describe('relations to tasks without access (CBF-248, ADR-0182)', () => {
+  it('a hidden related task comes as a locked stub, none with the board switch off; the relation is removable', async () => {
+    server.reset();
+    const anna = await login();
+    const mk = [...server.boards.boards.values()].find((r) => r.board.key === 'MKT');
+    const cal3 = server.boards.taskByKey('CAL-3');
+    if (!mk || !cal3) throw new Error('no seed');
+    server.boards.setViewerBits(mk.board.id, IDS.users.anna, 0n);
+    const secret = server.boards.createTask(mk.board.id, IDS.users.boris, { title: 'секретная', description: 'тайна', statusId: '', priority: TaskPriority.NONE, assignees: [], labelIds: [], startOn: '', dueOn: '', estimate: 0, parentId: '', milestoneId: '', afterTaskId: '' });
+    for (const x of [cal3, secret]) x.task.relations.push(create(TaskRelationSchema, { taskId: cal3.task.id, relatedId: secret.task.id, kind: TaskRelationKind.RELATES }));
+    type Full = { related: Array<{ key: string }>; lockedRelated?: Array<Record<string, unknown>> };
+    const full = await json<Full>(api(anna, `/api/tasks/${cal3.task.id}`));
+    expect(full.related.map((t) => t.key)).toEqual(['CAL-4']);
+    expect(full.lockedRelated?.map((x) => [x['key'], x['title']])).toEqual([[secret.task.key, 'секретная']]);
+    expect(JSON.stringify(full.lockedRelated)).not.toContain('тайна');
+    mk.board.relationTitles = false;
+    expect((await json<Full>(api(anna, `/api/tasks/${cal3.task.id}`))).lockedRelated ?? []).toEqual([]);
+    expect((await api(anna, `/api/tasks/${cal3.task.id}/relations?kind=${TaskRelationKind.DUPLICATES}&related_id=${secret.task.id}`, { method: 'DELETE' })).status).toBe(422);
+    expect((await api(anna, `/api/tasks/${cal3.task.id}/relations?kind=${TaskRelationKind.RELATES}&related_id=${secret.task.id}`, { method: 'DELETE' })).status).toBe(200);
+    expect(cal3.task.relations.some((r) => r.relatedId === secret.task.id)).toBe(false);
   });
 });

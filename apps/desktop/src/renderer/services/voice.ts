@@ -46,8 +46,10 @@ import { installH264ProfileHook } from '../lib/media/h264Publish';
 import { micTier, musicTier, type OpusTier } from '../lib/media/opusTier';
 import { applyMicTier, installOpusTierHook } from '../lib/media/opusTierPublish';
 import { ECHO, EchoRiskDetector, RemoteActivity, duckWanted, duckable } from '../lib/media/echo';
-import { RateTracker, audioSourceEcho, candidatePair, inboundAudio, inboundVideo, outboundAudio, outboundVideo, transportBytes } from '../lib/media/stats';
+import { RateTracker, audioSourceEcho, candidatePair, inboundVideo, outboundAudio, outboundVideo, transportBytes, type CandidatePairInfo, type OutboundVideoLayer } from '../lib/media/stats';
 import { PublisherDiag, ViewerDiag, requestedRids } from '../lib/media/streamDiag';
+import { STREAM_QUALITY_TOPIC, SUMMARY_MIN_GAP_MS, SUMMARY_REPLY_GAP_MS, SummaryGate, buildSummary, decodeSummary, encodeSummary, type PresenterSummary } from '../lib/media/streamQualityWire';
+import { pruneSummaries, putSummary } from '../stores/streamQuality';
 import { VoiceGate, rmsToDb } from '../lib/media/vad';
 import { denoiseMode, wakeDbFor } from '../lib/media/denoiseSleep';
 import { rnnoiseSupported } from '../lib/media/rnnoiseSupport';
@@ -339,6 +341,18 @@ class VoiceEngine {
   /** Stream quality lines in main.log on change (docs/02 «Стрим: диагностика качества»). */
   private readonly screenDiag = new PublisherDiag();
   private readonly viewerDiag = new ViewerDiag();
+  /**
+   * The «Качество стрима» summary of my stream (CBF-257, ADR-0183): rebuilt on every stats tick while
+   * I stream (no timers of its own), sent to my viewers only when it changed (SummaryGate).
+   */
+  private readonly summaryGate = new SummaryGate();
+  private ownSummary: PresenterSummary | null = null;
+  /** What my stream was published with: preset, fps cap, content hint (not in getStats). */
+  private screenMeta: { preset: number; fpsCap: number; hint: ScreenShareContentHint } | null = null;
+  /** Last accepted summary per sender identity (SUMMARY_MIN_GAP_MS flood guard). */
+  private readonly summaryFrom = new Map<string, number>();
+  /** Last summary sent per viewer in reply to a watch announcement (SUMMARY_REPLY_GAP_MS). */
+  private readonly summaryRepliedAt = new Map<string, number>();
   /**
    * Remote audio: one <audio> per track (echo rule 1), the only writer of their muted / volume /
    * sink (deafen, per-user volumes survive device switches and LiveKit's own writes; docs/02 «Deafen»).
@@ -1080,6 +1094,7 @@ class VoiceEngine {
         if (!participant || !live()) return;
         if (topic === WATCH_TOPIC) this.onWatchMessage(payload, participant);
         else if (topic === ANNOT_TOPIC) annot.onData(payload, participant);
+        else if (topic === STREAM_QUALITY_TOPIC) this.onQualitySummary(payload, participant);
       });
   }
 
@@ -2275,6 +2290,9 @@ class VoiceEngine {
     this.viewers.clear();
     this.wanted.clear();
     this.announced = null;
+    this.summaryFrom.clear();
+    this.summaryRepliedAt.clear();
+    pruneSummaries(new Set());
     annot.detach();
     if (!keepSeat) this.setCallMode(false);
     setVoice({
@@ -2503,6 +2521,7 @@ class VoiceEngine {
         if (!participant || this.room !== room) return;
         if (topic === WATCH_TOPIC) this.onWatchMessage(payload, participant);
         else if (topic === ANNOT_TOPIC) annot.onData(payload, participant);
+        else if (topic === STREAM_QUALITY_TOPIC) this.onQualitySummary(payload, participant);
       })
       // Device changes are watched globally (navigator devicechange, init) — mic tests too.
       .on(RoomEvent.MediaDevicesChanged, () => undefined);
@@ -2586,6 +2605,8 @@ class VoiceEngine {
       const me = room.localParticipant.identity;
       streams.unshift({ trackSid: mine, identity: me, userId: userIdOf(me), hasAudio: false, local: true });
     }
+    // Summaries of streams that ended go (the open quality panel reads by sid; a no-op otherwise).
+    pruneSummaries(new Set(streams.map((x) => x.trackSid)));
     const st = useVoice.getState();
     let watching = st.watching;
     if (watching && !streams.some((s) => s.trackSid === watching)) watching = null;
@@ -4198,6 +4219,9 @@ class VoiceEngine {
       }
       this.screen = share;
       this.screenDiag.reset();
+      this.summaryGate.reset();
+      this.ownSummary = null;
+      this.screenMeta = { preset, fpsCap: capFps(SCREEN_SHARE_PRESETS[preset].fps, fps), hint: opts.contentHint };
       share.onSfuRequest((codecs) => {
         const line = this.screen === share ? this.screenDiag.request(requestedRids(codecs), performance.now()) : null;
         if (line) log.info(line);
@@ -4318,10 +4342,66 @@ class VoiceEngine {
         playSound('watchStart');
       } else if (!m.on && set.delete(from.identity)) playSound('watchStop');
       if (m.on && m.sid) annot.viewerJoined(from.identity, m.sid);
+      // A viewer who starts watching gets my current quality summary at once (ADR-0183: late joiners).
+      // At most one reply per viewer per SUMMARY_REPLY_GAP_MS: a flood of watch messages is not a flood of sends.
+      if (m.on && this.ownSummary && m.sid === this.ownSummary.sid) {
+        const now = performance.now();
+        if (now - (this.summaryRepliedAt.get(from.identity) ?? -Infinity) >= SUMMARY_REPLY_GAP_MS) {
+          this.summaryRepliedAt.set(from.identity, now);
+          this.sendSummary(this.ownSummary, [from.identity]);
+        }
+      }
       this.publishViewers();
     } catch {
       // ignore malformed
     }
+  }
+
+  // ---- stream quality summary (CBF-257, ADR-0183) ----
+
+  /** My stream's summary as of the last stats tick (the presenter's own «Качество стрима» panel). */
+  streamSummary(): PresenterSummary | null {
+    return this.screen ? this.ownSummary : null;
+  }
+
+  /** From the 2 s stats tick while I stream: rebuild the summary, send it to my viewers on change. */
+  private onScreenStats(share: ActiveScreenShare, layers: OutboundVideoLayer[], pair: CandidatePairInfo | null): void {
+    const sid = share.video.sid;
+    if (!sid) return;
+    const settings = share.video.mediaStreamTrack.getSettings();
+    const meta = this.screenMeta;
+    const summary = buildSummary({
+      sid,
+      layers,
+      pair,
+      capture: { width: settings.width ?? null, height: settings.height ?? null },
+      preset: meta?.preset ?? null,
+      fpsCap: meta?.fpsCap ?? null,
+      hint: meta?.hint ?? null,
+      sfu: this.screenDiag.requestedRids,
+      mismatch: this.screenDiag.mismatch,
+    });
+    this.ownSummary = summary;
+    const viewers = this.viewers.get(sid);
+    // Nobody watches: nothing to send (a viewer who comes gets the current one in reply).
+    if (!viewers?.size || !this.summaryGate.pass(summary, performance.now())) return;
+    this.sendSummary(summary, [...viewers]);
+  }
+
+  private sendSummary(summary: PresenterSummary, to: string[]): void {
+    const room = this.room;
+    if (!room || to.length === 0) return;
+    void room.localParticipant.publishData(encodeSummary(summary), { reliable: true, topic: STREAM_QUALITY_TOPIC, destinationIdentities: to }).catch(() => undefined);
+  }
+
+  /** A presenter's summary: untrusted — decoded with bounds, kept only for the sender's own live screen share. */
+  private onQualitySummary(payload: Uint8Array, from: RemoteParticipant): void {
+    const now = Date.now();
+    if (now - (this.summaryFrom.get(from.identity) ?? -Infinity) < SUMMARY_MIN_GAP_MS) return;
+    this.summaryFrom.set(from.identity, now);
+    const summary = decodeSummary(payload);
+    if (!summary || from.getTrackPublicationBySid(summary.sid)?.source !== Track.Source.ScreenShare) return;
+    putSummary(summary, now);
   }
 
   private publishViewers(): void {
@@ -4891,23 +4971,28 @@ class VoiceEngine {
     }
     if (screenReport) {
       note(screenReport);
-      pair ??= candidatePair(screenReport);
+      const screenPair = candidatePair(screenReport);
+      pair ??= screenPair;
+      if (this.screen) this.onScreenStats(this.screen, screenOut, screenPair);
     }
     let watching = null;
     const watchedSid = useVoice.getState().watching;
     // One getStats() on the subscriber connection for every remote track instead of one per
     // track (30 mics = 30 calls every 2 s, review L8); split by inbound-rtp entry.
     // NOTE: `engine.pcManager` is livekit-client internals (the version is pinned exactly in
-    // package.json for this reason). If it disappears (e.g. single-PC mode), inbound stats are
-    // just skipped; re-check this on every livekit-client upgrade (review N9).
-    const inbound = await room.engine.pcManager?.subscriber?.getStats();
+    // package.json for this reason); re-check this on every livekit-client upgrade (review N9).
+    // livekit-client 2.23 joins in single-PC mode by default (`singlePeerConnection: true`, mode
+    // 'publisher-only'): there is no subscriber PC and the remote tracks arrive on the publisher one
+    // — without the fallback every inbound stat was skipped (CBF-257). Dual-PC (v0 fallback) keeps
+    // the subscriber; the transport map is keyed by transport id, so the shared PC is counted once.
+    // Inbound audio loss does not feed the quality indicator (review CBF-257): it has not since the
+    // 2.23 bump, and a cumulative per-mic loss also carries the other speaker's uplink loss through
+    // the SFU — one participant on bad Wi-Fi would paint everyone's bars yellow (docs/12).
+    const pcs = room.engine.pcManager;
+    const inbound = await (pcs?.subscriber ?? pcs?.publisher)?.getStats();
     if (inbound) {
       note(inbound);
       pair ??= candidatePair(inbound);
-      for (const entry of inboundRtp(inbound, 'audio')) {
-        const a = inboundAudio(withOnly(inbound, entry), this.rates, entry.id);
-        if (a?.lossPct !== null && a?.lossPct !== undefined) losses.push(a.lossPct);
-      }
       const watchedTrack = watchedSid ? this.remotePub(watchedSid)?.track?.mediaStreamTrack.id : undefined;
       const v = watchedTrack ? inboundRtp(inbound, 'video').find((e) => e['trackIdentifier'] === watchedTrack) : undefined;
       if (v && watchedSid) watching = inboundVideo(withOnly(inbound, v), this.rates, watchedSid);

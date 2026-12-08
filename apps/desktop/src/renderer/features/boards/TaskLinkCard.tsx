@@ -5,11 +5,12 @@ import { memo, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { cx } from '../../components/ui';
 import { t } from '../../i18n';
 import { linkCard } from '../../lib/boards/card';
+import { leaveToBrowser } from '../../lib/newTab';
 import { openBoardLink } from '../../services/boards';
 import { openTaskOrTab } from '../../services/taskTab';
 import { useBoards } from '../../stores/boards';
 import { MemberAvatar, useToday } from './menus';
-import { StatusIcon, colorCss, formatDue, isOverdue } from './visuals';
+import { StatusIcon, formatDue, isOverdue, statusColor } from './visuals';
 import { asEnum } from '../../lib/enums';
 
 /**
@@ -27,6 +28,7 @@ export const TaskLinkCard = memo(function TaskLinkCard({ res, href }: { res: Unf
   const today = useToday();
   if (!card) return null;
   const open = (e: MouseEvent): void => {
+    if (leaveToBrowser(e)) return;
     e.preventDefault();
     if (card.kind === 'task') openTaskOrTab({ id: card.id, workspaceId: card.workspaceId, boardId: card.boardId }, e);
     else openBoardLink('board', card.id);
@@ -46,7 +48,7 @@ export const TaskLinkCard = memo(function TaskLinkCard({ res, href }: { res: Unf
   }
   const overdue = isOverdue(card.dueOn, today, card.done);
   return (
-    <a href={href} onClick={open} className={box} style={{ borderLeftColor: colorCss(card.statusColor) }} data-testid="task-link-card">
+    <a href={href} onClick={open} className={box} style={{ borderLeftColor: statusColor(asEnum(BoardStatusType, card.statusType), card.statusColor) }} data-testid="task-link-card">
       <span className="flex min-w-0 items-start gap-1.5">
         <StatusIcon type={asEnum(BoardStatusType, card.statusType)} color={card.statusColor} icon={card.statusIcon} className="mt-[3px]" />
         <span className="line-clamp-2 min-w-0 text-body font-semibold leading-5 text-fg">
@@ -58,9 +60,9 @@ export const TaskLinkCard = memo(function TaskLinkCard({ res, href }: { res: Unf
         <span className="min-w-0 truncate">{[card.boardName, card.statusName].filter(Boolean).join(' · ')}</span>
         {card.dueOn ? <span className={cx('shrink-0 tabular-nums', overdue && 'text-danger-text')}>{formatDue(card.dueOn, today)}</span> : null}
         {card.assignees.length ? (
-          <span className="ml-auto flex shrink-0 -space-x-1.5" aria-label={t('boards.nAssignees', { n: card.assignees.length + card.more })}>
+          <span className="ml-auto flex shrink-0 items-center gap-0.5" aria-label={t('boards.nAssignees', { n: card.assignees.length + card.more })}>
             {card.assignees.map((u) => (
-              <span key={u} className="rounded-full ring-2 ring-[var(--bubble-bg,var(--color-bg))]">
+              <span key={u} className="shrink-0 rounded-full">
                 <MemberAvatar workspaceId={card.workspaceId} userId={u} size={18} />
               </span>
             ))}

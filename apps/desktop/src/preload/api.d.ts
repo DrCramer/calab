@@ -34,7 +34,7 @@ import type {
 } from '../shared/ipc';
 import type { ThumbRequest } from '../shared/captureThumb';
 import type { ResumeVoice, ResumeVoiceSeat } from '../shared/resumeVoice';
-import type { MenuAction, MenuState } from '../shared/menu';
+import type { FormatMenuKind, FormatMenuRequest, MenuAction, MenuState } from '../shared/menu';
 import type { AnnotOverlayEvent, AnnotOverlayTarget } from '../shared/annot';
 import type { MailCall, MailEvent, MailReply } from '../shared/mail';
 
@@ -51,6 +51,8 @@ export interface CalabaApi {
     /** Restores the stored session (refresh token in OS keychain). Rejects with 'offline' when the server is unreachable. */
     restore(): Promise<AuthSession | null>;
     login(args: LoginArgs): Promise<IpcResult<AuthSession>>;
+    /** The second sign-in step after 401 TWO_FACTOR_REQUIRED (ADR-0178 §5). */
+    loginTwoFactor(args: import('../shared/ipc').LoginTwoFactorArgs): Promise<IpcResult<AuthSession>>;
     register(args: RegisterArgs): Promise<IpcResult<AuthSession>>;
     /** Guest sign-in by a room link (ADR-0016): creates a guest account, keeps its session like a login. */
     guestJoin(code: string, nickname: string): Promise<IpcResult<{ session: AuthSession; roomId: string; workspaceId: string; admission?: unknown }>>;
@@ -122,6 +124,11 @@ export interface CalabaApi {
   menu: {
     setState(s: MenuState): void;
     onAction(cb: (a: MenuAction) => void): Unsubscribe;
+    /**
+     * A composer field's context menu with «Форматирование» (docs/08 «Форматирование в поле»);
+     * resolves with the chosen kind, null when closed. Absent on the web (the browser's own menu).
+     */
+    formatPopup?: (req: FormatMenuRequest) => Promise<FormatMenuKind | null>;
   };
   files: {
     /** Saves an attachment to ~/Downloads, reveals it, resolves with the path. */

@@ -26,7 +26,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file calaba/v1/workspace.proto.
  */
 export const file_calaba_v1_workspace: GenFile = /*@__PURE__*/
-  fileDesc("ChljYWxhYmEvdjEvd29ya3NwYWNlLnByb3RvEgljYWxhYmEudjEipQUKCVdvcmtzcGFjZRIKCgJpZBgBIAEoCRIMCgRzbHVnGAIgASgJEgwKBG5hbWUYAyABKAkSFAoMaWNvbl9maWxlX2lkGAQgASgJEjIKCnZpc2liaWxpdHkYBSABKA4yHi5jYWxhYmEudjEuV29ya3NwYWNlVmlzaWJpbGl0eRIQCghvd25lcl9pZBgGIAEoCRIuCgpjcmVhdGVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI0Cg5tZWRpYV9kZWZhdWx0cxgIIAEoCzIcLmNhbGFiYS52MS5Sb29tTWVkaWFTZXR0aW5ncxIbChNzdG9yYWdlX3F1b3RhX2J5dGVzGAkgASgEEhoKEnN0b3JhZ2VfdXNlZF9ieXRlcxgKIAEoBBIbChNhbGxvd19zZWxmX25pY2tuYW1lGAsgASgIEiYKBHBsYW4YDCABKAsyGC5jYWxhYmEudjEuV29ya3NwYWNlUGxhbhIyCgpzdXNwZW5zaW9uGA0gASgLMh4uY2FsYWJhLnYxLldvcmtzcGFjZVN1c3BlbnNpb24SKgoLdGltZV9mb3JtYXQYDiABKA4yFS5jYWxhYmEudjEuVGltZUZvcm1hdBI7Cg9pZGVudGl0eV9hY2Nlc3MYECABKAsyIi5jYWxhYmEudjEuV29ya3NwYWNlSWRlbnRpdHlBY2Nlc3MSEwoLc2lwX2VuYWJsZWQYDyABKAgSMgoHYmlsbGluZxgRIAEoCzIhLmNhbGFiYS52MS5Xb3Jrc3BhY2VCaWxsaW5nU3RhdHVzEhkKEXRlbXBfYXJjaGl2ZV9kYXlzGBIgASgNEhoKEm93bmVyX3NlZXNfcHJpdmF0ZRgTIAEoCBITCgttYXhfZmlsZV9tYhgUIAEoDSJNChNXb3Jrc3BhY2VTdXNwZW5zaW9uEiYKAmF0GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZyZWFzb24YAiABKAkipQEKDFdvcmtzcGFjZUJhbhIUCgx3b3Jrc3BhY2VfaWQYASABKAkSHQoEdXNlchgCIAEoCzIPLmNhbGFiYS52MS5Vc2VyEg0KBWVtYWlsGAMgASgJEg4KBnJlYXNvbhgEIAEoCRIRCgliYW5uZWRfYnkYBSABKAkSLgoKY3JlYXRlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAigQIKD1dvcmtzcGFjZU1lbWJlchIUCgx3b3Jrc3BhY2VfaWQYASABKAkSHQoEdXNlchgCIAEoCzIPLmNhbGFiYS52MS5Vc2VyEiYKBHJvbGUYAyABKA4yGC5jYWxhYmEudjEuV29ya3NwYWNlUm9sZRIQCghuaWNrbmFtZRgEIAEoCRItCglqb2luZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHJvbGVfaWRzGAYgAygJEhAKCGJhZGdlX2lkGAcgASgJEhkKEWFjaGlldmVtZW50X2NvdW50GAggASgNEhEKCWV4dGVuc2lvbhgJIAEoCSJICgVCYWRnZRIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIPCgdmaWxlX2lkGAQgASgJIlYKE1dvcmtzcGFjZUJhY2tncm91bmQSCgoCaWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHZmlsZV9pZBgEIAEoCSLeAQoGSW52aXRlEgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIMCgRjb2RlGAMgASgJEhIKCmNyZWF0ZWRfYnkYBCABKAkSEAoIbWF4X3VzZXMYBSABKA0SDAoEdXNlcxgGIAEoDRIuCgpleHBpcmVzX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpjcmVhdGVkX2F0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghyb2xlX2lkcxgJIAMoCSJoChZDcmVhdGVXb3Jrc3BhY2VSZXF1ZXN0EgwKBHNsdWcYASABKAkSDAoEbmFtZRgCIAEoCRIyCgp2aXNpYmlsaXR5GAMgASgOMh4uY2FsYWJhLnYxLldvcmtzcGFjZVZpc2liaWxpdHkiQgoXQ3JlYXRlV29ya3NwYWNlUmVzcG9uc2USJwoJd29ya3NwYWNlGAEgASgLMhQuY2FsYWJhLnYxLldvcmtzcGFjZSJCChZMaXN0V29ya3NwYWNlc1Jlc3BvbnNlEigKCndvcmtzcGFjZXMYASADKAsyFC5jYWxhYmEudjEuV29ya3NwYWNlIkYKGkRpc2NvdmVyV29ya3NwYWNlc1Jlc3BvbnNlEigKCndvcmtzcGFjZXMYASADKAsyFC5jYWxhYmEudjEuV29ya3NwYWNlImcKFEdldFdvcmtzcGFjZVJlc3BvbnNlEicKCXdvcmtzcGFjZRgBIAEoCzIULmNhbGFiYS52MS5Xb3Jrc3BhY2USJgoEcm9sZRgCIAEoDjIYLmNhbGFiYS52MS5Xb3Jrc3BhY2VSb2xlIpsGChZVcGRhdGVXb3Jrc3BhY2VSZXF1ZXN0EhEKBHNsdWcYASABKAlIAIgBARIRCgRuYW1lGAIgASgJSAGIAQESNwoKdmlzaWJpbGl0eRgDIAEoDjIeLmNhbGFiYS52MS5Xb3Jrc3BhY2VWaXNpYmlsaXR5SAKIAQESGQoMaWNvbl9maWxlX2lkGAQgASgJSAOIAQESJwoaZGVmYXVsdF9hdWRpb19iaXRyYXRlX2ticHMYBSABKA1IBIgBARJEChlkZWZhdWx0X21heF9zdHJlYW1fcHJlc2V0GAYgASgOMhwuY2FsYWJhLnYxLlNjcmVlblNoYXJlUHJlc2V0SAWIAQESIAoTZGVmYXVsdF9tYXhfc3RyZWFtcxgHIAEoDUgGiAEBEiAKE2FsbG93X3NlbGZfbmlja25hbWUYCCABKAhIB4gBARIhChRkZWZhdWx0X2NhbWVyYV9saW1pdBgJIAEoDUgIiAEBEi8KC3RpbWVfZm9ybWF0GAogASgOMhUuY2FsYWJhLnYxLlRpbWVGb3JtYXRICYgBARIeChF0ZW1wX2FyY2hpdmVfZGF5cxgLIAEoDUgKiAEBEh8KEm93bmVyX3NlZXNfcHJpdmF0ZRgMIAEoCEgLiAEBEikKHGRlZmF1bHRfam9pbl9sZWF2ZV9zb3VuZF9tYXgYDSABKA1IDIgBAUIHCgVfc2x1Z0IHCgVfbmFtZUINCgtfdmlzaWJpbGl0eUIPCg1faWNvbl9maWxlX2lkQh0KG19kZWZhdWx0X2F1ZGlvX2JpdHJhdGVfa2Jwc0IcChpfZGVmYXVsdF9tYXhfc3RyZWFtX3ByZXNldEIWChRfZGVmYXVsdF9tYXhfc3RyZWFtc0IWChRfYWxsb3dfc2VsZl9uaWNrbmFtZUIXChVfZGVmYXVsdF9jYW1lcmFfbGltaXRCDgoMX3RpbWVfZm9ybWF0QhQKEl90ZW1wX2FyY2hpdmVfZGF5c0IVChNfb3duZXJfc2Vlc19wcml2YXRlQh8KHV9kZWZhdWx0X2pvaW5fbGVhdmVfc291bmRfbWF4ItUBChNXb3Jrc3BhY2VBdWRpdEVudHJ5EgoKAmlkGAEgASgJEhAKCGFjdG9yX2lkGAIgASgJEisKBGtpbmQYAyABKA4yHS5jYWxhYmEudjEuV29ya3NwYWNlQXVkaXRLaW5kEhQKDHN1YmplY3RfdHlwZRgEIAEoCRISCgpzdWJqZWN0X2lkGAUgASgJEhkKEXByZXZpb3VzX293bmVyX2lkGAYgASgJEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIk0KGkxpc3RXb3Jrc3BhY2VBdWRpdFJlc3BvbnNlEi8KB2VudHJpZXMYASADKAsyHi5jYWxhYmEudjEuV29ya3NwYWNlQXVkaXRFbnRyeSJCChdVcGRhdGVXb3Jrc3BhY2VSZXNwb25zZRInCgl3b3Jrc3BhY2UYASABKAsyFC5jYWxhYmEudjEuV29ya3NwYWNlIqkBChVKb2luV29ya3NwYWNlUmVzcG9uc2USJwoJd29ya3NwYWNlGAEgASgLMhQuY2FsYWJhLnYxLldvcmtzcGFjZRIqCgZtZW1iZXIYAiABKAsyGi5jYWxhYmEudjEuV29ya3NwYWNlTWVtYmVyEjsKD2lkZW50aXR5X2FjY2VzcxgDIAEoCzIiLmNhbGFiYS52MS5Xb3Jrc3BhY2VJZGVudGl0eUFjY2VzcyJVChNDcmVhdGVJbnZpdGVSZXF1ZXN0EhAKCG1heF91c2VzGAEgASgNEhoKEmV4cGlyZXNfaW5fc2Vjb25kcxgCIAEoDRIQCghyb2xlX2lkcxgDIAMoCSI5ChRDcmVhdGVJbnZpdGVSZXNwb25zZRIhCgZpbnZpdGUYASABKAsyES5jYWxhYmEudjEuSW52aXRlIjkKE0xpc3RJbnZpdGVzUmVzcG9uc2USIgoHaW52aXRlcxgBIAMoCzIRLmNhbGFiYS52MS5JbnZpdGUiQgoTTGlzdE1lbWJlcnNSZXNwb25zZRIrCgdtZW1iZXJzGAEgAygLMhouY2FsYWJhLnYxLldvcmtzcGFjZU1lbWJlciJkChFHZXRNZW1iZXJSZXNwb25zZRIqCgZtZW1iZXIYASABKAsyGi5jYWxhYmEudjEuV29ya3NwYWNlTWVtYmVyEiMKCm9wZW5fdGFza3MYAiADKAsyDy5jYWxhYmEudjEuVGFzayJvChNVcGRhdGVNZW1iZXJSZXF1ZXN0EisKBHJvbGUYASABKA4yGC5jYWxhYmEudjEuV29ya3NwYWNlUm9sZUgAiAEBEhUKCG5pY2tuYW1lGAIgASgJSAGIAQFCBwoFX3JvbGVCCwoJX25pY2tuYW1lIkIKFFVwZGF0ZU1lbWJlclJlc3BvbnNlEioKBm1lbWJlchgBIAEoCzIaLmNhbGFiYS52MS5Xb3Jrc3BhY2VNZW1iZXIikQEKEUdldEludml0ZVJlc3BvbnNlEicKCXdvcmtzcGFjZRgBIAEoCzIULmNhbGFiYS52MS5Xb3Jrc3BhY2USLgoKZXhwaXJlc19hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZW1haWwYAyABKAkSFAoMbWVtYmVyX2NvdW50GAQgASgNIiQKE0ludml0ZUxvb2t1cFJlcXVlc3QSDQoFZW1haWwYASABKAkiRQoUSW52aXRlTG9va3VwUmVzcG9uc2USHQoEdXNlchgBIAEoCzIPLmNhbGFiYS52MS5Vc2VyEg4KBm1lbWJlchgCIAEoCCI1ChBBZGRNZW1iZXJSZXF1ZXN0Eg8KB3VzZXJfaWQYASABKAkSEAoIcm9sZV9pZHMYAiADKAkiPwoRQWRkTWVtYmVyUmVzcG9uc2USKgoGbWVtYmVyGAEgASgLMhouY2FsYWJhLnYxLldvcmtzcGFjZU1lbWJlciKeAgoLRW1haWxJbnZpdGUSCgoCaWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJEg0KBWVtYWlsGAMgASgJEiYKBHJvbGUYBCABKA4yGC5jYWxhYmEudjEuV29ya3NwYWNlUm9sZRISCgppbnZpdGVkX2J5GAUgASgJEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmV4cGlyZXNfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGxhc3Rfc2VudF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcm9sZV9pZHMYCSADKAkicQoYQ3JlYXRlRW1haWxJbnZpdGVSZXF1ZXN0Eg0KBWVtYWlsGAEgASgJEisKBHJvbGUYAiABKA4yGC5jYWxhYmEudjEuV29ya3NwYWNlUm9sZUgAiAEBEhAKCHJvbGVfaWRzGAMgAygJQgcKBV9yb2xlIkMKGUNyZWF0ZUVtYWlsSW52aXRlUmVzcG9uc2USJgoGaW52aXRlGAEgASgLMhYuY2FsYWJhLnYxLkVtYWlsSW52aXRlIkMKGExpc3RFbWFpbEludml0ZXNSZXNwb25zZRInCgdpbnZpdGVzGAEgAygLMhYuY2FsYWJhLnYxLkVtYWlsSW52aXRlIjMKEENyZWF0ZUJhblJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCRIOCgZyZWFzb24YAiABKAkiOQoRQ3JlYXRlQmFuUmVzcG9uc2USJAoDYmFuGAEgASgLMhcuY2FsYWJhLnYxLldvcmtzcGFjZUJhbiI5ChBMaXN0QmFuc1Jlc3BvbnNlEiUKBGJhbnMYASADKAsyFy5jYWxhYmEudjEuV29ya3NwYWNlQmFuIm4KEEZvcm1lck1lbWJlckluZm8SKwoHbGVmdF9hdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoGcmVhc29uGAIgASgOMh0uY2FsYWJhLnYxLkZvcm1lck1lbWJlclJlYXNvbiLoAQoHVXNlclJlZhIPCgd1c2VyX2lkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRIWCg5hdmF0YXJfZmlsZV9pZBgDIAEoCRIQCgh1c2VybmFtZRgEIAEoCRIOCgZmb3JtZXIYBSABKAgSKwoHbGVmdF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoGcmVhc29uGAcgASgOMh0uY2FsYWJhLnYxLkZvcm1lck1lbWJlclJlYXNvbhIQCghpc19ndWVzdBgIIAEoCBIOCgZpc19ib3QYCSABKAgiPwoaTGlzdFdvcmtzcGFjZVVzZXJzUmVzcG9uc2USIQoFdXNlcnMYASADKAsyEi5jYWxhYmEudjEuVXNlclJlZiLBAQoMRm9ybWVyTWVtYmVyEiAKBHVzZXIYASABKAsyEi5jYWxhYmEudjEuVXNlclJlZhImCgRyb2xlGAIgASgOMhguY2FsYWJhLnYxLldvcmtzcGFjZVJvbGUSEAoIbmlja25hbWUYAyABKAkSLQoJam9pbmVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpyZW1vdmVkX2J5GAUgASgJEhIKCm9wZW5fdGFza3MYBiABKAUiWgoZTGlzdEZvcm1lck1lbWJlcnNSZXNwb25zZRIoCgdtZW1iZXJzGAEgAygLMhcuY2FsYWJhLnYxLkZvcm1lck1lbWJlchITCgtuZXh0X2N1cnNvchgCIAEoCSIzChFMaXN0Um9sZXNSZXNwb25zZRIeCgVyb2xlcxgBIAMoCzIPLmNhbGFiYS52MS5Sb2xlIloKEUNyZWF0ZVJvbGVSZXF1ZXN0EgwKBG5hbWUYASABKAkSDQoFY29sb3IYAiABKA0SEwoLcGVybWlzc2lvbnMYAyABKAQSEwoLbWVudGlvbmFibGUYBCABKAgiMwoSQ3JlYXRlUm9sZVJlc3BvbnNlEh0KBHJvbGUYASABKAsyDy5jYWxhYmEudjEuUm9sZSKhAQoRVXBkYXRlUm9sZVJlcXVlc3QSEQoEbmFtZRgBIAEoCUgAiAEBEhIKBWNvbG9yGAIgASgNSAGIAQESGAoLcGVybWlzc2lvbnMYAyABKARIAogBARIYCgttZW50aW9uYWJsZRgEIAEoCEgDiAEBQgcKBV9uYW1lQggKBl9jb2xvckIOCgxfcGVybWlzc2lvbnNCDgoMX21lbnRpb25hYmxlIjMKElVwZGF0ZVJvbGVSZXNwb25zZRIdCgRyb2xlGAEgASgLMg8uY2FsYWJhLnYxLlJvbGUiJwoTU2V0Um9sZU9yZGVyUmVxdWVzdBIQCghyb2xlX2lkcxgBIAMoCSI2ChRTZXRSb2xlT3JkZXJSZXNwb25zZRIeCgVyb2xlcxgBIAMoCzIPLmNhbGFiYS52MS5Sb2xlIikKFVNldE1lbWJlclJvbGVzUmVxdWVzdBIQCghyb2xlX2lkcxgBIAMoCSJEChZTZXRNZW1iZXJSb2xlc1Jlc3BvbnNlEioKBm1lbWJlchgBIAEoCzIaLmNhbGFiYS52MS5Xb3Jrc3BhY2VNZW1iZXIiNgoSTGlzdEJhZGdlc1Jlc3BvbnNlEiAKBmJhZGdlcxgBIAMoCzIQLmNhbGFiYS52MS5CYWRnZSIzChJDcmVhdGVCYWRnZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRIPCgdmaWxlX2lkGAIgASgJIjYKE0NyZWF0ZUJhZGdlUmVzcG9uc2USHwoFYmFkZ2UYASABKAsyEC5jYWxhYmEudjEuQmFkZ2UiUgoSVXBkYXRlQmFkZ2VSZXF1ZXN0EhEKBG5hbWUYASABKAlIAIgBARIUCgdmaWxlX2lkGAIgASgJSAGIAQFCBwoFX25hbWVCCgoIX2ZpbGVfaWQiNgoTVXBkYXRlQmFkZ2VSZXNwb25zZRIfCgViYWRnZRgBIAEoCzIQLmNhbGFiYS52MS5CYWRnZSIpChVTZXRNZW1iZXJCYWRnZVJlcXVlc3QSEAoIYmFkZ2VfaWQYASABKAkiRAoWU2V0TWVtYmVyQmFkZ2VSZXNwb25zZRIqCgZtZW1iZXIYASABKAsyGi5jYWxhYmEudjEuV29ya3NwYWNlTWVtYmVyIk4KF0xpc3RCYWNrZ3JvdW5kc1Jlc3BvbnNlEjMKC2JhY2tncm91bmRzGAEgAygLMh4uY2FsYWJhLnYxLldvcmtzcGFjZUJhY2tncm91bmQiOAoXQ3JlYXRlQmFja2dyb3VuZFJlcXVlc3QSDAoEbmFtZRgBIAEoCRIPCgdmaWxlX2lkGAIgASgJIk4KGENyZWF0ZUJhY2tncm91bmRSZXNwb25zZRIyCgpiYWNrZ3JvdW5kGAEgASgLMh4uY2FsYWJhLnYxLldvcmtzcGFjZUJhY2tncm91bmQiNQoXVXBkYXRlQmFja2dyb3VuZFJlcXVlc3QSEQoEbmFtZRgBIAEoCUgAiAEBQgcKBV9uYW1lIk4KGFVwZGF0ZUJhY2tncm91bmRSZXNwb25zZRIyCgpiYWNrZ3JvdW5kGAEgASgLMh4uY2FsYWJhLnYxLldvcmtzcGFjZUJhY2tncm91bmQi+QEKDFdvcmtzcGFjZUFwcBIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRILCgN1cmwYBCABKAkSFAoMaWNvbl9maWxlX2lkGAUgASgJEhAKCGljb25fdXJsGAYgASgJEhAKCHBvc2l0aW9uGAcgASgBEhIKCmNyZWF0ZWRfYnkYCCABKAkSLgoKY3JlYXRlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiQgoZTGlzdFdvcmtzcGFjZUFwcHNSZXNwb25zZRIlCgRhcHBzGAEgAygLMhcuY2FsYWJhLnYxLldvcmtzcGFjZUFwcCJMChlDcmVhdGVXb3Jrc3BhY2VBcHBSZXF1ZXN0EgwKBG5hbWUYASABKAkSCwoDdXJsGAIgASgJEhQKDGljb25fZmlsZV9pZBgDIAEoCSJCChpDcmVhdGVXb3Jrc3BhY2VBcHBSZXNwb25zZRIkCgNhcHAYASABKAsyFy5jYWxhYmEudjEuV29ya3NwYWNlQXBwIn0KGVVwZGF0ZVdvcmtzcGFjZUFwcFJlcXVlc3QSEQoEbmFtZRgBIAEoCUgAiAEBEhAKA3VybBgCIAEoCUgBiAEBEhkKDGljb25fZmlsZV9pZBgDIAEoCUgCiAEBQgcKBV9uYW1lQgYKBF91cmxCDwoNX2ljb25fZmlsZV9pZCJCChpVcGRhdGVXb3Jrc3BhY2VBcHBSZXNwb25zZRIkCgNhcHAYASABKAsyFy5jYWxhYmEudjEuV29ya3NwYWNlQXBwIk0KHlNldFdvcmtzcGFjZUFwcFBvc2l0aW9uUmVxdWVzdBIUCgxhZnRlcl9hcHBfaWQYASABKAkSFQoNYmVmb3JlX2FwcF9pZBgCIAEoCSJICh9TZXRXb3Jrc3BhY2VBcHBQb3NpdGlvblJlc3BvbnNlEiUKBGFwcHMYASADKAsyFy5jYWxhYmEudjEuV29ya3NwYWNlQXBwKnwKE1dvcmtzcGFjZVZpc2liaWxpdHkSJAogV09SS1NQQUNFX1ZJU0lCSUxJVFlfVU5TUEVDSUZJRUQQABIgChxXT1JLU1BBQ0VfVklTSUJJTElUWV9QUklWQVRFEAESHQoZV09SS1NQQUNFX1ZJU0lCSUxJVFlfT1BFThACKmkKClRpbWVGb3JtYXQSGwoXVElNRV9GT1JNQVRfVU5TUEVDSUZJRUQQABIUChBUSU1FX0ZPUk1BVF9BVVRPEAESEwoPVElNRV9GT1JNQVRfSDI0EAISEwoPVElNRV9GT1JNQVRfSDEyEAMqvwEKEldvcmtzcGFjZUF1ZGl0S2luZBIkCiBXT1JLU1BBQ0VfQVVESVRfS0lORF9VTlNQRUNJRklFRBAAEi4KKldPUktTUEFDRV9BVURJVF9LSU5EX09XTkVSX1NFRVNfUFJJVkFURV9PThABEi8KK1dPUktTUEFDRV9BVURJVF9LSU5EX09XTkVSX1NFRVNfUFJJVkFURV9PRkYQAhIiCh5XT1JLU1BBQ0VfQVVESVRfS0lORF9UQUtFX09WRVIQAyqbAgoSRm9ybWVyTWVtYmVyUmVhc29uEiQKIEZPUk1FUl9NRU1CRVJfUkVBU09OX1VOU1BFQ0lGSUVEEAASHQoZRk9STUVSX01FTUJFUl9SRUFTT05fTEVGVBABEiAKHEZPUk1FUl9NRU1CRVJfUkVBU09OX1JFTU9WRUQQAhIfChtGT1JNRVJfTUVNQkVSX1JFQVNPTl9CQU5ORUQQAxImCiJGT1JNRVJfTUVNQkVSX1JFQVNPTl9HVUVTVF9FWFBJUkVEEAQSKwonRk9STUVSX01FTUJFUl9SRUFTT05fRElSRUNUT1JZX0RJU0FCTEVEEAUSKAokRk9STUVSX01FTUJFUl9SRUFTT05fQUNDT1VOVF9ERUxFVEVEEAZCnAEKDWNvbS5jYWxhYmEudjFCDldvcmtzcGFjZVByb3RvUAFaNmdpdGh1Yi5jb20vY2FsYWJhL2NhbGFiYS9zZXJ2ZXIvZ2VuL2NhbGFiYS92MTtjYWxhYmF2MaICA0NYWKoCCUNhbGFiYS5WMcoCCUNhbGFiYVxWMeICFUNhbGFiYVxWMVxHUEJNZXRhZGF0YeoCCkNhbGFiYTo6VjFiBnByb3RvMw", [file_calaba_v1_billing, file_calaba_v1_identity, file_google_protobuf_timestamp, file_calaba_v1_boards, file_calaba_v1_media, file_calaba_v1_permissions, file_calaba_v1_plan, file_calaba_v1_user]);
+  fileDesc("ChljYWxhYmEvdjEvd29ya3NwYWNlLnByb3RvEgljYWxhYmEudjEiygYKCVdvcmtzcGFjZRIKCgJpZBgBIAEoCRIMCgRzbHVnGAIgASgJEgwKBG5hbWUYAyABKAkSFAoMaWNvbl9maWxlX2lkGAQgASgJEjIKCnZpc2liaWxpdHkYBSABKA4yHi5jYWxhYmEudjEuV29ya3NwYWNlVmlzaWJpbGl0eRIQCghvd25lcl9pZBgGIAEoCRIuCgpjcmVhdGVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI0Cg5tZWRpYV9kZWZhdWx0cxgIIAEoCzIcLmNhbGFiYS52MS5Sb29tTWVkaWFTZXR0aW5ncxIbChNzdG9yYWdlX3F1b3RhX2J5dGVzGAkgASgEEhoKEnN0b3JhZ2VfdXNlZF9ieXRlcxgKIAEoBBIbChNhbGxvd19zZWxmX25pY2tuYW1lGAsgASgIEiYKBHBsYW4YDCABKAsyGC5jYWxhYmEudjEuV29ya3NwYWNlUGxhbhIyCgpzdXNwZW5zaW9uGA0gASgLMh4uY2FsYWJhLnYxLldvcmtzcGFjZVN1c3BlbnNpb24SKgoLdGltZV9mb3JtYXQYDiABKA4yFS5jYWxhYmEudjEuVGltZUZvcm1hdBI7Cg9pZGVudGl0eV9hY2Nlc3MYECABKAsyIi5jYWxhYmEudjEuV29ya3NwYWNlSWRlbnRpdHlBY2Nlc3MSEwoLc2lwX2VuYWJsZWQYDyABKAgSMgoHYmlsbGluZxgRIAEoCzIhLmNhbGFiYS52MS5Xb3Jrc3BhY2VCaWxsaW5nU3RhdHVzEhkKEXRlbXBfYXJjaGl2ZV9kYXlzGBIgASgNEhoKEm93bmVyX3NlZXNfcHJpdmF0ZRgTIAEoCBITCgttYXhfZmlsZV9tYhgUIAEoDRIaChJyZXF1aXJlX3R3b19mYWN0b3IYFSABKAgSEwoLY3JyX2VuYWJsZWQYFiABKAgSHQoVY3JyX2RlZmF1bHRfbmV3X3Jvb21zGBcgASgIEhsKE2Nycl9hdWRpb19rZWVwX2RheXMYGCABKA0SGgoSY3JyX3RleHRfa2VlcF9kYXlzGBkgASgNEhoKEm1lZXRpbmdfYXV0b3JlY29yZBgaIAEoCCJNChNXb3Jrc3BhY2VTdXNwZW5zaW9uEiYKAmF0GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZyZWFzb24YAiABKAkipQEKDFdvcmtzcGFjZUJhbhIUCgx3b3Jrc3BhY2VfaWQYASABKAkSHQoEdXNlchgCIAEoCzIPLmNhbGFiYS52MS5Vc2VyEg0KBWVtYWlsGAMgASgJEg4KBnJlYXNvbhgEIAEoCRIRCgliYW5uZWRfYnkYBSABKAkSLgoKY3JlYXRlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAimAIKD1dvcmtzcGFjZU1lbWJlchIUCgx3b3Jrc3BhY2VfaWQYASABKAkSHQoEdXNlchgCIAEoCzIPLmNhbGFiYS52MS5Vc2VyEiYKBHJvbGUYAyABKA4yGC5jYWxhYmEudjEuV29ya3NwYWNlUm9sZRIQCghuaWNrbmFtZRgEIAEoCRItCglqb2luZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHJvbGVfaWRzGAYgAygJEhAKCGJhZGdlX2lkGAcgASgJEhkKEWFjaGlldmVtZW50X2NvdW50GAggASgNEhEKCWV4dGVuc2lvbhgJIAEoCRIVCg1kZXBhcnRtZW50X2lkGAogASgJIjwKCkRlcGFydG1lbnQSCgoCaWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJEgwKBG5hbWUYAyABKAkiSAoFQmFkZ2USCgoCaWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHZmlsZV9pZBgEIAEoCSJWChNXb3Jrc3BhY2VCYWNrZ3JvdW5kEgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEg8KB2ZpbGVfaWQYBCABKAki3gEKBkludml0ZRIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDAoEY29kZRgDIAEoCRISCgpjcmVhdGVkX2J5GAQgASgJEhAKCG1heF91c2VzGAUgASgNEgwKBHVzZXMYBiABKA0SLgoKZXhwaXJlc19hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKY3JlYXRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcm9sZV9pZHMYCSADKAkiaAoWQ3JlYXRlV29ya3NwYWNlUmVxdWVzdBIMCgRzbHVnGAEgASgJEgwKBG5hbWUYAiABKAkSMgoKdmlzaWJpbGl0eRgDIAEoDjIeLmNhbGFiYS52MS5Xb3Jrc3BhY2VWaXNpYmlsaXR5IkIKF0NyZWF0ZVdvcmtzcGFjZVJlc3BvbnNlEicKCXdvcmtzcGFjZRgBIAEoCzIULmNhbGFiYS52MS5Xb3Jrc3BhY2UiQgoWTGlzdFdvcmtzcGFjZXNSZXNwb25zZRIoCgp3b3Jrc3BhY2VzGAEgAygLMhQuY2FsYWJhLnYxLldvcmtzcGFjZSJGChpEaXNjb3ZlcldvcmtzcGFjZXNSZXNwb25zZRIoCgp3b3Jrc3BhY2VzGAEgAygLMhQuY2FsYWJhLnYxLldvcmtzcGFjZSJnChRHZXRXb3Jrc3BhY2VSZXNwb25zZRInCgl3b3Jrc3BhY2UYASABKAsyFC5jYWxhYmEudjEuV29ya3NwYWNlEiYKBHJvbGUYAiABKA4yGC5jYWxhYmEudjEuV29ya3NwYWNlUm9sZSLlCAoWVXBkYXRlV29ya3NwYWNlUmVxdWVzdBIRCgRzbHVnGAEgASgJSACIAQESEQoEbmFtZRgCIAEoCUgBiAEBEjcKCnZpc2liaWxpdHkYAyABKA4yHi5jYWxhYmEudjEuV29ya3NwYWNlVmlzaWJpbGl0eUgCiAEBEhkKDGljb25fZmlsZV9pZBgEIAEoCUgDiAEBEicKGmRlZmF1bHRfYXVkaW9fYml0cmF0ZV9rYnBzGAUgASgNSASIAQESRAoZZGVmYXVsdF9tYXhfc3RyZWFtX3ByZXNldBgGIAEoDjIcLmNhbGFiYS52MS5TY3JlZW5TaGFyZVByZXNldEgFiAEBEiAKE2RlZmF1bHRfbWF4X3N0cmVhbXMYByABKA1IBogBARIgChNhbGxvd19zZWxmX25pY2tuYW1lGAggASgISAeIAQESIQoUZGVmYXVsdF9jYW1lcmFfbGltaXQYCSABKA1ICIgBARIvCgt0aW1lX2Zvcm1hdBgKIAEoDjIVLmNhbGFiYS52MS5UaW1lRm9ybWF0SAmIAQESHgoRdGVtcF9hcmNoaXZlX2RheXMYCyABKA1ICogBARIfChJvd25lcl9zZWVzX3ByaXZhdGUYDCABKAhIC4gBARIpChxkZWZhdWx0X2pvaW5fbGVhdmVfc291bmRfbWF4GA0gASgNSAyIAQESHwoScmVxdWlyZV90d29fZmFjdG9yGA4gASgISA2IAQESGAoLY3JyX2VuYWJsZWQYDyABKAhIDogBARIiChVjcnJfZGVmYXVsdF9uZXdfcm9vbXMYECABKAhID4gBARIgChNjcnJfYXVkaW9fa2VlcF9kYXlzGBEgASgNSBCIAQESHwoSY3JyX3RleHRfa2VlcF9kYXlzGBIgASgNSBGIAQESHwoSbWVldGluZ19hdXRvcmVjb3JkGBMgASgISBKIAQFCBwoFX3NsdWdCBwoFX25hbWVCDQoLX3Zpc2liaWxpdHlCDwoNX2ljb25fZmlsZV9pZEIdChtfZGVmYXVsdF9hdWRpb19iaXRyYXRlX2ticHNCHAoaX2RlZmF1bHRfbWF4X3N0cmVhbV9wcmVzZXRCFgoUX2RlZmF1bHRfbWF4X3N0cmVhbXNCFgoUX2FsbG93X3NlbGZfbmlja25hbWVCFwoVX2RlZmF1bHRfY2FtZXJhX2xpbWl0Qg4KDF90aW1lX2Zvcm1hdEIUChJfdGVtcF9hcmNoaXZlX2RheXNCFQoTX293bmVyX3NlZXNfcHJpdmF0ZUIfCh1fZGVmYXVsdF9qb2luX2xlYXZlX3NvdW5kX21heEIVChNfcmVxdWlyZV90d29fZmFjdG9yQg4KDF9jcnJfZW5hYmxlZEIYChZfY3JyX2RlZmF1bHRfbmV3X3Jvb21zQhYKFF9jcnJfYXVkaW9fa2VlcF9kYXlzQhUKE19jcnJfdGV4dF9rZWVwX2RheXNCFQoTX21lZXRpbmdfYXV0b3JlY29yZCKdAQoXUmVjb3JkaW5nUG9saWN5TG9nRW50cnkSCgoCaWQYASABKAkSDwoHcm9vbV9pZBgCIAEoCRIQCghhY3Rvcl9pZBgDIAEoCRIMCgRraW5kGAQgASgJEg4KBmJlZm9yZRgFIAEoCRINCgVhZnRlchgGIAEoCRImCgJhdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiVQoeTGlzdFJlY29yZGluZ1BvbGljeUxvZ1Jlc3BvbnNlEjMKB2VudHJpZXMYASADKAsyIi5jYWxhYmEudjEuUmVjb3JkaW5nUG9saWN5TG9nRW50cnki1QEKE1dvcmtzcGFjZUF1ZGl0RW50cnkSCgoCaWQYASABKAkSEAoIYWN0b3JfaWQYAiABKAkSKwoEa2luZBgDIAEoDjIdLmNhbGFiYS52MS5Xb3Jrc3BhY2VBdWRpdEtpbmQSFAoMc3ViamVjdF90eXBlGAQgASgJEhIKCnN1YmplY3RfaWQYBSABKAkSGQoRcHJldmlvdXNfb3duZXJfaWQYBiABKAkSLgoKY3JlYXRlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiTQoaTGlzdFdvcmtzcGFjZUF1ZGl0UmVzcG9uc2USLwoHZW50cmllcxgBIAMoCzIeLmNhbGFiYS52MS5Xb3Jrc3BhY2VBdWRpdEVudHJ5IkIKF1VwZGF0ZVdvcmtzcGFjZVJlc3BvbnNlEicKCXdvcmtzcGFjZRgBIAEoCzIULmNhbGFiYS52MS5Xb3Jrc3BhY2UiqQEKFUpvaW5Xb3Jrc3BhY2VSZXNwb25zZRInCgl3b3Jrc3BhY2UYASABKAsyFC5jYWxhYmEudjEuV29ya3NwYWNlEioKBm1lbWJlchgCIAEoCzIaLmNhbGFiYS52MS5Xb3Jrc3BhY2VNZW1iZXISOwoPaWRlbnRpdHlfYWNjZXNzGAMgASgLMiIuY2FsYWJhLnYxLldvcmtzcGFjZUlkZW50aXR5QWNjZXNzIlUKE0NyZWF0ZUludml0ZVJlcXVlc3QSEAoIbWF4X3VzZXMYASABKA0SGgoSZXhwaXJlc19pbl9zZWNvbmRzGAIgASgNEhAKCHJvbGVfaWRzGAMgAygJIjkKFENyZWF0ZUludml0ZVJlc3BvbnNlEiEKBmludml0ZRgBIAEoCzIRLmNhbGFiYS52MS5JbnZpdGUiOQoTTGlzdEludml0ZXNSZXNwb25zZRIiCgdpbnZpdGVzGAEgAygLMhEuY2FsYWJhLnYxLkludml0ZSJCChNMaXN0TWVtYmVyc1Jlc3BvbnNlEisKB21lbWJlcnMYASADKAsyGi5jYWxhYmEudjEuV29ya3NwYWNlTWVtYmVyImQKEUdldE1lbWJlclJlc3BvbnNlEioKBm1lbWJlchgBIAEoCzIaLmNhbGFiYS52MS5Xb3Jrc3BhY2VNZW1iZXISIwoKb3Blbl90YXNrcxgCIAMoCzIPLmNhbGFiYS52MS5UYXNrIm8KE1VwZGF0ZU1lbWJlclJlcXVlc3QSKwoEcm9sZRgBIAEoDjIYLmNhbGFiYS52MS5Xb3Jrc3BhY2VSb2xlSACIAQESFQoIbmlja25hbWUYAiABKAlIAYgBAUIHCgVfcm9sZUILCglfbmlja25hbWUiQgoUVXBkYXRlTWVtYmVyUmVzcG9uc2USKgoGbWVtYmVyGAEgASgLMhouY2FsYWJhLnYxLldvcmtzcGFjZU1lbWJlciKRAQoRR2V0SW52aXRlUmVzcG9uc2USJwoJd29ya3NwYWNlGAEgASgLMhQuY2FsYWJhLnYxLldvcmtzcGFjZRIuCgpleHBpcmVzX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVlbWFpbBgDIAEoCRIUCgxtZW1iZXJfY291bnQYBCABKA0iJAoTSW52aXRlTG9va3VwUmVxdWVzdBINCgVlbWFpbBgBIAEoCSJFChRJbnZpdGVMb29rdXBSZXNwb25zZRIdCgR1c2VyGAEgASgLMg8uY2FsYWJhLnYxLlVzZXISDgoGbWVtYmVyGAIgASgIIjUKEEFkZE1lbWJlclJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCRIQCghyb2xlX2lkcxgCIAMoCSI/ChFBZGRNZW1iZXJSZXNwb25zZRIqCgZtZW1iZXIYASABKAsyGi5jYWxhYmEudjEuV29ya3NwYWNlTWVtYmVyIp4CCgtFbWFpbEludml0ZRIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDQoFZW1haWwYAyABKAkSJgoEcm9sZRgEIAEoDjIYLmNhbGFiYS52MS5Xb3Jrc3BhY2VSb2xlEhIKCmludml0ZWRfYnkYBSABKAkSLgoKY3JlYXRlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZXhwaXJlc19hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF9zZW50X2F0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghyb2xlX2lkcxgJIAMoCSJxChhDcmVhdGVFbWFpbEludml0ZVJlcXVlc3QSDQoFZW1haWwYASABKAkSKwoEcm9sZRgCIAEoDjIYLmNhbGFiYS52MS5Xb3Jrc3BhY2VSb2xlSACIAQESEAoIcm9sZV9pZHMYAyADKAlCBwoFX3JvbGUiQwoZQ3JlYXRlRW1haWxJbnZpdGVSZXNwb25zZRImCgZpbnZpdGUYASABKAsyFi5jYWxhYmEudjEuRW1haWxJbnZpdGUiQwoYTGlzdEVtYWlsSW52aXRlc1Jlc3BvbnNlEicKB2ludml0ZXMYASADKAsyFi5jYWxhYmEudjEuRW1haWxJbnZpdGUiMwoQQ3JlYXRlQmFuUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCSI5ChFDcmVhdGVCYW5SZXNwb25zZRIkCgNiYW4YASABKAsyFy5jYWxhYmEudjEuV29ya3NwYWNlQmFuIjkKEExpc3RCYW5zUmVzcG9uc2USJQoEYmFucxgBIAMoCzIXLmNhbGFiYS52MS5Xb3Jrc3BhY2VCYW4ibgoQRm9ybWVyTWVtYmVySW5mbxIrCgdsZWZ0X2F0GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgZyZWFzb24YAiABKA4yHS5jYWxhYmEudjEuRm9ybWVyTWVtYmVyUmVhc29uIugBCgdVc2VyUmVmEg8KB3VzZXJfaWQYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEhYKDmF2YXRhcl9maWxlX2lkGAMgASgJEhAKCHVzZXJuYW1lGAQgASgJEg4KBmZvcm1lchgFIAEoCBIrCgdsZWZ0X2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgZyZWFzb24YByABKA4yHS5jYWxhYmEudjEuRm9ybWVyTWVtYmVyUmVhc29uEhAKCGlzX2d1ZXN0GAggASgIEg4KBmlzX2JvdBgJIAEoCCI/ChpMaXN0V29ya3NwYWNlVXNlcnNSZXNwb25zZRIhCgV1c2VycxgBIAMoCzISLmNhbGFiYS52MS5Vc2VyUmVmIsEBCgxGb3JtZXJNZW1iZXISIAoEdXNlchgBIAEoCzISLmNhbGFiYS52MS5Vc2VyUmVmEiYKBHJvbGUYAiABKA4yGC5jYWxhYmEudjEuV29ya3NwYWNlUm9sZRIQCghuaWNrbmFtZRgDIAEoCRItCglqb2luZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCnJlbW92ZWRfYnkYBSABKAkSEgoKb3Blbl90YXNrcxgGIAEoBSJaChlMaXN0Rm9ybWVyTWVtYmVyc1Jlc3BvbnNlEigKB21lbWJlcnMYASADKAsyFy5jYWxhYmEudjEuRm9ybWVyTWVtYmVyEhMKC25leHRfY3Vyc29yGAIgASgJIjMKEUxpc3RSb2xlc1Jlc3BvbnNlEh4KBXJvbGVzGAEgAygLMg8uY2FsYWJhLnYxLlJvbGUiWgoRQ3JlYXRlUm9sZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRINCgVjb2xvchgCIAEoDRITCgtwZXJtaXNzaW9ucxgDIAEoBBITCgttZW50aW9uYWJsZRgEIAEoCCIzChJDcmVhdGVSb2xlUmVzcG9uc2USHQoEcm9sZRgBIAEoCzIPLmNhbGFiYS52MS5Sb2xlIqEBChFVcGRhdGVSb2xlUmVxdWVzdBIRCgRuYW1lGAEgASgJSACIAQESEgoFY29sb3IYAiABKA1IAYgBARIYCgtwZXJtaXNzaW9ucxgDIAEoBEgCiAEBEhgKC21lbnRpb25hYmxlGAQgASgISAOIAQFCBwoFX25hbWVCCAoGX2NvbG9yQg4KDF9wZXJtaXNzaW9uc0IOCgxfbWVudGlvbmFibGUiMwoSVXBkYXRlUm9sZVJlc3BvbnNlEh0KBHJvbGUYASABKAsyDy5jYWxhYmEudjEuUm9sZSInChNTZXRSb2xlT3JkZXJSZXF1ZXN0EhAKCHJvbGVfaWRzGAEgAygJIjYKFFNldFJvbGVPcmRlclJlc3BvbnNlEh4KBXJvbGVzGAEgAygLMg8uY2FsYWJhLnYxLlJvbGUiKQoVU2V0TWVtYmVyUm9sZXNSZXF1ZXN0EhAKCHJvbGVfaWRzGAEgAygJIkQKFlNldE1lbWJlclJvbGVzUmVzcG9uc2USKgoGbWVtYmVyGAEgASgLMhouY2FsYWJhLnYxLldvcmtzcGFjZU1lbWJlciI2ChJMaXN0QmFkZ2VzUmVzcG9uc2USIAoGYmFkZ2VzGAEgAygLMhAuY2FsYWJhLnYxLkJhZGdlIjMKEkNyZWF0ZUJhZGdlUmVxdWVzdBIMCgRuYW1lGAEgASgJEg8KB2ZpbGVfaWQYAiABKAkiNgoTQ3JlYXRlQmFkZ2VSZXNwb25zZRIfCgViYWRnZRgBIAEoCzIQLmNhbGFiYS52MS5CYWRnZSJSChJVcGRhdGVCYWRnZVJlcXVlc3QSEQoEbmFtZRgBIAEoCUgAiAEBEhQKB2ZpbGVfaWQYAiABKAlIAYgBAUIHCgVfbmFtZUIKCghfZmlsZV9pZCI2ChNVcGRhdGVCYWRnZVJlc3BvbnNlEh8KBWJhZGdlGAEgASgLMhAuY2FsYWJhLnYxLkJhZGdlIikKFVNldE1lbWJlckJhZGdlUmVxdWVzdBIQCghiYWRnZV9pZBgBIAEoCSJEChZTZXRNZW1iZXJCYWRnZVJlc3BvbnNlEioKBm1lbWJlchgBIAEoCzIaLmNhbGFiYS52MS5Xb3Jrc3BhY2VNZW1iZXIiRQoXTGlzdERlcGFydG1lbnRzUmVzcG9uc2USKgoLZGVwYXJ0bWVudHMYASADKAsyFS5jYWxhYmEudjEuRGVwYXJ0bWVudCInChdDcmVhdGVEZXBhcnRtZW50UmVxdWVzdBIMCgRuYW1lGAEgASgJIkUKGENyZWF0ZURlcGFydG1lbnRSZXNwb25zZRIpCgpkZXBhcnRtZW50GAEgASgLMhUuY2FsYWJhLnYxLkRlcGFydG1lbnQiJwoXVXBkYXRlRGVwYXJ0bWVudFJlcXVlc3QSDAoEbmFtZRgBIAEoCSJFChhVcGRhdGVEZXBhcnRtZW50UmVzcG9uc2USKQoKZGVwYXJ0bWVudBgBIAEoCzIVLmNhbGFiYS52MS5EZXBhcnRtZW50IjMKGlNldE1lbWJlckRlcGFydG1lbnRSZXF1ZXN0EhUKDWRlcGFydG1lbnRfaWQYASABKAkiSQobU2V0TWVtYmVyRGVwYXJ0bWVudFJlc3BvbnNlEioKBm1lbWJlchgBIAEoCzIaLmNhbGFiYS52MS5Xb3Jrc3BhY2VNZW1iZXIiTgoXTGlzdEJhY2tncm91bmRzUmVzcG9uc2USMwoLYmFja2dyb3VuZHMYASADKAsyHi5jYWxhYmEudjEuV29ya3NwYWNlQmFja2dyb3VuZCI4ChdDcmVhdGVCYWNrZ3JvdW5kUmVxdWVzdBIMCgRuYW1lGAEgASgJEg8KB2ZpbGVfaWQYAiABKAkiTgoYQ3JlYXRlQmFja2dyb3VuZFJlc3BvbnNlEjIKCmJhY2tncm91bmQYASABKAsyHi5jYWxhYmEudjEuV29ya3NwYWNlQmFja2dyb3VuZCI1ChdVcGRhdGVCYWNrZ3JvdW5kUmVxdWVzdBIRCgRuYW1lGAEgASgJSACIAQFCBwoFX25hbWUiTgoYVXBkYXRlQmFja2dyb3VuZFJlc3BvbnNlEjIKCmJhY2tncm91bmQYASABKAsyHi5jYWxhYmEudjEuV29ya3NwYWNlQmFja2dyb3VuZCL5AQoMV29ya3NwYWNlQXBwEgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEgsKA3VybBgEIAEoCRIUCgxpY29uX2ZpbGVfaWQYBSABKAkSEAoIaWNvbl91cmwYBiABKAkSEAoIcG9zaXRpb24YByABKAESEgoKY3JlYXRlZF9ieRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJCChlMaXN0V29ya3NwYWNlQXBwc1Jlc3BvbnNlEiUKBGFwcHMYASADKAsyFy5jYWxhYmEudjEuV29ya3NwYWNlQXBwIkwKGUNyZWF0ZVdvcmtzcGFjZUFwcFJlcXVlc3QSDAoEbmFtZRgBIAEoCRILCgN1cmwYAiABKAkSFAoMaWNvbl9maWxlX2lkGAMgASgJIkIKGkNyZWF0ZVdvcmtzcGFjZUFwcFJlc3BvbnNlEiQKA2FwcBgBIAEoCzIXLmNhbGFiYS52MS5Xb3Jrc3BhY2VBcHAifQoZVXBkYXRlV29ya3NwYWNlQXBwUmVxdWVzdBIRCgRuYW1lGAEgASgJSACIAQESEAoDdXJsGAIgASgJSAGIAQESGQoMaWNvbl9maWxlX2lkGAMgASgJSAKIAQFCBwoFX25hbWVCBgoEX3VybEIPCg1faWNvbl9maWxlX2lkIkIKGlVwZGF0ZVdvcmtzcGFjZUFwcFJlc3BvbnNlEiQKA2FwcBgBIAEoCzIXLmNhbGFiYS52MS5Xb3Jrc3BhY2VBcHAiTQoeU2V0V29ya3NwYWNlQXBwUG9zaXRpb25SZXF1ZXN0EhQKDGFmdGVyX2FwcF9pZBgBIAEoCRIVCg1iZWZvcmVfYXBwX2lkGAIgASgJIkgKH1NldFdvcmtzcGFjZUFwcFBvc2l0aW9uUmVzcG9uc2USJQoEYXBwcxgBIAMoCzIXLmNhbGFiYS52MS5Xb3Jrc3BhY2VBcHAiZQoZV29ya3NwYWNlVHdvRmFjdG9yU3VtbWFyeRIVCg1tZW1iZXJzX3RvdGFsGAEgASgNEhcKD21lbWJlcnNfd2l0aG91dBgCIAEoDRIYChB1c2VyX2lkc193aXRob3V0GAMgAygJKnwKE1dvcmtzcGFjZVZpc2liaWxpdHkSJAogV09SS1NQQUNFX1ZJU0lCSUxJVFlfVU5TUEVDSUZJRUQQABIgChxXT1JLU1BBQ0VfVklTSUJJTElUWV9QUklWQVRFEAESHQoZV09SS1NQQUNFX1ZJU0lCSUxJVFlfT1BFThACKmkKClRpbWVGb3JtYXQSGwoXVElNRV9GT1JNQVRfVU5TUEVDSUZJRUQQABIUChBUSU1FX0ZPUk1BVF9BVVRPEAESEwoPVElNRV9GT1JNQVRfSDI0EAISEwoPVElNRV9GT1JNQVRfSDEyEAMqogIKEldvcmtzcGFjZUF1ZGl0S2luZBIkCiBXT1JLU1BBQ0VfQVVESVRfS0lORF9VTlNQRUNJRklFRBAAEi4KKldPUktTUEFDRV9BVURJVF9LSU5EX09XTkVSX1NFRVNfUFJJVkFURV9PThABEi8KK1dPUktTUEFDRV9BVURJVF9LSU5EX09XTkVSX1NFRVNfUFJJVkFURV9PRkYQAhIiCh5XT1JLU1BBQ0VfQVVESVRfS0lORF9UQUtFX09WRVIQAxIvCitXT1JLU1BBQ0VfQVVESVRfS0lORF9UV09fRkFDVE9SX1JFUVVJUkVEX09OEAQSMAosV09SS1NQQUNFX0FVRElUX0tJTkRfVFdPX0ZBQ1RPUl9SRVFVSVJFRF9PRkYQBSqbAgoSRm9ybWVyTWVtYmVyUmVhc29uEiQKIEZPUk1FUl9NRU1CRVJfUkVBU09OX1VOU1BFQ0lGSUVEEAASHQoZRk9STUVSX01FTUJFUl9SRUFTT05fTEVGVBABEiAKHEZPUk1FUl9NRU1CRVJfUkVBU09OX1JFTU9WRUQQAhIfChtGT1JNRVJfTUVNQkVSX1JFQVNPTl9CQU5ORUQQAxImCiJGT1JNRVJfTUVNQkVSX1JFQVNPTl9HVUVTVF9FWFBJUkVEEAQSKwonRk9STUVSX01FTUJFUl9SRUFTT05fRElSRUNUT1JZX0RJU0FCTEVEEAUSKAokRk9STUVSX01FTUJFUl9SRUFTT05fQUNDT1VOVF9ERUxFVEVEEAZCnAEKDWNvbS5jYWxhYmEudjFCDldvcmtzcGFjZVByb3RvUAFaNmdpdGh1Yi5jb20vY2FsYWJhL2NhbGFiYS9zZXJ2ZXIvZ2VuL2NhbGFiYS92MTtjYWxhYmF2MaICA0NYWKoCCUNhbGFiYS5WMcoCCUNhbGFiYVxWMeICFUNhbGFiYVxWMVxHUEJNZXRhZGF0YeoCCkNhbGFiYTo6VjFiBnByb3RvMw", [file_calaba_v1_billing, file_calaba_v1_identity, file_google_protobuf_timestamp, file_calaba_v1_boards, file_calaba_v1_media, file_calaba_v1_permissions, file_calaba_v1_plan, file_calaba_v1_user]);
 
 /**
  * @generated from message calaba.v1.Workspace
@@ -163,6 +163,46 @@ export type Workspace = Message<"calaba.v1.Workspace"> & {
    * @generated from field: uint32 max_file_mb = 20;
    */
   maxFileMb: number;
+
+  /**
+   * Members must use two-factor authentication (ADR-0178 §8): a person's session without it gets
+   * no data of the workspace (IDENTITY_ACCESS_REASON_TWO_FACTOR_REQUIRED). Changed by
+   * UpdateWorkspaceRequest.require_two_factor.
+   *
+   * @generated from field: bool require_two_factor = 21;
+   */
+  requireTwoFactor: boolean;
+
+  /**
+   * Continuous room recording (ADR-0181 §6, §7). crr_enabled: the workspace key (the owner alone
+   * switches it, Business only); crr_default_new_rooms: public permanent voice rooms without their
+   * own setting are recorded; crr_audio_keep_days / crr_text_keep_days: retention of the audio and
+   * the text (text 0 = forever; audio never longer than text); meeting_autorecord: temporary rooms
+   * record their meetings by default (ADR-0181 §2).
+   *
+   * @generated from field: bool crr_enabled = 22;
+   */
+  crrEnabled: boolean;
+
+  /**
+   * @generated from field: bool crr_default_new_rooms = 23;
+   */
+  crrDefaultNewRooms: boolean;
+
+  /**
+   * @generated from field: uint32 crr_audio_keep_days = 24;
+   */
+  crrAudioKeepDays: number;
+
+  /**
+   * @generated from field: uint32 crr_text_keep_days = 25;
+   */
+  crrTextKeepDays: number;
+
+  /**
+   * @generated from field: bool meeting_autorecord = 26;
+   */
+  meetingAutorecord: boolean;
 };
 
 /**
@@ -309,6 +349,14 @@ export type WorkspaceMember = Message<"calaba.v1.WorkspaceMember"> & {
    * @generated from field: string extension = 9;
    */
   extension: string;
+
+  /**
+   * The member's department (ADR-0174): an id from WorkspaceSnapshot.departments (GET
+   * …/departments). Empty = none. Set by MANAGE_MEMBERS; guests and bots have none.
+   *
+   * @generated from field: string department_id = 10;
+   */
+  departmentId: string;
 };
 
 /**
@@ -317,6 +365,38 @@ export type WorkspaceMember = Message<"calaba.v1.WorkspaceMember"> & {
  */
 export const WorkspaceMemberSchema: GenMessage<WorkspaceMember> = /*@__PURE__*/
   messageDesc(file_calaba_v1_workspace, 3);
+
+/**
+ * A department of the workspace (ADR-0174): the members column groups people by it. At most 100
+ * per workspace; the name is unique within the workspace ignoring case.
+ *
+ * @generated from message calaba.v1.Department
+ */
+export type Department = Message<"calaba.v1.Department"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string workspace_id = 2;
+   */
+  workspaceId: string;
+
+  /**
+   * 1..64 characters
+   *
+   * @generated from field: string name = 3;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message calaba.v1.Department.
+ * Use `create(DepartmentSchema)` to create a new message.
+ */
+export const DepartmentSchema: GenMessage<Department> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 4);
 
 /**
  * A badge of the workspace's library (docs/09 #82): a small square picture an admin puts next to
@@ -355,7 +435,7 @@ export type Badge = Message<"calaba.v1.Badge"> & {
  * Use `create(BadgeSchema)` to create a new message.
  */
 export const BadgeSchema: GenMessage<Badge> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 4);
+  messageDesc(file_calaba_v1_workspace, 5);
 
 /**
  * A camera background of the workspace (ADR-0035, «фоны пространства»): a picture an admin adds
@@ -395,7 +475,7 @@ export type WorkspaceBackground = Message<"calaba.v1.WorkspaceBackground"> & {
  * Use `create(WorkspaceBackgroundSchema)` to create a new message.
  */
 export const WorkspaceBackgroundSchema: GenMessage<WorkspaceBackground> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 5);
+  messageDesc(file_calaba_v1_workspace, 6);
 
 /**
  * @generated from message calaba.v1.Invite
@@ -462,7 +542,7 @@ export type Invite = Message<"calaba.v1.Invite"> & {
  * Use `create(InviteSchema)` to create a new message.
  */
 export const InviteSchema: GenMessage<Invite> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 6);
+  messageDesc(file_calaba_v1_workspace, 7);
 
 /**
  * POST /api/workspaces
@@ -493,7 +573,7 @@ export type CreateWorkspaceRequest = Message<"calaba.v1.CreateWorkspaceRequest">
  * Use `create(CreateWorkspaceRequestSchema)` to create a new message.
  */
 export const CreateWorkspaceRequestSchema: GenMessage<CreateWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 7);
+  messageDesc(file_calaba_v1_workspace, 8);
 
 /**
  * @generated from message calaba.v1.CreateWorkspaceResponse
@@ -510,7 +590,7 @@ export type CreateWorkspaceResponse = Message<"calaba.v1.CreateWorkspaceResponse
  * Use `create(CreateWorkspaceResponseSchema)` to create a new message.
  */
 export const CreateWorkspaceResponseSchema: GenMessage<CreateWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 8);
+  messageDesc(file_calaba_v1_workspace, 9);
 
 /**
  * GET /api/workspaces — workspaces the caller is a member of.
@@ -529,7 +609,7 @@ export type ListWorkspacesResponse = Message<"calaba.v1.ListWorkspacesResponse">
  * Use `create(ListWorkspacesResponseSchema)` to create a new message.
  */
 export const ListWorkspacesResponseSchema: GenMessage<ListWorkspacesResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 9);
+  messageDesc(file_calaba_v1_workspace, 10);
 
 /**
  * GET /api/workspaces/discover — open workspaces the caller is not a member of.
@@ -548,7 +628,7 @@ export type DiscoverWorkspacesResponse = Message<"calaba.v1.DiscoverWorkspacesRe
  * Use `create(DiscoverWorkspacesResponseSchema)` to create a new message.
  */
 export const DiscoverWorkspacesResponseSchema: GenMessage<DiscoverWorkspacesResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 10);
+  messageDesc(file_calaba_v1_workspace, 11);
 
 /**
  * GET /api/workspaces/{id}
@@ -574,7 +654,7 @@ export type GetWorkspaceResponse = Message<"calaba.v1.GetWorkspaceResponse"> & {
  * Use `create(GetWorkspaceResponseSchema)` to create a new message.
  */
 export const GetWorkspaceResponseSchema: GenMessage<GetWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 11);
+  messageDesc(file_calaba_v1_workspace, 12);
 
 /**
  * PATCH /api/workspaces/{id} (MANAGE_WORKSPACE). Unset fields are left unchanged.
@@ -663,6 +743,50 @@ export type UpdateWorkspaceRequest = Message<"calaba.v1.UpdateWorkspaceRequest">
    * @generated from field: optional uint32 default_join_leave_sound_max = 13;
    */
   defaultJoinLeaveSoundMax?: number | undefined;
+
+  /**
+   * ADR-0178 §9: MANAGE_WORKSPACE, a person's session (403 BOT_NOT_ALLOWED / ON_BEHALF_ROUTE for a
+   * bot) and a password confirmation within 5 minutes (POST /api/auth/local/reauth; else 403
+   * RECENT_AUTH_REQUIRED). Turning it on needs the caller's own confirmed factor and this
+   * session's mark (409 CONFLICT reason TWO_FACTOR_NOT_ENABLED). A change writes a workspace
+   * journal entry and re-evaluates every session of the workspace at once.
+   *
+   * @generated from field: optional bool require_two_factor = 14;
+   */
+  requireTwoFactor?: boolean | undefined;
+
+  /**
+   * Recording settings (ADR-0181 §6, §7). A request carrying only these needs no MANAGE_WORKSPACE.
+   * crr_enabled: the workspace owner only (403 OWNER_ONLY); switching it on needs a plan with
+   * continuous recording and the deployment allowing it (409 CRR_NOT_AVAILABLE) and fixes the
+   * permanent voice rooms that follow the workspace to «off». crr_default_new_rooms,
+   * meeting_autorecord and the retention: MANAGE_RECORDINGS. crr_audio_keep_days 1..3650,
+   * crr_text_keep_days 0 (forever) or 1..3650, audio not longer than text (422). Every change
+   * writes room_recording_policy_log; voice rooms whose recording_mode changed come as ROOM_UPDATE.
+   *
+   * @generated from field: optional bool crr_enabled = 15;
+   */
+  crrEnabled?: boolean | undefined;
+
+  /**
+   * @generated from field: optional bool crr_default_new_rooms = 16;
+   */
+  crrDefaultNewRooms?: boolean | undefined;
+
+  /**
+   * @generated from field: optional uint32 crr_audio_keep_days = 17;
+   */
+  crrAudioKeepDays?: number | undefined;
+
+  /**
+   * @generated from field: optional uint32 crr_text_keep_days = 18;
+   */
+  crrTextKeepDays?: number | undefined;
+
+  /**
+   * @generated from field: optional bool meeting_autorecord = 19;
+   */
+  meetingAutorecord?: boolean | undefined;
 };
 
 /**
@@ -670,7 +794,83 @@ export type UpdateWorkspaceRequest = Message<"calaba.v1.UpdateWorkspaceRequest">
  * Use `create(UpdateWorkspaceRequestSchema)` to create a new message.
  */
 export const UpdateWorkspaceRequestSchema: GenMessage<UpdateWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 12);
+  messageDesc(file_calaba_v1_workspace, 13);
+
+/**
+ * One entry of the recording journal (ADR-0181 §6.6). kind: "workspace_key", "default_new_rooms",
+ * "retention", "meeting_autorecord" (the workspace's), "room" (Room.continuous_recording),
+ * "room_meeting_autorecord", "grant" (VIEW_CONVERSATIONS given or taken). before / after: JSON of
+ * the changed values (absent = none).
+ *
+ * @generated from message calaba.v1.RecordingPolicyLogEntry
+ */
+export type RecordingPolicyLogEntry = Message<"calaba.v1.RecordingPolicyLogEntry"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * empty = the workspace
+   *
+   * @generated from field: string room_id = 2;
+   */
+  roomId: string;
+
+  /**
+   * empty = account deleted
+   *
+   * @generated from field: string actor_id = 3;
+   */
+  actorId: string;
+
+  /**
+   * @generated from field: string kind = 4;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string before = 5;
+   */
+  before: string;
+
+  /**
+   * @generated from field: string after = 6;
+   */
+  after: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp at = 7;
+   */
+  at?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message calaba.v1.RecordingPolicyLogEntry.
+ * Use `create(RecordingPolicyLogEntrySchema)` to create a new message.
+ */
+export const RecordingPolicyLogEntrySchema: GenMessage<RecordingPolicyLogEntry> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 14);
+
+/**
+ * GET /api/workspaces/{id}/recording-log?before=<id>&limit=<1..100, default 50>: the workspace
+ * owner or VIEW_JOURNALS (403 otherwise; never guests); newest first.
+ *
+ * @generated from message calaba.v1.ListRecordingPolicyLogResponse
+ */
+export type ListRecordingPolicyLogResponse = Message<"calaba.v1.ListRecordingPolicyLogResponse"> & {
+  /**
+   * @generated from field: repeated calaba.v1.RecordingPolicyLogEntry entries = 1;
+   */
+  entries: RecordingPolicyLogEntry[];
+};
+
+/**
+ * Describes the message calaba.v1.ListRecordingPolicyLogResponse.
+ * Use `create(ListRecordingPolicyLogResponseSchema)` to create a new message.
+ */
+export const ListRecordingPolicyLogResponseSchema: GenMessage<ListRecordingPolicyLogResponse> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 15);
 
 /**
  * @generated from message calaba.v1.WorkspaceAuditEntry
@@ -721,7 +921,7 @@ export type WorkspaceAuditEntry = Message<"calaba.v1.WorkspaceAuditEntry"> & {
  * Use `create(WorkspaceAuditEntrySchema)` to create a new message.
  */
 export const WorkspaceAuditEntrySchema: GenMessage<WorkspaceAuditEntry> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 13);
+  messageDesc(file_calaba_v1_workspace, 16);
 
 /**
  * GET /api/workspaces/{id}/audit?before=<id>&limit=<1..100, default 50>: the workspace owner or
@@ -741,7 +941,7 @@ export type ListWorkspaceAuditResponse = Message<"calaba.v1.ListWorkspaceAuditRe
  * Use `create(ListWorkspaceAuditResponseSchema)` to create a new message.
  */
 export const ListWorkspaceAuditResponseSchema: GenMessage<ListWorkspaceAuditResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 14);
+  messageDesc(file_calaba_v1_workspace, 17);
 
 /**
  * @generated from message calaba.v1.UpdateWorkspaceResponse
@@ -758,7 +958,7 @@ export type UpdateWorkspaceResponse = Message<"calaba.v1.UpdateWorkspaceResponse
  * Use `create(UpdateWorkspaceResponseSchema)` to create a new message.
  */
 export const UpdateWorkspaceResponseSchema: GenMessage<UpdateWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 15);
+  messageDesc(file_calaba_v1_workspace, 18);
 
 /**
  * POST /api/workspaces/{id}/join (open workspaces) and POST /api/workspaces/join/{code} (invites).
@@ -787,7 +987,7 @@ export type JoinWorkspaceResponse = Message<"calaba.v1.JoinWorkspaceResponse"> &
  * Use `create(JoinWorkspaceResponseSchema)` to create a new message.
  */
 export const JoinWorkspaceResponseSchema: GenMessage<JoinWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 16);
+  messageDesc(file_calaba_v1_workspace, 19);
 
 /**
  * POST /api/workspaces/{id}/invites (INVITE_MEMBERS, ADR-0043)
@@ -825,7 +1025,7 @@ export type CreateInviteRequest = Message<"calaba.v1.CreateInviteRequest"> & {
  * Use `create(CreateInviteRequestSchema)` to create a new message.
  */
 export const CreateInviteRequestSchema: GenMessage<CreateInviteRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 17);
+  messageDesc(file_calaba_v1_workspace, 20);
 
 /**
  * @generated from message calaba.v1.CreateInviteResponse
@@ -842,7 +1042,7 @@ export type CreateInviteResponse = Message<"calaba.v1.CreateInviteResponse"> & {
  * Use `create(CreateInviteResponseSchema)` to create a new message.
  */
 export const CreateInviteResponseSchema: GenMessage<CreateInviteResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 18);
+  messageDesc(file_calaba_v1_workspace, 21);
 
 /**
  * GET /api/workspaces/{id}/invites (INVITE_MEMBERS)
@@ -861,7 +1061,7 @@ export type ListInvitesResponse = Message<"calaba.v1.ListInvitesResponse"> & {
  * Use `create(ListInvitesResponseSchema)` to create a new message.
  */
 export const ListInvitesResponseSchema: GenMessage<ListInvitesResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 19);
+  messageDesc(file_calaba_v1_workspace, 22);
 
 /**
  * GET /api/workspaces/{id}/members
@@ -880,7 +1080,7 @@ export type ListMembersResponse = Message<"calaba.v1.ListMembersResponse"> & {
  * Use `create(ListMembersResponseSchema)` to create a new message.
  */
 export const ListMembersResponseSchema: GenMessage<ListMembersResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 20);
+  messageDesc(file_calaba_v1_workspace, 23);
 
 /**
  * GET /api/workspaces/{id}/members/{user_id} (ADR-0051): one member's profile, for people and
@@ -909,7 +1109,7 @@ export type GetMemberResponse = Message<"calaba.v1.GetMemberResponse"> & {
  * Use `create(GetMemberResponseSchema)` to create a new message.
  */
 export const GetMemberResponseSchema: GenMessage<GetMemberResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 21);
+  messageDesc(file_calaba_v1_workspace, 24);
 
 /**
  * PATCH /api/workspaces/{id}/members/{user_id}.
@@ -936,7 +1136,7 @@ export type UpdateMemberRequest = Message<"calaba.v1.UpdateMemberRequest"> & {
  * Use `create(UpdateMemberRequestSchema)` to create a new message.
  */
 export const UpdateMemberRequestSchema: GenMessage<UpdateMemberRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 22);
+  messageDesc(file_calaba_v1_workspace, 25);
 
 /**
  * @generated from message calaba.v1.UpdateMemberResponse
@@ -953,7 +1153,7 @@ export type UpdateMemberResponse = Message<"calaba.v1.UpdateMemberResponse"> & {
  * Use `create(UpdateMemberResponseSchema)` to create a new message.
  */
 export const UpdateMemberResponseSchema: GenMessage<UpdateMemberResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 23);
+  messageDesc(file_calaba_v1_workspace, 26);
 
 /**
  * GET /api/invites/{code} — preview before joining. Public (no token: the /join/<code> page
@@ -1005,7 +1205,7 @@ export type GetInviteResponse = Message<"calaba.v1.GetInviteResponse"> & {
  * Use `create(GetInviteResponseSchema)` to create a new message.
  */
 export const GetInviteResponseSchema: GenMessage<GetInviteResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 24);
+  messageDesc(file_calaba_v1_workspace, 27);
 
 /**
  * POST /api/workspaces/{id}/invites/lookup → InviteLookupResponse. Exact (case-insensitive)
@@ -1025,7 +1225,7 @@ export type InviteLookupRequest = Message<"calaba.v1.InviteLookupRequest"> & {
  * Use `create(InviteLookupRequestSchema)` to create a new message.
  */
 export const InviteLookupRequestSchema: GenMessage<InviteLookupRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 25);
+  messageDesc(file_calaba_v1_workspace, 28);
 
 /**
  * Empty object (user unset) = no such account: invite by email instead.
@@ -1051,7 +1251,7 @@ export type InviteLookupResponse = Message<"calaba.v1.InviteLookupResponse"> & {
  * Use `create(InviteLookupResponseSchema)` to create a new message.
  */
 export const InviteLookupResponseSchema: GenMessage<InviteLookupResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 26);
+  messageDesc(file_calaba_v1_workspace, 29);
 
 /**
  * POST /api/workspaces/{id}/members → 201 AddMemberResponse: adds a verified account found
@@ -1080,7 +1280,7 @@ export type AddMemberRequest = Message<"calaba.v1.AddMemberRequest"> & {
  * Use `create(AddMemberRequestSchema)` to create a new message.
  */
 export const AddMemberRequestSchema: GenMessage<AddMemberRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 27);
+  messageDesc(file_calaba_v1_workspace, 30);
 
 /**
  * @generated from message calaba.v1.AddMemberResponse
@@ -1097,7 +1297,7 @@ export type AddMemberResponse = Message<"calaba.v1.AddMemberResponse"> & {
  * Use `create(AddMemberResponseSchema)` to create a new message.
  */
 export const AddMemberResponseSchema: GenMessage<AddMemberResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 28);
+  messageDesc(file_calaba_v1_workspace, 31);
 
 /**
  * A pending invitation sent to an address (settings → invitations).
@@ -1164,7 +1364,7 @@ export type EmailInvite = Message<"calaba.v1.EmailInvite"> & {
  * Use `create(EmailInviteSchema)` to create a new message.
  */
 export const EmailInviteSchema: GenMessage<EmailInvite> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 29);
+  messageDesc(file_calaba_v1_workspace, 32);
 
 /**
  * POST /api/workspaces/{id}/invites/email → 201 CreateEmailInviteResponse. Mails a link
@@ -1201,7 +1401,7 @@ export type CreateEmailInviteRequest = Message<"calaba.v1.CreateEmailInviteReque
  * Use `create(CreateEmailInviteRequestSchema)` to create a new message.
  */
 export const CreateEmailInviteRequestSchema: GenMessage<CreateEmailInviteRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 30);
+  messageDesc(file_calaba_v1_workspace, 33);
 
 /**
  * @generated from message calaba.v1.CreateEmailInviteResponse
@@ -1218,7 +1418,7 @@ export type CreateEmailInviteResponse = Message<"calaba.v1.CreateEmailInviteResp
  * Use `create(CreateEmailInviteResponseSchema)` to create a new message.
  */
 export const CreateEmailInviteResponseSchema: GenMessage<CreateEmailInviteResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 31);
+  messageDesc(file_calaba_v1_workspace, 34);
 
 /**
  * GET /api/workspaces/{id}/invites/email → pending (not accepted) invitations, newest first.
@@ -1238,7 +1438,7 @@ export type ListEmailInvitesResponse = Message<"calaba.v1.ListEmailInvitesRespon
  * Use `create(ListEmailInvitesResponseSchema)` to create a new message.
  */
 export const ListEmailInvitesResponseSchema: GenMessage<ListEmailInvitesResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 32);
+  messageDesc(file_calaba_v1_workspace, 35);
 
 /**
  * POST /api/workspaces/{id}/bans → 201 CreateBanResponse. Removes the member (like
@@ -1266,7 +1466,7 @@ export type CreateBanRequest = Message<"calaba.v1.CreateBanRequest"> & {
  * Use `create(CreateBanRequestSchema)` to create a new message.
  */
 export const CreateBanRequestSchema: GenMessage<CreateBanRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 33);
+  messageDesc(file_calaba_v1_workspace, 36);
 
 /**
  * @generated from message calaba.v1.CreateBanResponse
@@ -1283,7 +1483,7 @@ export type CreateBanResponse = Message<"calaba.v1.CreateBanResponse"> & {
  * Use `create(CreateBanResponseSchema)` to create a new message.
  */
 export const CreateBanResponseSchema: GenMessage<CreateBanResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 34);
+  messageDesc(file_calaba_v1_workspace, 37);
 
 /**
  * GET /api/workspaces/{id}/bans → newest first. DELETE /api/workspaces/{id}/bans/{user_id} →
@@ -1303,7 +1503,7 @@ export type ListBansResponse = Message<"calaba.v1.ListBansResponse"> & {
  * Use `create(ListBansResponseSchema)` to create a new message.
  */
 export const ListBansResponseSchema: GenMessage<ListBansResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 35);
+  messageDesc(file_calaba_v1_workspace, 38);
 
 /**
  * When and why a member left (WORKSPACE_MEMBER_REMOVE.former, UserRef).
@@ -1327,7 +1527,7 @@ export type FormerMemberInfo = Message<"calaba.v1.FormerMemberInfo"> & {
  * Use `create(FormerMemberInfoSchema)` to create a new message.
  */
 export const FormerMemberInfoSchema: GenMessage<FormerMemberInfo> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 36);
+  messageDesc(file_calaba_v1_workspace, 39);
 
 /**
  * A user as seen in one workspace: a member or a former member (ADR-0097 §2). The profile is
@@ -1398,7 +1598,7 @@ export type UserRef = Message<"calaba.v1.UserRef"> & {
  * Use `create(UserRefSchema)` to create a new message.
  */
 export const UserRefSchema: GenMessage<UserRef> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 37);
+  messageDesc(file_calaba_v1_workspace, 40);
 
 /**
  * GET /api/workspaces/{id}/users?ids=a,b,… (any member; at most 100 ids) → the users among the
@@ -1418,7 +1618,7 @@ export type ListWorkspaceUsersResponse = Message<"calaba.v1.ListWorkspaceUsersRe
  * Use `create(ListWorkspaceUsersResponseSchema)` to create a new message.
  */
 export const ListWorkspaceUsersResponseSchema: GenMessage<ListWorkspaceUsersResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 38);
+  messageDesc(file_calaba_v1_workspace, 41);
 
 /**
  * A row of the former members list.
@@ -1470,7 +1670,7 @@ export type FormerMember = Message<"calaba.v1.FormerMember"> & {
  * Use `create(FormerMemberSchema)` to create a new message.
  */
 export const FormerMemberSchema: GenMessage<FormerMember> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 39);
+  messageDesc(file_calaba_v1_workspace, 42);
 
 /**
  * GET /api/workspaces/{id}/former-members?guests=0|1&q=&cursor= (MANAGE_MEMBERS) → newest first,
@@ -1497,7 +1697,7 @@ export type ListFormerMembersResponse = Message<"calaba.v1.ListFormerMembersResp
  * Use `create(ListFormerMembersResponseSchema)` to create a new message.
  */
 export const ListFormerMembersResponseSchema: GenMessage<ListFormerMembersResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 40);
+  messageDesc(file_calaba_v1_workspace, 43);
 
 /**
  * GET /api/workspaces/{id}/roles (any member) → all roles, highest position first.
@@ -1516,7 +1716,7 @@ export type ListRolesResponse = Message<"calaba.v1.ListRolesResponse"> & {
  * Use `create(ListRolesResponseSchema)` to create a new message.
  */
 export const ListRolesResponseSchema: GenMessage<ListRolesResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 41);
+  messageDesc(file_calaba_v1_workspace, 44);
 
 /**
  * POST /api/workspaces/{id}/roles → 201. The new role goes to the bottom of the custom
@@ -1556,7 +1756,7 @@ export type CreateRoleRequest = Message<"calaba.v1.CreateRoleRequest"> & {
  * Use `create(CreateRoleRequestSchema)` to create a new message.
  */
 export const CreateRoleRequestSchema: GenMessage<CreateRoleRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 42);
+  messageDesc(file_calaba_v1_workspace, 45);
 
 /**
  * @generated from message calaba.v1.CreateRoleResponse
@@ -1573,7 +1773,7 @@ export type CreateRoleResponse = Message<"calaba.v1.CreateRoleResponse"> & {
  * Use `create(CreateRoleResponseSchema)` to create a new message.
  */
 export const CreateRoleResponseSchema: GenMessage<CreateRoleResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 43);
+  messageDesc(file_calaba_v1_workspace, 46);
 
 /**
  * PATCH /api/workspaces/{id}/roles/{role_id}. Unset fields are left unchanged. Built-in
@@ -1609,7 +1809,7 @@ export type UpdateRoleRequest = Message<"calaba.v1.UpdateRoleRequest"> & {
  * Use `create(UpdateRoleRequestSchema)` to create a new message.
  */
 export const UpdateRoleRequestSchema: GenMessage<UpdateRoleRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 44);
+  messageDesc(file_calaba_v1_workspace, 47);
 
 /**
  * @generated from message calaba.v1.UpdateRoleResponse
@@ -1626,7 +1826,7 @@ export type UpdateRoleResponse = Message<"calaba.v1.UpdateRoleResponse"> & {
  * Use `create(UpdateRoleResponseSchema)` to create a new message.
  */
 export const UpdateRoleResponseSchema: GenMessage<UpdateRoleResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 45);
+  messageDesc(file_calaba_v1_workspace, 48);
 
 /**
  * PUT /api/workspaces/{id}/roles/order: all custom roles, highest first; they get
@@ -1646,7 +1846,7 @@ export type SetRoleOrderRequest = Message<"calaba.v1.SetRoleOrderRequest"> & {
  * Use `create(SetRoleOrderRequestSchema)` to create a new message.
  */
 export const SetRoleOrderRequestSchema: GenMessage<SetRoleOrderRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 46);
+  messageDesc(file_calaba_v1_workspace, 49);
 
 /**
  * @generated from message calaba.v1.SetRoleOrderResponse
@@ -1665,7 +1865,7 @@ export type SetRoleOrderResponse = Message<"calaba.v1.SetRoleOrderResponse"> & {
  * Use `create(SetRoleOrderResponseSchema)` to create a new message.
  */
 export const SetRoleOrderResponseSchema: GenMessage<SetRoleOrderResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 47);
+  messageDesc(file_calaba_v1_workspace, 50);
 
 /**
  * PUT /api/workspaces/{id}/members/{user_id}/roles (MANAGE_MEMBERS or MANAGE_ROLES, ADR-0048): the member's complete
@@ -1689,7 +1889,7 @@ export type SetMemberRolesRequest = Message<"calaba.v1.SetMemberRolesRequest"> &
  * Use `create(SetMemberRolesRequestSchema)` to create a new message.
  */
 export const SetMemberRolesRequestSchema: GenMessage<SetMemberRolesRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 48);
+  messageDesc(file_calaba_v1_workspace, 51);
 
 /**
  * @generated from message calaba.v1.SetMemberRolesResponse
@@ -1706,7 +1906,7 @@ export type SetMemberRolesResponse = Message<"calaba.v1.SetMemberRolesResponse">
  * Use `create(SetMemberRolesResponseSchema)` to create a new message.
  */
 export const SetMemberRolesResponseSchema: GenMessage<SetMemberRolesResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 49);
+  messageDesc(file_calaba_v1_workspace, 52);
 
 /**
  * GET /api/workspaces/{id}/badges (any member) → the library, in creation order.
@@ -1725,7 +1925,7 @@ export type ListBadgesResponse = Message<"calaba.v1.ListBadgesResponse"> & {
  * Use `create(ListBadgesResponseSchema)` to create a new message.
  */
 export const ListBadgesResponseSchema: GenMessage<ListBadgesResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 50);
+  messageDesc(file_calaba_v1_workspace, 53);
 
 /**
  * POST /api/workspaces/{id}/badges → 201. file_id: an image uploaded to this workspace
@@ -1753,7 +1953,7 @@ export type CreateBadgeRequest = Message<"calaba.v1.CreateBadgeRequest"> & {
  * Use `create(CreateBadgeRequestSchema)` to create a new message.
  */
 export const CreateBadgeRequestSchema: GenMessage<CreateBadgeRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 51);
+  messageDesc(file_calaba_v1_workspace, 54);
 
 /**
  * @generated from message calaba.v1.CreateBadgeResponse
@@ -1770,7 +1970,7 @@ export type CreateBadgeResponse = Message<"calaba.v1.CreateBadgeResponse"> & {
  * Use `create(CreateBadgeResponseSchema)` to create a new message.
  */
 export const CreateBadgeResponseSchema: GenMessage<CreateBadgeResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 52);
+  messageDesc(file_calaba_v1_workspace, 55);
 
 /**
  * PATCH /api/workspaces/{id}/badges/{badge_id}. Unset fields are left unchanged.
@@ -1796,7 +1996,7 @@ export type UpdateBadgeRequest = Message<"calaba.v1.UpdateBadgeRequest"> & {
  * Use `create(UpdateBadgeRequestSchema)` to create a new message.
  */
 export const UpdateBadgeRequestSchema: GenMessage<UpdateBadgeRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 53);
+  messageDesc(file_calaba_v1_workspace, 56);
 
 /**
  * @generated from message calaba.v1.UpdateBadgeResponse
@@ -1813,7 +2013,7 @@ export type UpdateBadgeResponse = Message<"calaba.v1.UpdateBadgeResponse"> & {
  * Use `create(UpdateBadgeResponseSchema)` to create a new message.
  */
 export const UpdateBadgeResponseSchema: GenMessage<UpdateBadgeResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 54);
+  messageDesc(file_calaba_v1_workspace, 57);
 
 /**
  * PUT /api/workspaces/{id}/members/{user_id}/badge: badge_id of this workspace, "" clears.
@@ -1834,7 +2034,7 @@ export type SetMemberBadgeRequest = Message<"calaba.v1.SetMemberBadgeRequest"> &
  * Use `create(SetMemberBadgeRequestSchema)` to create a new message.
  */
 export const SetMemberBadgeRequestSchema: GenMessage<SetMemberBadgeRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 55);
+  messageDesc(file_calaba_v1_workspace, 58);
 
 /**
  * @generated from message calaba.v1.SetMemberBadgeResponse
@@ -1851,7 +2051,141 @@ export type SetMemberBadgeResponse = Message<"calaba.v1.SetMemberBadgeResponse">
  * Use `create(SetMemberBadgeResponseSchema)` to create a new message.
  */
 export const SetMemberBadgeResponseSchema: GenMessage<SetMemberBadgeResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 56);
+  messageDesc(file_calaba_v1_workspace, 59);
+
+/**
+ * GET /api/workspaces/{id}/departments → the departments, by name (case-insensitive).
+ *
+ * @generated from message calaba.v1.ListDepartmentsResponse
+ */
+export type ListDepartmentsResponse = Message<"calaba.v1.ListDepartmentsResponse"> & {
+  /**
+   * @generated from field: repeated calaba.v1.Department departments = 1;
+   */
+  departments: Department[];
+};
+
+/**
+ * Describes the message calaba.v1.ListDepartmentsResponse.
+ * Use `create(ListDepartmentsResponseSchema)` to create a new message.
+ */
+export const ListDepartmentsResponseSchema: GenMessage<ListDepartmentsResponse> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 60);
+
+/**
+ * POST /api/workspaces/{id}/departments → 201. 409 CONFLICT reason DEPARTMENT_EXISTS: the name
+ * is taken (ignoring case); reason DEPARTMENT_LIMIT: 100 departments already.
+ *
+ * @generated from message calaba.v1.CreateDepartmentRequest
+ */
+export type CreateDepartmentRequest = Message<"calaba.v1.CreateDepartmentRequest"> & {
+  /**
+   * 1..64 characters after trimming
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message calaba.v1.CreateDepartmentRequest.
+ * Use `create(CreateDepartmentRequestSchema)` to create a new message.
+ */
+export const CreateDepartmentRequestSchema: GenMessage<CreateDepartmentRequest> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 61);
+
+/**
+ * @generated from message calaba.v1.CreateDepartmentResponse
+ */
+export type CreateDepartmentResponse = Message<"calaba.v1.CreateDepartmentResponse"> & {
+  /**
+   * @generated from field: calaba.v1.Department department = 1;
+   */
+  department?: Department | undefined;
+};
+
+/**
+ * Describes the message calaba.v1.CreateDepartmentResponse.
+ * Use `create(CreateDepartmentResponseSchema)` to create a new message.
+ */
+export const CreateDepartmentResponseSchema: GenMessage<CreateDepartmentResponse> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 62);
+
+/**
+ * PATCH /api/workspaces/{id}/departments/{department_id}: 409 DEPARTMENT_EXISTS as above.
+ * DELETE /api/workspaces/{id}/departments/{department_id} → 204: its members are left without a
+ * department (WORKSPACE_MEMBER_UPDATE for each, then WORKSPACE_DEPARTMENTS_UPDATE).
+ *
+ * @generated from message calaba.v1.UpdateDepartmentRequest
+ */
+export type UpdateDepartmentRequest = Message<"calaba.v1.UpdateDepartmentRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message calaba.v1.UpdateDepartmentRequest.
+ * Use `create(UpdateDepartmentRequestSchema)` to create a new message.
+ */
+export const UpdateDepartmentRequestSchema: GenMessage<UpdateDepartmentRequest> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 63);
+
+/**
+ * @generated from message calaba.v1.UpdateDepartmentResponse
+ */
+export type UpdateDepartmentResponse = Message<"calaba.v1.UpdateDepartmentResponse"> & {
+  /**
+   * @generated from field: calaba.v1.Department department = 1;
+   */
+  department?: Department | undefined;
+};
+
+/**
+ * Describes the message calaba.v1.UpdateDepartmentResponse.
+ * Use `create(UpdateDepartmentResponseSchema)` to create a new message.
+ */
+export const UpdateDepartmentResponseSchema: GenMessage<UpdateDepartmentResponse> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 64);
+
+/**
+ * PUT /api/workspaces/{id}/members/{user_id}/department: department_id of this workspace, ""
+ * clears. 422 on department_id for an unknown department or a guest target, 403 for a bot
+ * target. → WORKSPACE_MEMBER_UPDATE.
+ *
+ * @generated from message calaba.v1.SetMemberDepartmentRequest
+ */
+export type SetMemberDepartmentRequest = Message<"calaba.v1.SetMemberDepartmentRequest"> & {
+  /**
+   * @generated from field: string department_id = 1;
+   */
+  departmentId: string;
+};
+
+/**
+ * Describes the message calaba.v1.SetMemberDepartmentRequest.
+ * Use `create(SetMemberDepartmentRequestSchema)` to create a new message.
+ */
+export const SetMemberDepartmentRequestSchema: GenMessage<SetMemberDepartmentRequest> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 65);
+
+/**
+ * @generated from message calaba.v1.SetMemberDepartmentResponse
+ */
+export type SetMemberDepartmentResponse = Message<"calaba.v1.SetMemberDepartmentResponse"> & {
+  /**
+   * @generated from field: calaba.v1.WorkspaceMember member = 1;
+   */
+  member?: WorkspaceMember | undefined;
+};
+
+/**
+ * Describes the message calaba.v1.SetMemberDepartmentResponse.
+ * Use `create(SetMemberDepartmentResponseSchema)` to create a new message.
+ */
+export const SetMemberDepartmentResponseSchema: GenMessage<SetMemberDepartmentResponse> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 66);
 
 /**
  * GET /api/workspaces/{id}/backgrounds → the workspace's backgrounds, in creation order.
@@ -1870,7 +2204,7 @@ export type ListBackgroundsResponse = Message<"calaba.v1.ListBackgroundsResponse
  * Use `create(ListBackgroundsResponseSchema)` to create a new message.
  */
 export const ListBackgroundsResponseSchema: GenMessage<ListBackgroundsResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 57);
+  messageDesc(file_calaba_v1_workspace, 67);
 
 /**
  * POST /api/workspaces/{id}/backgrounds → 201. file_id: an image the caller uploaded to this
@@ -1900,7 +2234,7 @@ export type CreateBackgroundRequest = Message<"calaba.v1.CreateBackgroundRequest
  * Use `create(CreateBackgroundRequestSchema)` to create a new message.
  */
 export const CreateBackgroundRequestSchema: GenMessage<CreateBackgroundRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 58);
+  messageDesc(file_calaba_v1_workspace, 68);
 
 /**
  * @generated from message calaba.v1.CreateBackgroundResponse
@@ -1917,7 +2251,7 @@ export type CreateBackgroundResponse = Message<"calaba.v1.CreateBackgroundRespon
  * Use `create(CreateBackgroundResponseSchema)` to create a new message.
  */
 export const CreateBackgroundResponseSchema: GenMessage<CreateBackgroundResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 59);
+  messageDesc(file_calaba_v1_workspace, 69);
 
 /**
  * PATCH /api/workspaces/{id}/backgrounds/{background_id}: rename. Unset fields are left unchanged.
@@ -1938,7 +2272,7 @@ export type UpdateBackgroundRequest = Message<"calaba.v1.UpdateBackgroundRequest
  * Use `create(UpdateBackgroundRequestSchema)` to create a new message.
  */
 export const UpdateBackgroundRequestSchema: GenMessage<UpdateBackgroundRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 60);
+  messageDesc(file_calaba_v1_workspace, 70);
 
 /**
  * @generated from message calaba.v1.UpdateBackgroundResponse
@@ -1955,7 +2289,7 @@ export type UpdateBackgroundResponse = Message<"calaba.v1.UpdateBackgroundRespon
  * Use `create(UpdateBackgroundResponseSchema)` to create a new message.
  */
 export const UpdateBackgroundResponseSchema: GenMessage<UpdateBackgroundResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 61);
+  messageDesc(file_calaba_v1_workspace, 71);
 
 /**
  * A site of the workspace. url: https://, or http:// only to a private host (localhost,
@@ -2031,7 +2365,7 @@ export type WorkspaceApp = Message<"calaba.v1.WorkspaceApp"> & {
  * Use `create(WorkspaceAppSchema)` to create a new message.
  */
 export const WorkspaceAppSchema: GenMessage<WorkspaceApp> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 62);
+  messageDesc(file_calaba_v1_workspace, 72);
 
 /**
  * GET /api/workspaces/{id}/apps → the workspace's apps by position.
@@ -2050,7 +2384,7 @@ export type ListWorkspaceAppsResponse = Message<"calaba.v1.ListWorkspaceAppsResp
  * Use `create(ListWorkspaceAppsResponseSchema)` to create a new message.
  */
 export const ListWorkspaceAppsResponseSchema: GenMessage<ListWorkspaceAppsResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 63);
+  messageDesc(file_calaba_v1_workspace, 73);
 
 /**
  * POST /api/workspaces/{id}/apps → 201. The app goes last. icon_file_id: an image the caller
@@ -2081,7 +2415,7 @@ export type CreateWorkspaceAppRequest = Message<"calaba.v1.CreateWorkspaceAppReq
  * Use `create(CreateWorkspaceAppRequestSchema)` to create a new message.
  */
 export const CreateWorkspaceAppRequestSchema: GenMessage<CreateWorkspaceAppRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 64);
+  messageDesc(file_calaba_v1_workspace, 74);
 
 /**
  * @generated from message calaba.v1.CreateWorkspaceAppResponse
@@ -2098,7 +2432,7 @@ export type CreateWorkspaceAppResponse = Message<"calaba.v1.CreateWorkspaceAppRe
  * Use `create(CreateWorkspaceAppResponseSchema)` to create a new message.
  */
 export const CreateWorkspaceAppResponseSchema: GenMessage<CreateWorkspaceAppResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 65);
+  messageDesc(file_calaba_v1_workspace, 75);
 
 /**
  * PATCH /api/workspace-apps/{id}. Unset fields are left unchanged; icon_file_id "" clears.
@@ -2128,7 +2462,7 @@ export type UpdateWorkspaceAppRequest = Message<"calaba.v1.UpdateWorkspaceAppReq
  * Use `create(UpdateWorkspaceAppRequestSchema)` to create a new message.
  */
 export const UpdateWorkspaceAppRequestSchema: GenMessage<UpdateWorkspaceAppRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 66);
+  messageDesc(file_calaba_v1_workspace, 76);
 
 /**
  * @generated from message calaba.v1.UpdateWorkspaceAppResponse
@@ -2145,7 +2479,7 @@ export type UpdateWorkspaceAppResponse = Message<"calaba.v1.UpdateWorkspaceAppRe
  * Use `create(UpdateWorkspaceAppResponseSchema)` to create a new message.
  */
 export const UpdateWorkspaceAppResponseSchema: GenMessage<UpdateWorkspaceAppResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 67);
+  messageDesc(file_calaba_v1_workspace, 77);
 
 /**
  * PUT /api/workspace-apps/{id}/position: move the app between two neighbours of the same
@@ -2171,7 +2505,7 @@ export type SetWorkspaceAppPositionRequest = Message<"calaba.v1.SetWorkspaceAppP
  * Use `create(SetWorkspaceAppPositionRequestSchema)` to create a new message.
  */
 export const SetWorkspaceAppPositionRequestSchema: GenMessage<SetWorkspaceAppPositionRequest> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 68);
+  messageDesc(file_calaba_v1_workspace, 78);
 
 /**
  * @generated from message calaba.v1.SetWorkspaceAppPositionResponse
@@ -2190,7 +2524,38 @@ export type SetWorkspaceAppPositionResponse = Message<"calaba.v1.SetWorkspaceApp
  * Use `create(SetWorkspaceAppPositionResponseSchema)` to create a new message.
  */
 export const SetWorkspaceAppPositionResponseSchema: GenMessage<SetWorkspaceAppPositionResponse> = /*@__PURE__*/
-  messageDesc(file_calaba_v1_workspace, 69);
+  messageDesc(file_calaba_v1_workspace, 79);
+
+/**
+ * GET /api/workspaces/{id}/two-factor/summary (MANAGE_WORKSPACE, ADR-0178 §9, §11): the people of
+ * the workspace (no bots, no room-link guest accounts) without a confirmed factor — the warning
+ * before turning Workspace.require_two_factor on and the mark in the member list.
+ *
+ * @generated from message calaba.v1.WorkspaceTwoFactorSummary
+ */
+export type WorkspaceTwoFactorSummary = Message<"calaba.v1.WorkspaceTwoFactorSummary"> & {
+  /**
+   * @generated from field: uint32 members_total = 1;
+   */
+  membersTotal: number;
+
+  /**
+   * @generated from field: uint32 members_without = 2;
+   */
+  membersWithout: number;
+
+  /**
+   * @generated from field: repeated string user_ids_without = 3;
+   */
+  userIdsWithout: string[];
+};
+
+/**
+ * Describes the message calaba.v1.WorkspaceTwoFactorSummary.
+ * Use `create(WorkspaceTwoFactorSummarySchema)` to create a new message.
+ */
+export const WorkspaceTwoFactorSummarySchema: GenMessage<WorkspaceTwoFactorSummary> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_workspace, 80);
 
 /**
  * @generated from enum calaba.v1.WorkspaceVisibility
@@ -2292,6 +2657,18 @@ export enum WorkspaceAuditKind {
    * @generated from enum value: WORKSPACE_AUDIT_KIND_TAKE_OVER = 3;
    */
   TAKE_OVER = 3,
+
+  /**
+   * Workspace.require_two_factor switched on / off (ADR-0178 §9).
+   *
+   * @generated from enum value: WORKSPACE_AUDIT_KIND_TWO_FACTOR_REQUIRED_ON = 4;
+   */
+  TWO_FACTOR_REQUIRED_ON = 4,
+
+  /**
+   * @generated from enum value: WORKSPACE_AUDIT_KIND_TWO_FACTOR_REQUIRED_OFF = 5;
+   */
+  TWO_FACTOR_REQUIRED_OFF = 5,
 }
 
 /**

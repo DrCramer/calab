@@ -40,7 +40,13 @@ type Permission struct {
 	CanPublish        bool          `json:"canPublish"`
 	CanPublishData    bool          `json:"canPublishData"`
 	CanPublishSources []TrackSource `json:"canPublishSources"`
+	// Bot is not a permission: JoinToken marks the participant with AttrBot, so LiveKit-side
+	// consumers without the database (the room recorder, ADR-0181 §3.2) can skip bots.
+	Bot bool `json:"-"`
 }
+
+// AttrBot is the participant attribute of a bot's voice connection ("1"), set by its token.
+const AttrBot = "calab.bot"
 
 // Track is livekit.TrackInfo (subset).
 type Track struct {
@@ -148,14 +154,17 @@ type videoGrant struct {
 	CanPublishSources []string `json:"canPublishSources,omitempty"`
 	DestinationRoom   string   `json:"destinationRoom,omitempty"` // MoveParticipant target
 	RoomRecord        bool     `json:"roomRecord,omitempty"`      // Egress service
+	Hidden            bool     `json:"hidden,omitempty"`          // not shown to the room (the recorder)
 }
 
 type lkClaims struct {
 	jwt.RegisteredClaims
-	Name   string      `json:"name,omitempty"`
-	Video  *videoGrant `json:"video,omitempty"`
-	SIP    *sipGrant   `json:"sip,omitempty"` // SIP API (ADR-0046)
-	Sha256 string      `json:"sha256,omitempty"`
+	Name  string      `json:"name,omitempty"`
+	Video *videoGrant `json:"video,omitempty"`
+	// Attributes: the participant's initial attributes (AttrBot).
+	Attributes map[string]string `json:"attributes,omitempty"`
+	SIP        *sipGrant         `json:"sip,omitempty"` // SIP API (ADR-0046)
+	Sha256     string            `json:"sha256,omitempty"`
 }
 
 // sourceName maps a source to the lowercase name used in token grants.
@@ -180,6 +189,24 @@ func JoinToken(key, secret, room, identity, name string, p Permission, ttl time.
 		RoomJoin: true, Room: room, CanSubscribe: &sub, CanPublish: &pub, CanPublishData: &data, CanPublishSources: srcs,
 	}}
 	c.Subject = identity
+	if p.Bot {
+		c.Attributes = map[string]string{AttrBot: "1"}
+	}
+	return sign(key, secret, c, ttl)
+}
+
+// RecorderIdentityPrefix starts the identity of a room recorder (ADR-0181 §3.1): not a device,
+// so voice state, seats and webhooks ignore it.
+const RecorderIdentityPrefix = "rec:"
+
+// RecorderToken issues the room recorder's token (ADR-0181 §3.1): hidden, subscribe only (no
+// publishing of media or data), identity RecorderIdentityPrefix + agent.
+func RecorderToken(key, secret, room, agent string, ttl time.Duration) (string, error) {
+	sub, no := true, false
+	c := lkClaims{Name: "Recorder", Video: &videoGrant{
+		RoomJoin: true, Room: room, Hidden: true, CanSubscribe: &sub, CanPublish: &no, CanPublishData: &no,
+	}}
+	c.Subject = RecorderIdentityPrefix + agent
 	return sign(key, secret, c, ttl)
 }
 

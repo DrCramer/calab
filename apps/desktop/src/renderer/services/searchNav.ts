@@ -9,6 +9,7 @@ import { toast } from '../stores/toasts';
 import { useUi } from '../stores/ui';
 import { loadTask, openTaskAnywhere } from './boards';
 import { openInTab, wantsTab, type TabClickEvent } from './taskTab';
+import { WEB_BUILD, openInBrowserTab, taskPath } from '../lib/newTab';
 import { openEventOccurrence } from './calendar';
 import { openCanvasHit } from './canvas';
 import { openDiskHit } from './disk';
@@ -21,10 +22,19 @@ import { openWikiHit } from './wiki';
 export function openHitInTab(h: SearchHit, e: TabClickEvent): boolean {
   const r = h.ref;
   if (!wantsTab(e)) return false;
-  if (r.case === 'task') openInTab(r.value.taskId, h.workspaceId, r.value.boardId);
+  // The web build: the browser's own new tab at the task's address (CBF-249), like a card.
+  const key = hitTaskKey(h);
+  if (WEB_BUILD && key) openInBrowserTab(taskPath(key));
+  else if (r.case === 'task') openInTab(r.value.taskId, h.workspaceId, r.value.boardId);
   else if (r.case === 'taskComment') void openTaskTab(r.value.taskId);
   else return false;
   return true;
+}
+
+/** The `KEY-N` of a task or task comment hit ('' for other hits): its `/t/<KEY-N>` address. */
+export function hitTaskKey(h: SearchHit): string {
+  const r = h.ref;
+  return r.case === 'task' ? r.value.key : r.case === 'taskComment' ? r.value.taskKey : '';
 }
 
 /**
@@ -32,7 +42,7 @@ export function openHitInTab(h: SearchHit, e: TabClickEvent): boolean {
  * the task's panel scrolled to the comment; a task — its panel; an event — its card on the
  * matched occurrence; a file — the image viewer with «Показать в чате» (other files: the message
  * carrying it); a note — the shelf, scrolled to it; a transcript — the recording's transcript at
- * the segment; a wiki page — the wiki on that page; a canvas — the Canvas section on it (a folder: its path expanded in the tree); a Disk item — the Disk at its folder with it
+ * the segment; a remark of a recorded conversation — «Переговоры» on it; a wiki page — the wiki on that page; a canvas — the Canvas section on it (a folder: its path expanded in the tree); a Disk item — the Disk at its folder with it
  * selected (services/disk.ts openDiskHit). Nothing here writes a feed store: the target view
  * loads what it needs.
  */
@@ -57,6 +67,10 @@ export function openHit(h: SearchHit): void {
       return;
     case 'transcript':
       openTranscript(r.value, h.at ? timestampMs(h.at) : Date.now());
+      return;
+    case 'conversation':
+      // «Переговоры» of its room (ADR-0181 §5.6) on the conversation, the remark highlighted.
+      useUi.getState().openDialog({ kind: 'conversations', workspaceId: h.workspaceId, roomId: r.value.roomId, conversationId: r.value.conversationId, remarkId: r.value.remarkId });
       return;
     case 'wiki':
       openWikiHit(h.workspaceId, r.value.pageId);

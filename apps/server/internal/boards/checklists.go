@@ -612,8 +612,8 @@ func (s *Service) convertChecklistItem(w http.ResponseWriter, r *http.Request) e
 		if err != nil {
 			return err
 		}
-		if n >= MaxTasks {
-			return httpx.Conflict("at most 5000 live tasks per board; archive finished ones").WithDetails(ReasonBoardTaskLimit, uint64(max(n, 0)), MaxTasks)
+		if err := s.checkTaskRoom(ctx, b.WorkspaceID, n, 1); err != nil {
+			return err
 		}
 		if err := checkParent(ctx, q, tx, t.BoardID, t.ID, uuid.Nil); err != nil {
 			return err
@@ -647,11 +647,11 @@ func (s *Service) convertChecklistItem(w http.ResponseWriter, r *http.Request) e
 			return err
 		}
 		sub := taskRow{BoardID: t.BoardID, Number: number, Title: title, StatusID: st.ID, CreatedBy: &me, ParentID: &t.ID,
-			Position: pos, RoomID: roomID, BoardKey: b.Key, WorkspaceID: b.WorkspaceID}
+			Position: pos, RoomID: roomID, BoardKey: b.Key, WorkspaceID: b.WorkspaceID, ProjectID: inheritedProject(b, t)}
 		finishFields(&sub, st.Type, me, now)
 		subID, err := q.InsertTask(ctx, sqlc.InsertTaskParams{BoardID: sub.BoardID, Number: sub.Number, Title: sub.Title,
 			StatusID: sub.StatusID, CreatedBy: sub.CreatedBy, ParentID: sub.ParentID, Position: sub.Position, RoomID: sub.RoomID,
-			StartedAt: sub.StartedAt, CompletedAt: sub.CompletedAt, CompletedBy: sub.CompletedBy})
+			StartedAt: sub.StartedAt, CompletedAt: sub.CompletedAt, CompletedBy: sub.CompletedBy, ProjectID: sub.ProjectID})
 		if err != nil {
 			return err
 		}

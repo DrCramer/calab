@@ -27,6 +27,8 @@ import {
 import { timestampFromMs, timestampMs, type Timestamp } from '@bufbuild/protobuf/wkt';
 import {
   BoardPermissionsResponseSchema,
+  PushCapabilitiesResponseSchema,
+  PushProvider,
   BoardResponseSchema,
   BoardCategoryResponseSchema,
   BoardWebhookPingResponseSchema,
@@ -43,6 +45,12 @@ import {
   CreateTaskChecklistRequestSchema,
   ListBoardCategoriesResponseSchema,
   SetBoardOrderRequestSchema,
+  SetBoardFavoritesRequestSchema,
+  SetBoardProjectFavoritesRequestSchema,
+  SetBoardPlacementsRequestSchema,
+  CreateBoardFavoriteFolderRequestSchema,
+  UpdateBoardFavoriteFolderRequestSchema,
+  BoardFavoriteFolderResponseSchema,
   SetBoardOrderResponseSchema,
   SetBoardWebhookRequestSchema,
   TaskChecklistResponseSchema,
@@ -52,6 +60,10 @@ import {
   BoardViewResponseSchema,
   CreateBoardLabelRequestSchema,
   CreateBoardMilestoneRequestSchema,
+  ConvertTaskToProjectResponseSchema,
+  CreateBoardProjectRequestSchema,
+  ListBoardProjectsResponseSchema,
+  UpdateBoardProjectRequestSchema,
   CreateBoardRequestSchema,
   CreateBoardStatusRequestSchema,
   CreateBoardViewRequestSchema,
@@ -76,6 +88,7 @@ import {
   SetTaskSubscriptionRequestSchema,
   SetTaskWatcherRequestSchema,
   TaskActivityPageSchema,
+  TaskStatusSpansResponseSchema,
   TaskFilterSchema,
   TaskApprovalRequestSchema,
   TaskResponseSchema,
@@ -133,6 +146,7 @@ import {
   CreateOfficeFileRequestSchema,
   ImportDiskFileRequestSchema,
   OfficeMode,
+  OfficeViewReason,
   DiskActivityPageSchema,
   DiskItemKind,
   DiskItemResponseSchema,
@@ -175,6 +189,15 @@ import {
   StartCallResponseSchema,
   type Call,
   BadgeSchema,
+  CreateDepartmentRequestSchema,
+  CreateDepartmentResponseSchema,
+  DepartmentSchema,
+  ListDepartmentsResponseSchema,
+  SetMemberDepartmentRequestSchema,
+  SetMemberDepartmentResponseSchema,
+  UpdateDepartmentRequestSchema,
+  UpdateDepartmentResponseSchema,
+  type Department,
   CreateBadgeRequestSchema,
   CreateBadgeResponseSchema,
   ListBadgesResponseSchema,
@@ -214,6 +237,10 @@ import {
   AdminSetPlanResponseSchema,
   AdminWorkspaceSchema,
   Plan,
+  RecordingMode,
+  RecordingSetting,
+  RecordingPolicyLogEntrySchema,
+  ListRecordingPolicyLogResponseSchema,
   PlanLimitsSchema,
   PlanLogEntrySchema,
   RequestCameraRequestSchema,
@@ -258,6 +285,7 @@ import {
   RecordingCardSchema,
   ForwardSchema,
   BirthdaySchema,
+  AutorecordSkipReason,
   RecordingStatus,
   RoomRecordingSchema,
   GetSipSettingsResponseSchema,
@@ -353,6 +381,7 @@ import {
   ListBlockedBotsResponseSchema,
   ListBlockedUsersResponseSchema,
   InboxDismissSchema,
+  InboxReadSchema,
   CreateReportRequestSchema,
   CreateReportResponseSchema,
   ListReportsResponseSchema,
@@ -432,6 +461,8 @@ import {
   ListRoomInvitesResponseSchema,
   ListRoomsResponseSchema,
   ListSessionsResponseSchema,
+  UpdateSessionRequestSchema,
+  GrantBotDelegationRequestSchema,
   ListWorkspacesResponseSchema,
   LoginRequestSchema,
   LoginResponseSchema,
@@ -499,6 +530,10 @@ import {
   UploadFileResponseSchema,
   SearchResponseSchema,
   SearchType,
+  ListConversationsResponseSchema,
+  GetConversationResponseSchema,
+  ConversationAccess,
+  ConversationSchema,
   VoiceInfoSchema,
   UserSchema,
   UserSettingsSchema,
@@ -567,6 +602,16 @@ import {
   UpdateCalendarEventRequestSchema,
   type CalendarEvent,
   type CalendarEventAttendee,
+  DisableTwoFactorRequestSchema,
+  IdentityAccessReason,
+  IdentityPolicyMode,
+  LoginTwoFactorRequestSchema,
+  TwoFactorCodeRequestSchema,
+  TwoFactorConfirmResponseSchema,
+  TwoFactorSetupResponseSchema,
+  TwoFactorStatusSchema,
+  WorkspaceIdentityAccessSchema,
+  WorkspaceTwoFactorSummarySchema,
 } from '@calaba/protocol';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
@@ -581,6 +626,9 @@ import {
   MOCK_GPTUNNEL_DOWN_CODE,
   MOCK_GPTUNNEL_RATE_CODE,
   MOCK_GPTUNNEL_WEB,
+  MOCK_RECOVERY_CODES,
+  MOCK_TOTP_CODE,
+  MOCK_TOTP_SECRET,
   PASSWORD,
   RECORDING_RESULT,
   RECORDING_SPEAKERS,
@@ -623,6 +671,7 @@ import {
   type PbxMembers,
 } from './mock-pbx';
 import { advanceCall, listJournal, mayReadCall, missedCount, seedJournal, type JournalRow } from './mock-journal';
+import { conversationFixtures, readableRemarks, searchConversations, type MockConversation } from './mock-conversations';
 import { checkContact, exportCsv, importCsv, listContacts, makeContact, numberOwner } from './mock-contacts';
 import { asEnum } from '../src/renderer/lib/enums';
 import { normalizeContactNumber } from '../src/renderer/lib/phoneNumber';
@@ -664,6 +713,9 @@ export {
   IDS,
   GENERAL_MESSAGE_COUNT,
   MOCK_EMAIL_CODE,
+  MOCK_RECOVERY_CODES,
+  MOCK_TOTP_CODE,
+  MOCK_TOTP_SECRET,
   MOCK_GPTUNNEL_CODE,
   MOCK_GPTUNNEL_DOWN_CODE,
   MOCK_GPTUNNEL_RATE_CODE,
@@ -777,6 +829,15 @@ export interface MockServer {
    */
   setEmailState(userId: string, st: { verified: boolean; pendingEmail?: string }): void;
   /**
+   * ADR-0178: the account's two-factor factor — on (confirmed, MOCK_RECOVERY_CODES unused) or off.
+   * Sessions are not marked: the user's current session has signed in without the code.
+   */
+  setTwoFactor(userId: string, enabled: boolean): void;
+  /** ADR-0178 §9: Workspace.require_two_factor, set directly (no audit, no fan-out): seed before open(). */
+  setRequireTwoFactor(workspaceId: string, on: boolean): void;
+  /** A fresh READY to every identified session (e.g. after setRequireTwoFactor: the lock appears). */
+  reready(): void;
+  /**
    * ADR-0025: a room is being recorded (`byUserId` started it `agoMs` ago) — ROOM_RECORDING ACTIVE
    * to the room's viewers, READY `recordings[]` from now on; `null` stops it (reason `user`, no card).
    * `nowMs`: the client's clock (a visual test's page clock is fixed), default Date.now().
@@ -793,6 +854,10 @@ export interface MockServer {
   setRoomPicture(roomId: string, colors: RoomPictureColors | null, byUserId: string): void;
   /** docs/09 #82: the member's badge ('' = none) → WORKSPACE_MEMBER_UPDATE. */
   setMemberBadge(workspaceId: string, userId: string, badgeId: string): void;
+  /** ADR-0174: a department of the workspace → WORKSPACE_DEPARTMENTS_UPDATE; its id. */
+  addDepartment(workspaceId: string, name: string): string;
+  /** ADR-0174: the member's department ('' = none) → WORKSPACE_MEMBER_UPDATE. */
+  setMemberDepartment(workspaceId: string, userId: string, departmentId: string): void;
   /** ADR-0035 addendum: a camera background of the workspace with a generated 16:9 picture (a diagonal gradient) → BACKGROUND_CREATE; its id. */
   addBackground(workspaceId: string, name: string, colors: { from: [number, number, number]; to: [number, number, number] }): string;
   /** ADR-0036: a sound of the workspace's soundboard (a copy of a built-in clip) → SOUND_CREATE; its id. */
@@ -903,6 +968,8 @@ export interface MockServer {
     /** A forwarded copy (ADR-0033): posted by `by`, marked «Переслано от» `authorId`. */
     forward?: MockForward & { by: string };
   }): Message;
+  /** ADR-0181 §2: the server's chat line «Запись не началась: все слоты заняты» (SYSTEM message, MESSAGE_CREATE) in `roomId`, by the room's organizer. */
+  injectAutorecordSkipped(roomId: string, byUserId: string): Message;
   /** Moves a card on (MESSAGE_UPDATE), like the server's upload worker. */
   updateRecordingCard(messageId: string, patch: RecordingCardPatch): void;
   /**
@@ -914,6 +981,12 @@ export interface MockServer {
   setBirthdayHidden(userId: string, hidden: boolean): void;
   /** The mock's «now» for date answers (GET …/birthdays): a visual test's page clock; null = real time. */
   setClock(nowMs: number | null): void;
+  /**
+   * ADR-0181 stage 3c: continuous recording available in «Команда Calab» (crr_available) and the
+   * «Переговоры» of «Переговорка» around `nowMs` (mock-conversations.ts: one read in full, one going on,
+   * one heard in part, one seen as times only). Takes effect at the next READY.
+   */
+  seedConversations(nowMs: number): void;
   /**
    * ADR-0044: a temporary voice room as POST …/rooms/temp by `createdBy` (default Анна) → ROOM_CREATE,
    * with its link (members-only unless `guests`); `expiresAtMs` absolute (a visual test's clock).
@@ -1064,6 +1137,8 @@ export async function startMockServer(opts: MockServerOptions = {}): Promise<Moc
     addBadge: (w, name, colors) => impl.addBadge(w, name, colors),
     setRoomPicture: (r, colors, by) => impl.setRoomPicture(r, colors, by),
     setMemberBadge: (w, u, id) => impl.setMemberBadge(w, u, id),
+    addDepartment: (w, name) => impl.addDepartment(w, name),
+    setMemberDepartment: (w, u, id) => impl.setMemberDepartment(w, u, id),
     addBackground: (w, name, colors) => impl.addBackground(w, name, colors),
     addSound: (w, name, emoji) => impl.addSound(w, name, emoji),
     playSound: (roomId, u, soundId) => impl.playSound(roomId, u, soundId),
@@ -1071,6 +1146,9 @@ export async function startMockServer(opts: MockServerOptions = {}): Promise<Moc
     setCompanion: (mode) => impl.setCompanion(mode),
     stopCamera: (u, r) => impl.stopCamera(u, r),
     setEmailState: (u, st) => impl.setEmailState(u, st),
+    setTwoFactor: (u, on) => impl.setTwoFactor(u, on),
+    setRequireTwoFactor: (w, on) => impl.setRequireTwoFactor(w, on),
+    reready: () => impl.reready(),
     setRecording: (roomId, rec) => impl.setRecording(roomId, rec),
     setGptunnel: (ws, by) => impl.setGptunnel(ws, by),
     setSip: (ws, patch) => impl.setSip(ws, patch),
@@ -1091,10 +1169,12 @@ export async function startMockServer(opts: MockServerOptions = {}): Promise<Moc
     holdSipContacts: () => impl.holdSipContacts(),
     advanceSipPersonal: (st, r) => impl.advanceSipPersonal(st, r),
     injectRecordingCard: (a) => impl.injectRecordingCard(a),
+    injectAutorecordSkipped: (r, by) => impl.injectAutorecordSkipped(r, by),
     updateRecordingCard: (id, patch) => impl.updateRecordingCard(id, patch),
     setBirthday: (u, b, card) => impl.setBirthday(u, b, card),
     setBirthdayHidden: (u, hidden) => impl.setBirthdayHidden(u, hidden),
     setClock: (ms) => impl.setClock(ms),
+    seedConversations: (ms) => impl.seedConversations(ms),
     addTempRoom: (a) => impl.addTempRoom(a),
     expireTempRooms: (ms) => impl.expireTempRooms(ms),
     seedBots: () => impl.seedBots(),
@@ -1197,7 +1277,7 @@ class HttpError extends Error {
     message: string,
     readonly field = '',
     /** ApiError reason / used / limit (plan limits, ADR-0024). */
-    readonly extra: { reason?: string; used?: bigint; limit?: bigint; conflictId?: string; conflictName?: string } = {},
+    readonly extra: { reason?: string; used?: bigint; limit?: bigint; conflictId?: string; conflictName?: string; twoFactorChallenge?: string } = {},
     readonly headers: Record<string, string> = {},
   ) {
     super(message);
@@ -1246,6 +1326,8 @@ export const WIKI_PUBLIC_CODE = 'mockWikiPublicHandbook'.padEnd(43, 'x');
 /** The live public link of the fixture canvas «Схема навигации» (`/c/{code}`, ADR-0127 wave 5). */
 export const CANVAS_PUBLIC_CODE = 'mockCanvasPublicNavigation'.padEnd(43, 'x');
 
+/** A valid P-256 point (base64url, uncompressed) for Web Push subscriptions in tests. */
+const MOCK_VAPID_PUBLIC_KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8';
 const notFound = (what = 'not found'): HttpError => new HttpError(404, ErrorCode.NOT_FOUND, what);
 const forbidden = (what = 'forbidden'): HttpError => new HttpError(403, ErrorCode.FORBIDDEN, what);
 /** ADR-0044: an archived temporary room — anything but its history. */
@@ -1296,6 +1378,9 @@ export function slowWebpAnimation(src: Buffer, frameMs: number): Buffer {
 const MAX_REACTIONS_PER_USER = 3;
 const conflict = (what: string, field = ''): HttpError => new HttpError(409, ErrorCode.CONFLICT, what, field);
 const conflictReason = (reason: string, what: string): HttpError => new HttpError(409, ErrorCode.CONFLICT, what, '', { reason });
+const forbiddenReason = (reason: string, what: string): HttpError => new HttpError(403, ErrorCode.FORBIDDEN, what, '', { reason });
+/** A recovery code as the server compares it (ADR-0178: dashes and case ignored). */
+const normalRecovery = (code: string): string => code.toUpperCase().replace(/[^0-9A-Z]/g, '');
 
 // Mentions as the server parses them (apps/server/internal/messages/mentions.go).
 const MENTION_RE =
@@ -1554,6 +1639,7 @@ class MockImpl {
     this.seedWiki();
     this.canvasRoutes();
     this.seedCanvas();
+    this.twoFactorRoutes();
     this.http.on('upgrade', (req, socket, head) => {
       const path = new URL(req.url ?? '/', 'http://mock').pathname;
       const sync = /^\/api\/wiki\/pages\/([^/]+)\/sync$/.exec(path);
@@ -1646,6 +1732,8 @@ class MockImpl {
     this.gatewayDownUntil = 0;
     this.clockMs = null;
     this.archivedRooms.clear();
+    this.conversations = [];
+    this.crrWorkspaces.clear();
     for (const c of this.conns) c.ws.close(GatewayCloseCode.SESSION_TIMED_OUT, 'mock reset');
   }
 
@@ -1983,6 +2071,7 @@ class MockImpl {
       nickname: m.nickname,
       joinedAt: m.joinedAt,
       badgeId: m.badgeId ?? '',
+      departmentId: m.departmentId ?? '',
       extension: m.role === WorkspaceRole.GUEST ? '' : (m.extension ?? ''),
     });
   }
@@ -2027,7 +2116,7 @@ class MockImpl {
       .filter((r) => r.workspaceId === wsId && r.type !== RoomType.TASK && this.canView(r, userId))
       .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
     const members = this.membersOf(wsId);
-    const boards = m && m.role !== WorkspaceRole.GUEST ? this.boards.snapshot(wsId, userId) : { boards: [], unreadTaskIds: [], boardCategories: [] };
+    const boards = m && m.role !== WorkspaceRole.GUEST ? this.boards.snapshot(wsId, userId) : { boards: [], unreadTaskIds: [], boardCategories: [], boardFavoriteFolders: [], boardProjectFavorites: [] };
     return create(WorkspaceSnapshotSchema, {
       ...(ws ? { workspace: ws } : {}),
       role: m?.role ?? WorkspaceRole.UNSPECIFIED,
@@ -2047,12 +2136,16 @@ class MockImpl {
       sipMissed: m && m.role !== WorkspaceRole.GUEST ? missedCount(this.state.sipJournal.values(), wsId, userId, this.state.sipSeen.get(`${wsId}|${userId}`) ?? 0) : 0,
       roles: this.rolesOfWs(wsId),
       badges: this.badgesOf(wsId),
+      departments: this.departmentsOf(wsId),
+      crrAvailable: this.crrWorkspaces.has(wsId) && m?.role !== WorkspaceRole.GUEST,
       backgrounds: this.backgroundsOf(wsId),
       sounds: this.soundsOf(wsId),
       activeEvents: m ? this.activeEvents(wsId, userId) : [],
       boards: boards.boards,
       unreadTaskIds: boards.unreadTaskIds,
       boardCategories: boards.boardCategories,
+      boardFavoriteFolders: boards.boardFavoriteFolders,
+      boardProjectFavorites: boards.boardProjectFavorites,
       // ADR-0073 §5: the newest live message of every room, as the room-list preview (server: first 200 chars).
       roomLastMessages: Object.fromEntries(
         rooms.flatMap((r): [string, DmLastMessage][] => {
@@ -2085,6 +2178,13 @@ class MockImpl {
     return { unreadCount: Math.min(after.length, 999), mentionCount: Math.min(mentions.length, 99) };
   }
 
+  reready(): void {
+    for (const c of this.conns) {
+      const u = c.userId ? this.state.users.get(c.userId) : undefined;
+      if (u) this.sendDispatch(c, this.ready(c, u));
+    }
+  }
+
   readyPending(workspaceId: string): void {
     for (const c of this.conns) {
       const u = c.userId ? this.state.users.get(c.userId) : undefined;
@@ -2099,7 +2199,11 @@ class MockImpl {
   }
 
   private ready(conn: Conn, u: UserRec): DispatchEvent {
-    const wsIds = this.workspacesOf(u.user.id).sort();
+    // ADR-0178 §8: a workspace that requires two-factor authentication this session lacks is left
+    // out and listed in identity_access with the reason (the client shows the setup lock).
+    const allIds = this.workspacesOf(u.user.id).sort();
+    const tfaLocked = allIds.filter((w) => this.twoFactorLocked(w, u, conn.authSessionId));
+    const wsIds = allIds.filter((w) => !tfaLocked.includes(w));
     const reads = this.state.readStates.get(u.user.id) ?? new Map<string, string>();
     return create(DispatchEventSchema, {
       event: {
@@ -2140,6 +2244,9 @@ class MockImpl {
           notes: u.user.isGuest || u.user.isBot ? [] : this.notesOf(u.user.id),
           // ADR-0034: the user's ringing / active call.
           ...(this.liveCall(u.user.id) ? { call: this.liveCall(u.user.id) } : {}),
+          identityAccess: tfaLocked.map((workspaceId) =>
+            create(WorkspaceIdentityAccessSchema, { workspaceId, mode: IdentityPolicyMode.OFF, reason: IdentityAccessReason.TWO_FACTOR_REQUIRED }),
+          ),
         }),
       },
     });
@@ -2640,6 +2747,30 @@ class MockImpl {
 
   private backgroundsOf(wsId: string): WorkspaceBackground[] {
     return [...this.state.backgrounds.values()].filter((b) => b.workspaceId === wsId);
+  }
+
+  private departmentsOf(wsId: string): Department[] {
+    return [...this.state.departments.values()].filter((d) => d.workspaceId === wsId).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
+
+  /** WORKSPACE_DEPARTMENTS_UPDATE with the whole list (ADR-0174). */
+  private departmentsChanged(wsId: string): void {
+    this.toWorkspace(wsId, { event: { case: 'workspaceDepartmentsUpdate', value: { workspaceId: wsId, departments: this.departmentsOf(wsId) } } });
+  }
+
+  addDepartment(workspaceId: string, name: string): string {
+    const d = create(DepartmentSchema, { id: nextId(this.state, 'dept'), workspaceId, name });
+    this.state.departments.set(d.id, d);
+    this.departmentsChanged(workspaceId);
+    return d.id;
+  }
+
+  setMemberDepartment(workspaceId: string, userId: string, departmentId: string): void {
+    const m = this.member(workspaceId, userId);
+    if (!m) throw new Error(`no member ${userId}`);
+    if (departmentId) m.departmentId = departmentId;
+    else delete m.departmentId;
+    this.toWorkspace(workspaceId, { event: { case: 'workspaceMemberUpdate', value: { member: this.memberOut(m) } } });
   }
 
   private badgesOf(wsId: string): Badge[] {
@@ -3238,6 +3369,83 @@ class MockImpl {
   // ------------------------------------------------ room visibility
 
   /** ROOM_UPDATE / ROOM_PERMISSIONS_UPDATE with visibility recomputation (docs/05, filtering). */
+  // ------------------------------------------------ continuous recording (ADR-0181 §6)
+
+  /** Room.recording_mode as the server computes it (crr.RoomMode; the GPTunneL pairing aside). */
+  private crrMode(r: Room): RecordingMode {
+    const ws = this.state.workspaces.get(r.workspaceId);
+    if (!ws || r.type !== RoomType.VOICE || !r.allowRecording) return RecordingMode.UNSPECIFIED;
+    if (r.expiresAt) return (r.meetingAutorecord ?? ws.meetingAutorecord) ? RecordingMode.MEETING_AUTO : RecordingMode.UNSPECIFIED;
+    const plan = !!ws.plan?.limits?.continuousRecording;
+    const on = r.continuousRecording ?? (!r.isPrivate && ws.crrDefaultNewRooms);
+    return ws.crrEnabled && plan && on ? RecordingMode.CONTINUOUS : RecordingMode.UNSPECIFIED;
+  }
+
+  /** Recomputes the modes of the workspace's rooms; ROOM_UPDATE for the changed ones (and `also`). */
+  private refreshCrr(wsId: string, also: readonly string[] = []): void {
+    for (const r of this.state.rooms.values()) {
+      if (r.workspaceId !== wsId) continue;
+      const mode = this.crrMode(r);
+      if (mode === r.recordingMode && !also.includes(r.id)) continue;
+      r.recordingMode = mode;
+      this.toWorkspace(wsId, { event: { case: 'roomUpdate', value: { room: r } } }, r.id);
+    }
+  }
+
+  /** A journal line (room_recording_policy_log), newest first. */
+  private crrJournal(wsId: string, actorId: string, kind: string, before: unknown, after: unknown, roomId = ''): void {
+    const list = this.state.crrLog.get(wsId) ?? [];
+    list.unshift(
+      create(RecordingPolicyLogEntrySchema, {
+        id: `crrlog-${String(list.length + 1).padStart(4, '0')}`,
+        roomId,
+        actorId,
+        kind,
+        before: JSON.stringify(before),
+        after: JSON.stringify(after),
+        at: timestampFromMs(this.calNow()),
+      }),
+    );
+    this.state.crrLog.set(wsId, list);
+  }
+
+  /** PATCH /api/workspaces/{id}: the recording fields (apps/server workspaces/recording.go). */
+  private applyCrrWorkspace(ws: Workspace, m: MemberRec, me: string, b: MessageShape<typeof UpdateWorkspaceRequestSchema>): void {
+    if (b.crrEnabled !== undefined && m.role !== WorkspaceRole.OWNER) throw forbiddenReason('OWNER_ONLY', 'only the workspace owner switches continuous recording');
+    if (b.crrDefaultNewRooms !== undefined || b.crrAudioKeepDays !== undefined || b.crrTextKeepDays !== undefined || b.meetingAutorecord !== undefined) this.requireWsBit(m, 'MANAGE_RECORDINGS');
+    const frozen: string[] = [];
+    if (b.crrEnabled && !ws.crrEnabled) {
+      if (!ws.plan?.limits?.continuousRecording) throw conflictReason('CRR_NOT_AVAILABLE', 'continuous recording is not available: the Business plan is required');
+      // Rooms that existed before the key keep recording off unless set (§6.2).
+      for (const r of this.state.rooms.values()) {
+        if (r.workspaceId === ws.id && r.type === RoomType.VOICE && !r.expiresAt && r.continuousRecording === undefined) {
+          r.continuousRecording = false;
+          frozen.push(r.id);
+        }
+      }
+    }
+    const audio = b.crrAudioKeepDays ?? ws.crrAudioKeepDays;
+    const text = b.crrTextKeepDays ?? ws.crrTextKeepDays;
+    if (audio < 1 || audio > 3650) throw invalid('crrAudioKeepDays', 'audio retention must be 1..3650 days');
+    if (text > 3650) throw invalid('crrTextKeepDays', 'text retention must be 0 (forever) or 1..3650 days');
+    if (text > 0 && audio > text) throw invalid('crrAudioKeepDays', 'audio cannot be kept longer than text');
+    const flag = (kind: string, next: boolean | undefined, was: boolean): void => {
+      if (next !== undefined && next !== was) this.crrJournal(ws.id, me, kind, { enabled: was }, { enabled: next });
+    };
+    flag('workspace_key', b.crrEnabled, ws.crrEnabled);
+    flag('default_new_rooms', b.crrDefaultNewRooms, ws.crrDefaultNewRooms);
+    flag('meeting_autorecord', b.meetingAutorecord, ws.meetingAutorecord);
+    if (audio !== ws.crrAudioKeepDays || text !== ws.crrTextKeepDays) {
+      this.crrJournal(ws.id, me, 'retention', { audio_days: ws.crrAudioKeepDays, text_days: ws.crrTextKeepDays || null }, { audio_days: audio, text_days: text || null });
+    }
+    if (b.crrEnabled !== undefined) ws.crrEnabled = b.crrEnabled;
+    if (b.crrDefaultNewRooms !== undefined) ws.crrDefaultNewRooms = b.crrDefaultNewRooms;
+    if (b.meetingAutorecord !== undefined) ws.meetingAutorecord = b.meetingAutorecord;
+    ws.crrAudioKeepDays = audio;
+    ws.crrTextKeepDays = text;
+    this.refreshCrr(ws.id, frozen);
+  }
+
   private emitRoomChange(before: Room, after: Room, original: EventInit): void {
     this.toWorkspace(after.workspaceId, (u) => {
       const was = this.canView(before, u);
@@ -3324,12 +3532,34 @@ class MockImpl {
       if (!u || (b.password !== PASSWORD && b.password !== u.password)) {
         throw new HttpError(401, ErrorCode.INVALID_CREDENTIALS, 'invalid email or password');
       }
+      // ADR-0178 §5: a confirmed factor — no session yet, a challenge for the second step.
+      if (s().twoFactor.get(u.user.id)?.confirmedAt) {
+        const challenge = `mock-2fa-${String(s().twoFactorChallenges.size + 1)}-${String(Date.now())}`;
+        s().twoFactorChallenges.set(challenge, { userId: u.user.id, fails: 0 });
+        throw new HttpError(401, ErrorCode.TWO_FACTOR_REQUIRED, 'two-factor code required', '', { twoFactorChallenge: challenge });
+      }
       if (!u.emailVerified && !u.user.isGuest) {
         const key = `verify:${u.user.id}`;
         const last = s().emailCodes.get(key);
         if (!last || Date.now() - last.sentAtMs >= RESEND_MS) s().emailCodes.set(key, { attempts: 0, sentAtMs: Date.now() });
       }
       const sessionId = this.loginSession(u.user.id, c.web);
+      sendMsg(c.res, 200, LoginResponseSchema, { tokens: this.tokensJson(c, sessionId), me: this.me(u) });
+    });
+
+    this.route('POST', '/api/auth/login/two-factor', (c) => {
+      const b = parseBody(c, LoginTwoFactorRequestSchema);
+      const ch = s().twoFactorChallenges.get(b.challenge);
+      const u = ch ? s().users.get(ch.userId) : undefined;
+      if (!ch || !u) throw new HttpError(422, ErrorCode.CODE_EXPIRED, 'sign in again');
+      if (!this.checkSecondFactor(u.user.id, b.code, true)) {
+        ch.fails += 1;
+        if (ch.fails >= 5) s().twoFactorChallenges.delete(b.challenge);
+        throw new HttpError(422, ErrorCode.CODE_INVALID, 'wrong code');
+      }
+      s().twoFactorChallenges.delete(b.challenge);
+      const sessionId = this.loginSession(u.user.id, c.web);
+      s().secondFactorSessions.add(sessionId);
       sendMsg(c.res, 200, LoginResponseSchema, { tokens: this.tokensJson(c, sessionId), me: this.me(u) });
     });
 
@@ -3412,6 +3642,7 @@ class MockImpl {
 
     this.emailRoutes();
     this.recordingRoutes();
+    this.conversationRoutes();
     this.sipRoutes();
 
     // ---------------- version (public; the web compares its bundle, docs/09 #125)
@@ -3488,12 +3719,26 @@ class MockImpl {
           throw invalid('calendarZones.zones', 'at most 2 distinct IANA zones, labels ≤ 16 characters');
         u.settings.calendarZones = zones.map((z) => create(CalendarZoneSchema, z));
       }
+      // ADR-0180 (users/board_sidebar.go): «Не показывать» / «Когда есть счётчик» ≤ 100 distinct keys of
+      // 1..64 characters, my order ≤ 400 of 1..128; each list replaced when given.
+      const sidebarKeys = (items: readonly string[], field: string, limit: number, size: number): string[] => {
+        if (u.user.isBot) throw forbidden('not for bots');
+        const keys = items.map((k) => k.trim());
+        if (keys.length > limit || keys.some((k) => !k || Array.from(k).length > size)) throw invalid(field, `at most ${limit} items of 1..${size} characters`);
+        return [...new Set(keys)];
+      };
+      if (b.boardSidebarHidden) u.settings.boardSidebarHidden = sidebarKeys(b.boardSidebarHidden.items, 'boardSidebarHidden.items', 100, 64);
+      if (b.boardSidebarCounted) u.settings.boardSidebarCounted = sidebarKeys(b.boardSidebarCounted.items, 'boardSidebarCounted.items', 100, 64);
+      if (b.boardSidebarOrder) u.settings.boardSidebarOrder = sidebarKeys(b.boardSidebarOrder.items, 'boardSidebarOrder.items', 400, 128);
       if (b.settings) {
         const st = create(UserSettingsSchema, b.settings);
         // Meeting reminders are stored apart: a settings replace keeps them (user.proto).
         st.eventReminders = u.settings.eventReminders;
         st.eventRemindersDnd = u.settings.eventRemindersDnd;
         st.calendarZones = u.settings.calendarZones; // board #85: kept apart too
+        st.boardSidebarHidden = u.settings.boardSidebarHidden; // ADR-0180: kept apart too
+        st.boardSidebarCounted = u.settings.boardSidebarCounted;
+        st.boardSidebarOrder = u.settings.boardSidebarOrder;
         if (st.micMode === MicMode.UNSPECIFIED) st.micMode = MicMode.VAD;
         // The server keeps the deprecated flag in sync with mic_mode (user.proto).
         // eslint-disable-next-line @typescript-eslint/no-deprecated
@@ -3573,12 +3818,30 @@ class MockImpl {
       sendMsg(c.res, 200, UpdateMeResponseSchema, { me: this.me(u) });
     });
 
+    // Web Push (ADR-0173): the server announces a VAPID key, so the web settings show the toggle.
+    // Native APNs/FCM are not announced (the phone-shell mocks keep their browser paths).
+    this.route('GET', '/api/me/push-capabilities', (c) => {
+      this.auth(c);
+      sendMsg(c.res, 200, PushCapabilitiesResponseSchema, { providers: [{ provider: PushProvider.WEB, environment: 'production', appId: 'web-0123456789abcdef', publicKey: MOCK_VAPID_PUBLIC_KEY }] });
+    });
+
     this.route('GET', '/api/me/sessions', (c) => {
       const { user, sessionId } = this.auth(c);
       const sessions = (s().sessions.get(user.user.id) ?? [])
         .filter((x) => !s().revokedSessions.has(x.id))
         .map((x) => create(SessionSchema, { ...x, current: x.id === sessionId }));
       sendMsg(c.res, 200, ListSessionsResponseSchema, { sessions });
+    });
+
+    // ADR-0181 addendum: the `conversations` scope of my own MCP connection.
+    this.route('PATCH', '/api/me/sessions/:id', (c) => {
+      const { user, sessionId } = this.auth(c);
+      const id = c.params[0] ?? '';
+      const sess = (s().sessions.get(user.user.id) ?? []).find((x) => x.id === id);
+      if (!sess || s().revokedSessions.has(id) || !sess.deviceName.startsWith('MCP · ')) throw notFound('session not found');
+      const b = parseBody(c, UpdateSessionRequestSchema);
+      if (b.mcpConversations !== undefined) sess.mcpConversations = b.mcpConversations;
+      sendMsg(c.res, 200, SessionSchema, { ...sess, current: sess.id === sessionId });
     });
 
     this.route('DELETE', '/api/me/sessions/:id', (c) => {
@@ -3657,6 +3920,8 @@ class MockImpl {
         mediaDefaults: DEFAULT_MEDIA,
         storageQuotaBytes: 10n * 1024n * 1024n * 1024n,
         storageUsedBytes: 0n,
+        crrAudioKeepDays: 30,
+        crrTextKeepDays: 365,
       });
       s().workspaces.set(id, ws);
       s().members.push({ workspaceId: id, userId: me, role: WorkspaceRole.OWNER, nickname: '', joinedAt: at });
@@ -3678,9 +3943,14 @@ class MockImpl {
     });
 
     this.route('PATCH', '/api/workspaces/:id', (c) => {
-      const { ws, m } = this.workspaceFor(c.params[0] ?? '', this.uid(c));
-      this.requireAdmin(m);
+      const me = this.uid(c);
+      const { ws, m } = this.workspaceFor(c.params[0] ?? '', me);
       const b = parseBody(c, UpdateWorkspaceRequestSchema);
+      // ADR-0181 §6: the recording settings alone need no MANAGE_WORKSPACE (the server's recordingFields).
+      const rec = b.crrEnabled !== undefined || b.crrDefaultNewRooms !== undefined || b.crrAudioKeepDays !== undefined || b.crrTextKeepDays !== undefined || b.meetingAutorecord !== undefined;
+      const recOnly = rec && Object.keys(toJson(UpdateWorkspaceRequestSchema, b) as object).every((k) => /^(crr|meetingAutorecord)/.test(k));
+      if (!recOnly) this.requireAdmin(m);
+      if (rec) this.applyCrrWorkspace(ws, m, me, b);
       if (b.name !== undefined) {
         if (!b.name.trim()) throw invalid('name', 'name required');
         ws.name = b.name.trim();
@@ -3693,6 +3963,13 @@ class MockImpl {
       if (b.visibility !== undefined) ws.visibility = b.visibility;
       if (b.iconFileId !== undefined) ws.iconFileId = b.iconFileId;
       if (b.allowSelfNickname !== undefined) ws.allowSelfNickname = b.allowSelfNickname;
+      // ADR-0178 §9: only with the caller's own factor in this session (the mock skips the password re-check).
+      if (b.requireTwoFactor !== undefined) {
+        const { user, sessionId } = this.auth(c);
+        if (b.requireTwoFactor && !(s().twoFactor.get(user.user.id)?.confirmedAt && s().secondFactorSessions.has(sessionId)))
+          throw conflictReason('TWO_FACTOR_NOT_ENABLED', 'set up your own two-factor authentication first');
+        ws.requireTwoFactor = b.requireTwoFactor;
+      }
       const media = create(RoomMediaOverrideSchema, {});
       if (b.defaultAudioBitrateKbps !== undefined) media.audioBitrateKbps = b.defaultAudioBitrateKbps;
       if (b.defaultMaxStreamPreset !== undefined) media.maxStreamPreset = b.defaultMaxStreamPreset;
@@ -3737,6 +4014,16 @@ class MockImpl {
       if (this.member(ws.id, me)) throw conflict('already a member');
       const m = this.joinWorkspace(ws.id, me);
       sendMsg(c.res, 200, JoinWorkspaceResponseSchema, { workspace: ws, member: this.memberOut(m) });
+    });
+
+    // ADR-0181 §6.6: the recording journal — the owner or VIEW_JOURNALS, never guests.
+    this.route('GET', '/api/workspaces/:id/recording-log', (c) => {
+      const { ws, m } = this.workspaceFor(c.params[0] ?? '', this.uid(c));
+      if (m.role !== WorkspaceRole.OWNER) this.requireWsBit(m, 'VIEW_JOURNALS');
+      const all = s().crrLog.get(ws.id) ?? [];
+      const before = new URL(c.req.url ?? '', 'http://x').searchParams.get('before') ?? '';
+      const from = before ? all.findIndex((e) => e.id === before) + 1 : 0;
+      sendMsg(c.res, 200, ListRecordingPolicyLogResponseSchema, { entries: all.slice(from, from + 50) });
     });
 
     this.route('GET', '/api/workspaces/:id/invites', (c) => {
@@ -4189,6 +4476,70 @@ class MockImpl {
       sendMsg(c.res, 200, SetMemberBadgeResponseSchema, { member });
     });
 
+    // ---------------- departments (ADR-0174): the list for any member; the rest with MANAGE_MEMBERS, no hierarchy
+    this.route('GET', '/api/workspaces/:id/departments', (c) => {
+      const { ws } = this.workspaceFor(c.params[0] ?? '', this.uid(c));
+      sendMsg(c.res, 200, ListDepartmentsResponseSchema, { departments: this.departmentsOf(ws.id) });
+    });
+    const departmentName = (wsId: string, raw: string, except = ''): string => {
+      const name = raw.trim();
+      if (!name || Array.from(name).length > 64) throw invalid('name', 'name must be 1..64 characters');
+      if (this.departmentsOf(wsId).some((d) => d.id !== except && d.name.toLowerCase() === name.toLowerCase())) {
+        throw conflictReason('DEPARTMENT_EXISTS', 'a department with this name already exists');
+      }
+      return name;
+    };
+    const departmentOf = (c: Ctx): { ws: Workspace; d: Department } => {
+      const ws = badgeManager(c);
+      const d = s().departments.get(c.params[1] ?? '');
+      if (!d || d.workspaceId !== ws.id) throw notFound('department not found');
+      return { ws, d };
+    };
+    this.route('POST', '/api/workspaces/:id/departments', (c) => {
+      const ws = badgeManager(c);
+      const b = parseBody(c, CreateDepartmentRequestSchema);
+      if (this.departmentsOf(ws.id).length >= 100) throw conflictReason('DEPARTMENT_LIMIT', 'a workspace has at most 100 departments');
+      const department = create(DepartmentSchema, { id: nextId(s(), 'dept'), workspaceId: ws.id, name: departmentName(ws.id, b.name) });
+      s().departments.set(department.id, department);
+      this.departmentsChanged(ws.id);
+      sendMsg(c.res, 201, CreateDepartmentResponseSchema, { department });
+    });
+    this.route('PATCH', '/api/workspaces/:id/departments/:departmentId', (c) => {
+      const { ws, d } = departmentOf(c);
+      const b = parseBody(c, UpdateDepartmentRequestSchema);
+      d.name = departmentName(ws.id, b.name, d.id);
+      this.departmentsChanged(ws.id);
+      sendMsg(c.res, 200, UpdateDepartmentResponseSchema, { department: d });
+    });
+    this.route('DELETE', '/api/workspaces/:id/departments/:departmentId', (c) => {
+      const { ws, d } = departmentOf(c);
+      for (const m of this.membersOf(ws.id)) {
+        if (m.departmentId !== d.id) continue;
+        delete m.departmentId;
+        this.toWorkspace(ws.id, { event: { case: 'workspaceMemberUpdate', value: { member: this.memberOut(m) } } });
+      }
+      s().departments.delete(d.id);
+      this.departmentsChanged(ws.id);
+      noContent(c.res);
+    });
+    this.route('PUT', '/api/workspaces/:id/members/:userId/department', (c) => {
+      const ws = badgeManager(c);
+      const targetId = c.params[1] ?? '';
+      const target = this.member(ws.id, targetId);
+      if (!target) throw notFound('member not found');
+      if (s().users.get(targetId)?.user.isBot) throw forbidden('bots have no department');
+      const b = parseBody(c, SetMemberDepartmentRequestSchema);
+      if (b.departmentId) {
+        if (target.role === WorkspaceRole.GUEST) throw invalid('departmentId', 'guests have no department');
+        const d = s().departments.get(b.departmentId);
+        if (!d || d.workspaceId !== ws.id) throw invalid('departmentId', 'unknown department');
+        target.departmentId = b.departmentId;
+      } else delete target.departmentId;
+      const member = this.memberOut(target);
+      this.toWorkspace(ws.id, { event: { case: 'workspaceMemberUpdate', value: { member } } });
+      sendMsg(c.res, 200, SetMemberDepartmentResponseSchema, { member });
+    });
+
     // ---------------- roles (ADR-0026, docs/04 «Роли»): MANAGE_ROLES, roles below the caller's top one
     this.route('GET', '/api/workspaces/:id/roles', (c) => {
       const { ws } = this.workspaceFor(c.params[0] ?? '', this.uid(c));
@@ -4577,9 +4928,11 @@ class MockImpl {
     this.route('PATCH', '/api/rooms/:id', (c) => {
       const me = this.uid(c);
       const room = this.roomFor(c.params[0] ?? '', me);
-      // ADR-0044: a temporary room's creator too.
-      this.requireManage(room, me);
       const b = parseBody(c, UpdateRoomRequestSchema);
+      // ADR-0181 §6.3: continuous recording alone needs MANAGE_RECORDINGS, not MANAGE_ROOM.
+      const continuousOnly = b.continuousRecording !== RecordingSetting.UNSPECIFIED && Object.keys(toJson(UpdateRoomRequestSchema, b) as object).every((k) => k === 'continuousRecording');
+      // ADR-0044: a temporary room's creator too.
+      if (!continuousOnly) this.requireManage(room, me);
       const before = create(RoomSchema, room);
       if (b.expiresAt !== undefined) {
         if (!room.expiresAt) throw invalid('expiresAt', 'only temporary rooms expire');
@@ -4637,6 +4990,23 @@ class MockImpl {
         room.restricted = b.restricted;
       }
       if (b.guestApproval !== undefined) room.guestApproval = b.guestApproval; // ADR-0040
+      // ADR-0181: the room's continuous recording (permanent voice rooms, MANAGE_RECORDINGS) and
+      // meeting auto-recording (temporary voice rooms, whoever manages the room); journaled.
+      const crrValue = (v: RecordingSetting): boolean | undefined => (v === RecordingSetting.ON ? true : v === RecordingSetting.OFF ? false : undefined);
+      if (b.continuousRecording !== RecordingSetting.UNSPECIFIED) {
+        this.requireWsBit(this.workspaceFor(room.workspaceId, me).m, 'MANAGE_RECORDINGS');
+        if (room.type !== RoomType.VOICE || room.expiresAt) throw invalid('continuousRecording', 'continuous recording applies to permanent voice rooms only');
+        const next = crrValue(b.continuousRecording);
+        if (next !== room.continuousRecording) this.crrJournal(room.workspaceId, me, 'room', { on: room.continuousRecording ?? null }, { on: next ?? null }, room.id);
+        room.continuousRecording = next;
+      }
+      if (b.meetingAutorecord !== RecordingSetting.UNSPECIFIED) {
+        if (room.type !== RoomType.VOICE || !room.expiresAt) throw invalid('meetingAutorecord', 'meeting autorecord applies to temporary voice rooms only');
+        const next = crrValue(b.meetingAutorecord);
+        if (next !== room.meetingAutorecord) this.crrJournal(room.workspaceId, me, 'room_meeting_autorecord', { on: room.meetingAutorecord ?? null }, { on: next ?? null }, room.id);
+        room.meetingAutorecord = next;
+      }
+      room.recordingMode = this.crrMode(room);
       // ADR-0092: an image the caller uploaded to this workspace ("" = none); text and voice rooms.
       let picture: string | undefined;
       if (b.iconFileId !== undefined) {
@@ -5353,7 +5723,8 @@ class MockImpl {
       sendMsg(c.res, status, GetBotResponseSchema, {
         bot: this.botOut(bot, bot.ownerUserId === me),
         onBehalfUserIds: ds.map((d) => d.userId),
-        delegations: ds,
+        // The `conversations` scope is shown only on my own row (the server's rule).
+        delegations: ds.map((d) => ({ ...d, conversations: d.userId === me && !!d.conversations })),
         invites: bot.delegationInvites?.[wsId] ?? [],
       });
     };
@@ -5372,6 +5743,8 @@ class MockImpl {
       selfOnly(me, userId);
       const ds = bot.delegations?.[wsId] ?? [];
       if (!ds.some((d) => d.userId === me)) bot.delegations = { ...bot.delegations, [wsId]: [...ds, { userId: me, since: tick(s()) }] };
+      const b = parseBody(c, GrantBotDelegationRequestSchema);
+      if (b.conversations !== undefined) bot.delegations = { ...bot.delegations, [wsId]: (bot.delegations?.[wsId] ?? []).map((d) => (d.userId === me ? { ...d, conversations: b.conversations } : d)) };
       bot.delegationInvites = { ...bot.delegationInvites, [wsId]: (bot.delegationInvites?.[wsId] ?? []).filter((i) => i.userId !== me) };
       delegationState(c);
     });
@@ -5997,6 +6370,8 @@ class MockImpl {
         allowGuests: inv.allowGuests,
         ...(inv.expiresAt ? { expiresAt: inv.expiresAt } : {}),
         requiresApproval: requiresApproval(room.guestApproval, inv.requireApproval),
+        // ADR-0181 §2.3: the room records its meetings by itself, or a recording is running.
+        recorded: room.type === RoomType.VOICE && (room.recordingMode === RecordingMode.MEETING_AUTO || this.state.recordings.has(room.id)),
       });
     });
     // With a bearer: join as the current user; without one (allow_guests): a guest account.
@@ -6282,6 +6657,114 @@ class MockImpl {
       joined.push(inv.workspaceId);
     }
     return joined;
+  }
+
+  // ------------------------------------------------ two-factor authentication (ADR-0178)
+
+  setTwoFactor(userId: string, enabled: boolean): void {
+    if (!enabled) {
+      this.state.twoFactor.delete(userId);
+      return;
+    }
+    this.state.twoFactor.set(userId, { secret: MOCK_TOTP_SECRET, confirmedAt: tick(this.state), codes: new Set(MOCK_RECOVERY_CODES.map(normalRecovery)) });
+  }
+
+  setRequireTwoFactor(workspaceId: string, on: boolean): void {
+    const ws = this.state.workspaces.get(workspaceId);
+    if (!ws) throw notFound('workspace not found');
+    ws.requireTwoFactor = on;
+  }
+
+  private twoFactorLocked(wsId: string, u: UserRec, sessionId: string): boolean {
+    if (!this.state.workspaces.get(wsId)?.requireTwoFactor || u.user.isBot) return false;
+    return !(this.state.twoFactor.get(u.user.id)?.confirmedAt && this.state.secondFactorSessions.has(sessionId));
+  }
+
+  /** MOCK_TOTP_CODE, or (`recovery`) an unused recovery code, which is spent. */
+  private checkSecondFactor(userId: string, code: string, recovery: boolean): boolean {
+    const f = this.state.twoFactor.get(userId);
+    if (!f) return false;
+    if (code.trim() === MOCK_TOTP_CODE) return true;
+    const r = normalRecovery(code);
+    if (!recovery || !f.confirmedAt || !f.codes.has(r)) return false;
+    f.codes.delete(r);
+    return true;
+  }
+
+  private twoFactorStatus(userId: string): MessageInitShape<typeof TwoFactorStatusSchema> {
+    const f = this.state.twoFactor.get(userId);
+    const requiredBy = this.workspacesOf(userId)
+      .filter((w) => this.state.workspaces.get(w)?.requireTwoFactor)
+      .sort();
+    return f?.confirmedAt ? { enabled: true, confirmedAt: f.confirmedAt, recoveryCodesLeft: f.codes.size, requiredBy } : { enabled: false, recoveryCodesLeft: 0, requiredBy };
+  }
+
+  private twoFactorRoutes(): void {
+    const s = (): MockState => this.state;
+    this.route('GET', '/api/me/two-factor', (c) => {
+      sendMsg(c.res, 200, TwoFactorStatusSchema, this.twoFactorStatus(this.uid(c)));
+    });
+    this.route('POST', '/api/me/two-factor/setup', (c) => {
+      const me = this.uid(c);
+      if (s().twoFactor.get(me)?.confirmedAt) throw conflictReason('TWO_FACTOR_ALREADY_ENABLED', 'disable it first');
+      const u = s().users.get(me);
+      s().twoFactor.set(me, { secret: MOCK_TOTP_SECRET, codes: new Set() });
+      const label = encodeURIComponent(`Calab:${u?.email ?? me}`);
+      sendMsg(c.res, 200, TwoFactorSetupResponseSchema, {
+        secret: MOCK_TOTP_SECRET,
+        otpauthUri: `otpauth://totp/${label}?secret=${MOCK_TOTP_SECRET}&issuer=Calab&algorithm=SHA1&digits=6&period=30`,
+      });
+    });
+    this.route('POST', '/api/me/two-factor/confirm', (c) => {
+      const { user, sessionId } = this.auth(c);
+      const me = user.user.id;
+      const f = s().twoFactor.get(me);
+      if (!f || f.confirmedAt) throw conflictReason('TWO_FACTOR_NOT_PENDING', 'no setup in progress');
+      if (!this.checkSecondFactor(me, parseBody(c, TwoFactorCodeRequestSchema).code, false)) throw new HttpError(422, ErrorCode.CODE_INVALID, 'wrong code');
+      f.confirmedAt = tick(s());
+      f.codes = new Set(MOCK_RECOVERY_CODES.map(normalRecovery));
+      s().secondFactorSessions.add(sessionId);
+      // Every other session of the account ends (reason TWO_FACTOR_ENABLED).
+      for (const x of s().sessions.get(me) ?? []) if (x.id !== sessionId && !s().revokedSessions.has(x.id)) this.revoke(x.id);
+      sendMsg(c.res, 200, TwoFactorConfirmResponseSchema, { recoveryCodes: [...MOCK_RECOVERY_CODES], status: this.twoFactorStatus(me) });
+      // The locked workspaces open for this session: the access update, then the workspace.
+      for (const conn of this.conns) {
+        if (conn.authSessionId !== sessionId || !conn.userId) continue;
+        for (const w of this.workspacesOf(me).filter((id) => s().workspaces.get(id)?.requireTwoFactor)) {
+          this.sendDispatch(conn, create(DispatchEventSchema, { event: { case: 'workspaceIdentityAccessUpdate', value: { sessionId, access: { workspaceId: w, mode: IdentityPolicyMode.OFF, reason: IdentityAccessReason.ALLOWED } } } }));
+          this.sendDispatch(conn, create(DispatchEventSchema, { event: { case: 'workspaceCreate', value: { snapshot: this.snapshot(w, me) } } }));
+        }
+      }
+    });
+    this.route('POST', '/api/me/two-factor/recovery-codes', (c) => {
+      const me = this.uid(c);
+      const f = s().twoFactor.get(me);
+      if (!f?.confirmedAt) throw conflictReason('TWO_FACTOR_NOT_ENABLED', 'no factor');
+      if (!this.checkSecondFactor(me, parseBody(c, TwoFactorCodeRequestSchema).code, false)) throw new HttpError(422, ErrorCode.CODE_INVALID, 'wrong code');
+      f.codes = new Set(MOCK_RECOVERY_CODES.map(normalRecovery));
+      sendMsg(c.res, 200, TwoFactorConfirmResponseSchema, { recoveryCodes: [...MOCK_RECOVERY_CODES], status: this.twoFactorStatus(me) });
+    });
+    this.route('POST', '/api/me/two-factor/disable', (c) => {
+      const u = this.auth(c).user;
+      const me = u.user.id;
+      const b = parseBody(c, DisableTwoFactorRequestSchema);
+      if (b.password !== u.password && b.password !== PASSWORD) throw new HttpError(403, ErrorCode.INVALID_CREDENTIALS, 'invalid password');
+      if (!s().twoFactor.get(me)?.confirmedAt) throw conflictReason('TWO_FACTOR_NOT_ENABLED', 'no factor');
+      if (this.twoFactorStatus(me).requiredBy?.length) throw conflictReason('TWO_FACTOR_REQUIRED_BY_WORKSPACE', 'a workspace requires it');
+      if (!this.checkSecondFactor(me, b.code, true)) throw new HttpError(422, ErrorCode.CODE_INVALID, 'wrong code');
+      s().twoFactor.delete(me);
+      sendMsg(c.res, 200, TwoFactorStatusSchema, this.twoFactorStatus(me));
+    });
+    this.route('GET', '/api/workspaces/:id/two-factor/summary', (c) => {
+      const { ws, m } = this.workspaceFor(c.params[0] ?? '', this.uid(c));
+      this.requireAdmin(m);
+      const people = s()
+        .members.filter((x) => x.workspaceId === ws.id)
+        .map((x) => s().users.get(x.userId))
+        .filter((u): u is UserRec => !!u && !u.user.isBot && !u.user.isGuest);
+      const without = people.filter((u) => !s().twoFactor.get(u.user.id)?.confirmedAt).map((u) => u.user.id).sort();
+      sendMsg(c.res, 200, WorkspaceTwoFactorSummarySchema, { membersTotal: people.length, membersWithout: without.length, userIdsWithout: without });
+    });
   }
 
   setEmailState(userId: string, st: { verified: boolean; pendingEmail?: string }): void {
@@ -7426,6 +7909,111 @@ class MockImpl {
   }
 
   private clockMs: number | null = null;
+  /** ADR-0181: the archive of «Переговоры» and the workspaces where recording is available. */
+  private conversations: MockConversation[] = [];
+  private crrWorkspaces = new Set<string>();
+
+  seedConversations(nowMs: number): void {
+    this.crrWorkspaces.add(IDS.workspaces.main);
+    this.conversations = conversationFixtures(IDS.workspaces.main, IDS.rooms.meeting, nowMs, { anna: IDS.users.anna, boris: IDS.users.boris, vera: IDS.users.vera });
+  }
+
+  private conversationOut(c: MockConversation): MessageInitShape<typeof ConversationSchema> {
+    const full = c.access === ConversationAccess.FULL;
+    const times = c.access === ConversationAccess.TIMES;
+    return {
+      id: c.id,
+      workspaceId: c.workspaceId,
+      roomId: c.roomId,
+      startedAt: timestampFromMs(c.startedAtMs),
+      ...(c.endedAtMs !== null ? { endedAt: timestampFromMs(c.endedAtMs) } : {}),
+      speechMs: BigInt(c.speechMs),
+      status: c.status,
+      access: c.access,
+      participantIds: times ? [] : c.participants,
+      summary: full ? c.summary : '',
+      audioDeleted: c.audioDeleted,
+      remarkCount: readableRemarks(c).length,
+    };
+  }
+
+  private conversationRoutes(): void {
+    const find = (id: string): MockConversation => {
+      const c = this.conversations.find((x) => x.id === id);
+      if (!c) throw notFound('conversation not found');
+      return c;
+    };
+    this.route('GET', '/api/rooms/:id/conversations', (c) => {
+      const room = this.roomFor(c.params[0] ?? '', this.uid(c));
+      const from = c.url.searchParams.get('from');
+      const to = c.url.searchParams.get('to');
+      const person = c.url.searchParams.get('people') ?? '';
+      const list = this.conversations
+        .filter((x) => x.roomId === room.id && (!from || x.startedAtMs >= Date.parse(from)) && (!to || x.startedAtMs < Date.parse(to)) && (!person || x.participants.includes(person)))
+        .sort((x, y) => y.startedAtMs - x.startedAtMs);
+      sendMsg(c.res, 200, ListConversationsResponseSchema, { conversations: list.map((x) => this.conversationOut(x)) });
+    });
+    this.route('GET', '/api/conversations/:id', (c) => {
+      this.uid(c);
+      const conv = find(c.params[0] ?? '');
+      sendMsg(c.res, 200, GetConversationResponseSchema, {
+        conversation: this.conversationOut(conv),
+        remarks: readableRemarks(conv).map((r) => ({
+          id: r.id,
+          userId: r.userId,
+          name: r.name,
+          startedAt: timestampFromMs(r.atMs),
+          durationMs: r.durationMs,
+          text: r.text,
+          status: r.status,
+          hasAudio: r.hasAudio && !conv.audioDeleted,
+        })),
+      });
+    });
+    this.route('GET', '/api/conversations/:id/remarks/:rid/audio', (c) => {
+      this.uid(c);
+      const conv = find(c.params[0] ?? '');
+      if (conv.audioDeleted || !readableRemarks(conv).some((r) => r.id === c.params[1])) throw notFound('remark not found');
+      const f = this.state.files.get(IDS.files.voice);
+      if (!f) throw notFound('remark not found');
+      send(c.res, 200, f.bytes, 'audio/ogg', { 'Cache-Control': 'private, max-age=3600' });
+    });
+    this.route('DELETE', '/api/conversations/:id', (c) => {
+      this.uid(c);
+      const conv = find(c.params[0] ?? '');
+      if (c.url.searchParams.get('audio_only') === '1') conv.audioDeleted = true;
+      else this.conversations = this.conversations.filter((x) => x !== conv);
+      noContent(c.res);
+    });
+  }
+
+  /** GET /api/search type=conversations (ADR-0181 §5.5) over the fixture archive. */
+  private conversationSearch(c: Ctx): void {
+    const p = (k: string): string => c.url.searchParams.get(k) ?? '';
+    const q = p('q');
+    const found = searchConversations(this.conversations, {
+      q,
+      room: p('room'),
+      fromMs: p('from') ? Date.parse(p('from')) : null,
+      toMs: p('to') ? Date.parse(p('to')) : null,
+      person: p('people'),
+    });
+    sendMsg(c.res, 200, SearchResponseSchema, {
+      sections: [
+        {
+          type: SearchType.CONVERSATIONS,
+          totalEstimate: found.length,
+          items: found.map(({ conv, remark }) => ({
+            snippet: remark ? markHit(remark.text, q) : conv.access === ConversationAccess.FULL ? (conv.summary.split('\n')[0] ?? '') : '',
+            workspaceId: conv.workspaceId,
+            at: timestampFromMs(remark ? remark.atMs : conv.startedAtMs),
+            authorId: remark?.userId ?? '',
+            ref: { case: 'conversation' as const, value: { conversationId: conv.id, roomId: conv.roomId, remarkId: remark?.id ?? '', speechMs: BigInt(conv.speechMs) } },
+          })),
+        },
+      ],
+    });
+  }
   /** ADR-0140: the order markers moved in («Прочитали» lists readers in it). */
   private readSeq = new Map<string, number>();
   private readSeqNext = 0;
@@ -7541,6 +8129,25 @@ class MockImpl {
     list.push(msg);
     this.state.messages.set(room.id, list);
     this.toWorkspace(room.workspaceId, { event: { case: 'messageCreate', value: { workspaceId: room.workspaceId, message: msg } } }, room.id);
+  }
+
+  injectAutorecordSkipped(roomId: string, byUserId: string): Message {
+    const room = this.state.rooms.get(roomId);
+    if (!room) throw notFound('room not found');
+    const list = this.state.messages.get(room.id) ?? [];
+    const msg = create(MessageSchema, {
+      id: nextId(this.state, 'message'),
+      roomId: room.id,
+      authorId: byUserId,
+      content: '',
+      kind: MessageKind.SYSTEM,
+      system: { payload: { case: 'autorecordSkipped', value: { reason: AutorecordSkipReason.NO_SLOT } } },
+      createdAt: tick(this.state),
+    });
+    list.push(msg);
+    this.state.messages.set(room.id, list);
+    this.toWorkspace(room.workspaceId, { event: { case: 'messageCreate', value: { workspaceId: room.workspaceId, message: msg } } }, room.id);
+    return msg;
   }
 
   injectRecordingCard(a: {
@@ -8682,7 +9289,7 @@ class MockImpl {
         return t ? { task: b().taskOut(t, me, true) } : {};
       }
       const g = b().getTask(id, me);
-      return { task: g.task, subtasks: g.subtasks, related: g.related, ...(g.parent ? { parent: g.parent } : {}), ...(g.room ? { room: this.roomOut(g.room) } : {}), board: g.board };
+      return { task: g.task, subtasks: g.subtasks, related: g.related, lockedRelated: g.lockedRelated, ...(g.parent ? { parent: g.parent } : {}), ...(g.room ? { room: this.roomOut(g.room) } : {}), board: g.board };
     };
     const filterOf = (c: Ctx): TaskFilter | undefined => {
       const raw = q(c, 'filter');
@@ -8695,7 +9302,8 @@ class MockImpl {
     };
 
     this.boardRoute('GET', '/api/workspaces/:id/boards', (c, me) => {
-      sendMsg(c.res, 200, ListBoardsResponseSchema, { boards: b().listBoards(c.params[0] ?? '', me, q(c, 'archived') === '1') });
+      const archived = q(c, 'archived') === '1';
+      sendMsg(c.res, 200, ListBoardsResponseSchema, { boards: b().listBoards(c.params[0] ?? '', me, archived), favoriteFolders: archived ? [] : b().foldersOf(c.params[0] ?? '', me), boardProjectFavorites: archived ? [] : b().projectFavoritesOf(c.params[0] ?? '', me) });
     });
     this.boardRoute('POST', '/api/workspaces/:id/boards', (c, me) => {
       const r = parseBody(c, CreateBoardRequestSchema);
@@ -8712,6 +9320,17 @@ class MockImpl {
       noContent(c.res);
     });
     this.boardRoute('POST', '/api/boards/:id/restore', (c, me) => sendMsg(c.res, 200, BoardResponseSchema, { board: b().restoreBoard(c.params[0] ?? '', me) }));
+    for (const [method, on] of [['PUT', true], ['DELETE', false]] as const) {
+      this.boardRoute(method, '/api/boards/:id/favorite', (c, me) => {
+        b().setFavorite(c.params[0] ?? '', me, on);
+        noContent(c.res);
+      });
+      // ADR-0180: my hidden boards.
+      this.boardRoute(method, '/api/boards/:id/hidden', (c, me) => {
+        b().setHidden(c.params[0] ?? '', me, on);
+        noContent(c.res);
+      });
+    }
     this.boardRoute('PUT', '/api/boards/:id/position', (c, me) => {
       const r = parseBody(c, SetBoardPositionRequestSchema);
       sendMsg(c.res, 200, BoardResponseSchema, { board: b().moveBoard(c.params[0] ?? '', me, r.position, r.categoryId) });
@@ -8728,6 +9347,39 @@ class MockImpl {
     });
     this.boardRoute('DELETE', '/api/board-categories/:id', (c, me) => {
       b().deleteCategory(c.params[0] ?? '', me);
+      noContent(c.res);
+    });
+    this.boardRoute('PUT', '/api/workspaces/:id/boards/favorites', (c, me) => {
+      b().setFavoriteItems(c.params[0] ?? '', me, parseBody(c, SetBoardFavoritesRequestSchema).items);
+      noContent(c.res);
+    });
+    // ADR-0180: my folders in «Избранное».
+    this.boardRoute('POST', '/api/workspaces/:id/boards/favorite-folders', (c, me) => {
+      const r = parseBody(c, CreateBoardFavoriteFolderRequestSchema);
+      sendMsg(c.res, 201, BoardFavoriteFolderResponseSchema, { folder: b().createFavFolder(c.params[0] ?? '', me, r.name, r.boardId, r.topLevel) });
+    });
+    this.boardRoute('PATCH', '/api/workspaces/:id/boards/favorite-folders/:fid', (c, me) => {
+      const r = parseBody(c, UpdateBoardFavoriteFolderRequestSchema);
+      sendMsg(c.res, 200, BoardFavoriteFolderResponseSchema, { folder: b().renameFavFolder(c.params[0] ?? '', me, c.params[1] ?? '', r.name) });
+    });
+    this.boardRoute('DELETE', '/api/workspaces/:id/boards/favorite-folders/:fid', (c, me) => {
+      b().deleteFavFolder(c.params[0] ?? '', me, c.params[1] ?? '');
+      noContent(c.res);
+    });
+    // ADR-0184: my pinned board projects.
+    for (const [method, on] of [['PUT', true], ['DELETE', false]] as const) {
+      this.boardRoute(method, '/api/boards/:id/projects/:pid/favorite', (c, me) => {
+        b().setProjectFavorite(c.params[0] ?? '', c.params[1] ?? '', me, on);
+        noContent(c.res);
+      });
+    }
+    this.boardRoute('PUT', '/api/workspaces/:id/boards/project-favorites', (c, me) => {
+      b().setProjectFavoriteItems(c.params[0] ?? '', me, [...parseBody(c, SetBoardProjectFavoritesRequestSchema).projectIds]);
+      noContent(c.res);
+    });
+    // ADR-0180: my placement of boards in my column.
+    this.boardRoute('PUT', '/api/workspaces/:id/boards/placements', (c, me) => {
+      b().setPlacements(c.params[0] ?? '', me, parseBody(c, SetBoardPlacementsRequestSchema));
       noContent(c.res);
     });
     this.boardRoute('PUT', '/api/workspaces/:id/boards/order', (c, me) => {
@@ -8838,6 +9490,18 @@ class MockImpl {
       b().deleteMilestone(c.params[0] ?? '', me, c.params[1] ?? '');
       noContent(c.res);
     });
+    // projects (ADR-0175)
+    this.boardRoute('GET', '/api/boards/:id/projects', (c, me) => sendMsg(c.res, 200, ListBoardProjectsResponseSchema, { projects: b().listProjects(c.params[0] ?? '', me) }));
+    this.boardRoute('POST', '/api/boards/:id/projects', (c, me) => {
+      const r = parseBody(c, CreateBoardProjectRequestSchema);
+      sendMsg(c.res, 201, BoardResponseSchema, { board: b().createProject(c.params[0] ?? '', me, r) });
+    });
+    this.boardRoute('PATCH', '/api/boards/:id/projects/:pid', (c, me) => {
+      const r = parseBody(c, UpdateBoardProjectRequestSchema);
+      sendMsg(c.res, 200, BoardResponseSchema, { board: b().updateProject(c.params[0] ?? '', me, c.params[1] ?? '', r) });
+    });
+    this.boardRoute('DELETE', '/api/boards/:id/projects/:pid', (c, me) => sendMsg(c.res, 200, BoardResponseSchema, { board: b().deleteProject(c.params[0] ?? '', me, c.params[1] ?? '') }));
+    this.boardRoute('POST', '/api/tasks/:id/convert-to-project', (c, me) => sendMsg(c.res, 201, ConvertTaskToProjectResponseSchema, b().convertToProject(c.params[0] ?? '', me)));
     // views
     this.boardRoute('GET', '/api/boards/:id/views', (c, me) => sendMsg(c.res, 200, ListBoardViewsResponseSchema, { views: b().getBoard(c.params[0] ?? '', me).views }));
     this.boardRoute('POST', '/api/boards/:id/views', (c, me) => {
@@ -8968,10 +9632,23 @@ class MockImpl {
         hasMore: r.hasMore,
       });
     });
+    // The status periods of a task («время в статусе»): oldest first, to unset = the open one.
+    this.boardRoute('GET', '/api/tasks/:id/status-spans', (c, me) => {
+      sendMsg(c.res, 200, TaskStatusSpansResponseSchema, { spans: b().statusSpans(c.params[0] ?? '', me) });
+    });
     this.boardRoute('GET', '/api/me/task-notices', (c, me) => {
       if (q(c, 'after')) throw invalid('after', 'only before is supported');
       const limit = Math.min(100, Math.max(1, Number(q(c, 'limit') || '50') || 50));
-      sendMsg(c.res, 200, ListTaskNoticesResponseSchema, b().notices(me, q(c, 'before'), limit));
+      sendMsg(c.res, 200, ListTaskNoticesResponseSchema, b().notices(me, q(c, 'before'), limit, false, q(c, 'unread') === '1'));
+    });
+    // ADR-0176: «Прочитать всё» — my unread tasks become read, INBOX_READ to my sessions.
+    this.boardRoute('POST', '/api/me/inbox/read', (c, me) => {
+      const r = parseBody(c, InboxReadSchema);
+      if (!r.all && !r.taskIds.length) throw invalid('taskIds', 'nothing to read');
+      if (r.taskIds.length > 100) throw invalid('taskIds', 'too many ids');
+      const taskIds = b().readInbox(me, r.taskIds, r.all);
+      if (taskIds.length) this.toUser(me, { event: { case: 'inboxRead', value: { taskIds } } });
+      sendMsg(c.res, 200, InboxReadSchema, { taskIds });
     });
     this.boardRoute('GET', '/api/workspaces/:id/recent-tasks', (c, me) => {
       sendMsg(c.res, 200, ListTaskNoticesResponseSchema, b().recentTasks(c.params[0] ?? '', me));
@@ -9192,6 +9869,20 @@ class MockImpl {
       if (!format) throw new HttpError(415, ErrorCode.VALIDATION, 'this file type does not open in the editor');
       const phone = q(c, 'phone') === '1';
       const edit = !!it && !it.trashedAt && (it.myBits & DISK_BITS.WRITE) !== 0n && !phone && format.capability === OfficeCapability.EDIT;
+      // Why it views (the server's office.ModeOf order, CBF-190).
+      const viewReason = edit
+        ? OfficeViewReason.UNSPECIFIED
+        : phone
+          ? OfficeViewReason.PHONE
+          : format.capability === OfficeCapability.VIEW
+            ? OfficeViewReason.VIEW_ONLY_FORMAT
+            : !it
+              ? OfficeViewReason.ATTACHMENT
+              : it.trashedAt
+                ? OfficeViewReason.TRASHED
+                : (it.myBits & DISK_BITS.WRITE) === 0n
+                  ? OfficeViewReason.NO_WRITE
+                  : OfficeViewReason.LEGACY_FORMAT;
       const key = `calab-mock-${it?.id ?? fileId}`;
       const lang = q(c, 'lang') || 'ru';
       const config = {
@@ -9209,7 +9900,7 @@ class MockImpl {
       };
       sendMsg(c.res, 200, OfficeConfigResponseSchema, {
         docsUrl: origin(c), hostUrl: `${origin(c)}/web-apps/apps/calab/calab-editor.html`, configJson: JSON.stringify(config),
-        mode: edit ? OfficeMode.EDIT : OfficeMode.VIEW, key, format, itemId: it?.id ?? '', fileId: it?.file?.id ?? fileId,
+        mode: edit ? OfficeMode.EDIT : OfficeMode.VIEW, key, format, itemId: it?.id ?? '', fileId: it?.file?.id ?? fileId, viewReason,
       });
     });
     // Public Disk links (ADR-0094 §3, ADR-0165): anonymous, the server's contract (internal/disk/public*.go).
@@ -9310,6 +10001,22 @@ class MockImpl {
       if (!it.file) throw notFound();
       const to = converted(it.name);
       sendMsg(c.res, 201, DiskItemResponseSchema, { item: fileCopy(it.workspaceId, me, it.parentId, it.file, to.name, to.mime) });
+    });
+    // POST /api/disk/items/{id}/office/upgrade: «Редактировать» — the SAME item converted in place (CBF-190).
+    this.diskRoute('POST', '/api/disk/items/:id/office/upgrade', (c, me) => {
+      officeOn();
+      const it = d().one(p0(c), me);
+      const src = officeOf(it.name);
+      const ext = src?.convertTo || src?.extension || '';
+      if (!src || !['docx', 'xlsx', 'pptx'].includes(ext)) throw new HttpError(415, ErrorCode.VALIDATION, 'this file type is not converted');
+      const item = d().convertInPlace(it.id, me, ext, () => {
+        const to = converted(it.name);
+        const id = this.storeFile(it.workspaceId, me, { name: to.name, mime: to.mime, bytes: Buffer.from('PK mock converted office file') });
+        const meta = this.state.files.get(id)?.meta;
+        if (!meta) throw notFound();
+        return meta;
+      });
+      sendMsg(c.res, 200, DiskItemResponseSchema, { item });
     });
     // POST /api/workspaces/{id}/office/convert {file_id, parent_id}: the same of an attachment.
     this.diskRoute('POST', '/api/workspaces/:id/office/convert', (c, me) => {
@@ -9530,6 +10237,10 @@ class MockImpl {
             },
           ],
         });
+        return;
+      }
+      if (type === 'conversations') {
+        this.conversationSearch(c);
         return;
       }
       const hits = type === 'wiki' ? w().search(q(c, 'scope'), me, q(c, 'q'), limit) : [];

@@ -1,5 +1,5 @@
 import { timestampMs } from '@bufbuild/protobuf/wkt';
-import { MessageKind, RecordingStatus, RoomRecordingState, type AutomationCard, type BirthdayCard, type Message, type RecordingCard, type RoomIconCard, type RoomRecording } from '@calaba/protocol';
+import { MessageKind, RecordingStatus, RoomRecordingState, type AutomationCard, type AutorecordSkippedCard, type BirthdayCard, type Message, type RecordingCard, type RoomIconCard, type RoomRecording } from '@calaba/protocol';
 import { t, type MessageKey } from '../i18n';
 import { stickerPreview } from './stickers';
 import { contactSharedCardOf } from './contactRequest';
@@ -56,6 +56,8 @@ export interface ActiveRecording {
   workspaceId: string;
   recordingId: string;
   byUserId: string;
+  /** Started by the meeting autorecord (ADR-0181 §2); an empty byUserId alone may be a deleted account. */
+  auto: boolean;
   /** ms; the REC timer counts from it. */
   since: number;
 }
@@ -63,7 +65,7 @@ export interface ActiveRecording {
 export type RecordingMap = Readonly<Record<string, ActiveRecording>>;
 
 function active(r: RoomRecording): ActiveRecording {
-  return { workspaceId: r.workspaceId, recordingId: r.recordingId, byUserId: r.byUserId, since: r.since ? timestampMs(r.since) : Date.now() };
+  return { workspaceId: r.workspaceId, recordingId: r.recordingId, byUserId: r.byUserId, auto: r.auto, since: r.since ? timestampMs(r.since) : Date.now() };
 }
 
 /**
@@ -95,8 +97,46 @@ export function withEvent(map: RecordingMap, r: RoomRecording): RecordingMap {
   return map;
 }
 
-/** Drops rooms (deleted room, left workspace). */
-export function withoutRooms(map: RecordingMap, drop: (roomId: string, r: ActiveRecording) => boolean): RecordingMap {
+/**
+ * Rooms where the meeting autorecord is not recording although it should (ADR-0181 §2) → what to
+ * say and until when (ms): `noSlot` (ROOM_RECORDING NO_SLOT: every server slot is busy) or
+ * `failed` (AUTO_FAILED: the recorder failed several times in this call, nothing records it until
+ * the call ends). The server repeats either about once a minute while it holds, so the line
+ * outlives one missed repeat and then goes by itself.
+ */
+export type NotRecordedKind = 'noSlot' | 'failed';
+export interface NotRecorded {
+  kind: NotRecordedKind;
+  workspaceId: string;
+  until: number;
+}
+export type NotRecordedMap = Readonly<Record<string, NotRecorded>>;
+
+export const NOT_RECORDED_MS = 150_000;
+
+/**
+ * ROOM_RECORDING for the «not recorded» line: NO_SLOT / AUTO_FAILED set the room, ACTIVE (a
+ * recording started) clears it. A STOPPED does not: it is a late one of an older recording (the
+ * two states come only while nothing records the room).
+ */
+export function withNotRecorded(map: NotRecordedMap, r: RoomRecording, now: number): NotRecordedMap {
+  if (!r.roomId) return map;
+  if (r.state === RoomRecordingState.NO_SLOT || r.state === RoomRecordingState.AUTO_FAILED) {
+    return { ...map, [r.roomId]: { kind: r.state === RoomRecordingState.NO_SLOT ? 'noSlot' : 'failed', workspaceId: r.workspaceId, until: now + NOT_RECORDED_MS } };
+  }
+  if (r.state !== RoomRecordingState.ACTIVE || !(r.roomId in map)) return map;
+  const { [r.roomId]: _gone, ...rest } = map;
+  return rest;
+}
+
+/** The lines still due at `now` (the same map when none ended). */
+export function withoutExpired(map: NotRecordedMap, now: number): NotRecordedMap {
+  const entries = Object.entries(map).filter(([, n]) => n.until > now);
+  return entries.length === Object.keys(map).length ? map : Object.fromEntries(entries);
+}
+
+/** Drops rooms (deleted room, left workspace) from a map of per-room entries of a workspace. */
+export function withoutRooms<T extends { workspaceId: string }>(map: Readonly<Record<string, T>>, drop: (roomId: string, r: T) => boolean): Readonly<Record<string, T>> {
   const entries = Object.entries(map).filter(([id, r]) => !drop(id, r));
   return entries.length === Object.keys(map).length ? map : Object.fromEntries(entries);
 }
@@ -118,6 +158,10 @@ export function stopReasonKey(reason: string): MessageKey {
       return 'rec.stop.egress';
     case 'lost':
       return 'rec.stop.lost';
+    case 'autorecord_off':
+      return 'rec.stop.autoOff';
+    case 'alone':
+      return 'rec.stop.alone';
     default:
       return 'rec.stop.other';
   }
@@ -137,6 +181,13 @@ export function roomIconCardOf(m: Pick<Message, 'kind' | 'system'>): RoomIconCar
   if (m.kind !== MessageKind.SYSTEM) return null;
   const p = m.system?.payload;
   return p?.case === 'roomIcon' ? p.value : null;
+}
+
+/** The «autorecord did not start» line of a system message (ADR-0181 §2), if it is one. */
+export function autorecordSkippedCardOf(m: Pick<Message, 'kind' | 'system'>): AutorecordSkippedCard | null {
+  if (m.kind !== MessageKind.SYSTEM) return null;
+  const p = m.system?.payload;
+  return p?.case === 'autorecordSkipped' ? p.value : null;
 }
 
 /** The automation card of a system message (ADR-0060), if it is one. */
@@ -262,6 +313,7 @@ export function systemPreview(m: Pick<Message, 'kind' | 'system'> & { sticker?: 
     if (authorName) return t(icon.fileId ? 'room.iconChanged' : 'room.iconRemoved', { name: authorName });
     return t(icon.fileId ? 'room.iconPreview' : 'room.iconRemovedPreview');
   }
+  if (autorecordSkippedCardOf(m)) return t('rec.autoSkipped');
   // A contact shared with a bot (ADR-0100): «Контакт отправлен боту».
   if (contactSharedCardOf(m)) return t('contact.preview');
   // A DM call log line (ADR-0034): «Исходящий звонок · 5:12», «Пропущенный звонок»…

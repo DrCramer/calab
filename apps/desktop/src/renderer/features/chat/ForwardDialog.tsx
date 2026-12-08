@@ -9,7 +9,8 @@ import { api } from '../../lib/api/endpoints';
 import { log } from '../../lib/log';
 import { isSuspended } from '../../lib/moderation';
 import { can, roomPerms } from '../../lib/permissions';
-import { forwardMessage, reportForward } from '../../services/forward';
+import { forwardMany, forwardMessage, reportForward, reportForwardMany } from '../../services/forward';
+import { useChatSelect } from './chatSelect';
 import { useRooms } from '../../stores/rooms';
 import { useSession } from '../../stores/session';
 import { toast } from '../../stores/toasts';
@@ -45,6 +46,7 @@ function sharedRole(userId: string): WorkspaceRole | undefined {
 export function ForwardDialog({
   roomId,
   messageId,
+  messageIds,
   onClose,
   onSend,
   title,
@@ -53,6 +55,8 @@ export function ForwardDialog({
 }: {
   roomId: string;
   messageId: string;
+  /** Selection mode (CBF-199): several messages, oldest first; the dialog shows its progress. */
+  messageIds?: readonly string[];
   onClose: () => void;
   onSend?: (targets: readonly ForwardItem[], comment: string) => Promise<void>;
   title?: string;
@@ -71,7 +75,17 @@ export function ForwardDialog({
   const [selected, setSelected] = useState<ForwardItem[]>([]);
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState('');
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  // A long «Переслать N» keeps going when the dialog is closed (the toasts report it); a late
+  // onClose then must not close whatever dialog is open by that time.
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (q === null || noDms) return;
@@ -126,10 +140,20 @@ export function ForwardDialog({
       onClose();
       return;
     }
+    if (messageIds && messageIds.length > 1) {
+      const r = await forwardMany(roomId, messageIds, selected, (done, total) => setProgress({ done, total }));
+      setSending(false);
+      reportForwardMany(r);
+      // Everything went: the selection is spent; a partial failure keeps it for another try.
+      if (r.failed === 0 && useChatSelect.getState().roomId === roomId) useChatSelect.getState().clear();
+      if (mounted.current) onClose();
+      return;
+    }
     const r = await forwardMessage(roomId, messageId, selected);
     setSending(false);
     reportForward(r);
-    onClose();
+    if (messageIds && r.sent > 0 && useChatSelect.getState().roomId === roomId) useChatSelect.getState().clear();
+    if (mounted.current) onClose();
   };
 
   return (
@@ -142,6 +166,11 @@ export function ForwardDialog({
       fill
       footer={
         <>
+          {progress ? (
+            <span className="mr-auto self-center text-caption text-muted" role="status" data-testid="forward-progress">
+              {t('chat.fwd.progress', { done: progress.done, total: progress.total })}
+            </span>
+          ) : null}
           <Button variant="secondary" onClick={onClose}>
             {t('common.cancel')}
           </Button>

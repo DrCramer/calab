@@ -41,12 +41,17 @@ export type Dialog =
    * summary from its card message (messageId, '' = gone), the transcript.
    */
   | { kind: 'transcript'; roomId: string; recordingId: string; messageId: string; offsetMs: number; startedAt: number }
+  /**
+   * «Переговоры» (ADR-0181 §5.6): the recorded conversations of a room (`roomId`; none = every room
+   * of the workspace), opened at a conversation (and a remark of it: a search hit).
+   */
+  | { kind: 'conversations'; workspaceId: string; roomId?: string; conversationId?: string; remarkId?: string }
   /** ⌘K search; `query` pre-fills it (typed into the room header's search field). */
   | { kind: 'quick-switcher'; query?: string }
   /** «Новое сообщение»: pick a person to write to (ADR-0020). */
   | { kind: 'new-dm' }
   /** «Переслать…» (ADR-0033): pick people / rooms to copy the message `messageId` of `roomId` into. */
-  | { kind: 'forward'; roomId: string; messageId: string }
+  | { kind: 'forward'; roomId: string; messageId: string; /** Selection mode (CBF-199): all of them, oldest first. */ messageIds?: readonly string[] }
   /** «Пожаловаться» (ADR-0154): on a person, or on their message `messageId`; `workspaceId` '' = pick a shared one. */
   | { kind: 'report'; userId: string; workspaceId: string; messageId: string }
   /** «Отправить в чат…» of a wiki page (owner 14.10): the forward picker sends the page's address (+ a comment). */

@@ -1,6 +1,6 @@
-import { BoardFeature, TaskPriority, BoardStatusType } from '@calaba/protocol';
+import { BoardFeature, TaskPriority, BoardStatusType, TaskRelationKind } from '@calaba/protocol';
 import * as Dropdown from '../../components/radix/dropdown-menu';
-import { BadgeCheck, CalendarClock, CalendarPlus, Check, Diamond, Paperclip, SquareKanban, Tag, Triangle, UserRound } from 'lucide-react';
+import { BadgeCheck, CalendarClock, CalendarPlus, Check, Diamond, FolderKanban, Paperclip, SquareKanban, Tag, Triangle, UserRound } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PmNode } from '@calaba/wiki-doc/markdown';
 import { useShallow } from 'zustand/react/shallow';
@@ -12,7 +12,7 @@ import { isUploading, readyIds, roomLeft } from '../../lib/boards/pendingFiles';
 import { addAssignee, draftsOf, removeAssignee, type AssigneeDraft } from '../../lib/boards/assignees';
 import { MOD } from '../../components/ui';
 import { uploadFile } from '../../lib/api/endpoints';
-import { createTask, openTaskAnywhere } from '../../services/boards';
+import { createTask, openTaskAnywhere, setRelation, updateTask } from '../../services/boards';
 import { boardsApi } from '../../services/boardsApi';
 import { useBoards, workspaceBoards } from '../../stores/boards';
 import { menuBox, menuItem } from '../shell/menu';
@@ -22,7 +22,8 @@ import type { UploadedImage, WikiEditorApi } from '../wiki/editor';
 import { docImageIds, docToDescription } from './descriptionDoc';
 import { RichDescription } from './RichDescription';
 import { PendingFileList, usePendingFiles } from './CreateTaskAttachments';
-import { ApproverMenu, AssigneeMenu, DateMenu, EstimateMenu, LabelMenu, MemberAvatar, MilestoneMenu, PriorityMenu, StatusMenu, estimateLabel, useToday } from './menus';
+import { ApproverMenu, AssigneeMenu, DateMenu, EstimateMenu, LabelMenu, MemberAvatar, MilestoneMenu, PriorityMenu, ProjectMenu, StatusMenu, estimateLabel, useToday } from './menus';
+import { ProjectIcon } from './ProjectIcon';
 import { hasBit, sortedStatuses, CREATE_TASKS } from './model';
 import { Dot, PRIORITY_LABEL, PriorityIcon, StatusIcon, formatDue } from './visuals';
 
@@ -54,11 +55,15 @@ export function CreateTaskDialog(): ReactNode {
   if (!req) return null;
   return (
     <Dialog
-      key={`${req.boardId}:${req.statusId ?? ''}:${req.parentId ?? ''}:${req.fromMessage?.id ?? ''}`}
+      key={`${req.boardId}:${req.statusId ?? ''}:${req.priority ?? ''}:${req.parentId ?? ''}:${req.projectId ?? ''}:${req.fromMessage?.id ?? ''}:${req.markParentOf ?? ''}:${req.blockRelation?.otherId ?? ''}`}
       initialBoard={req.boardId}
       statusId={req.statusId}
+      initialPriority={req.priority}
       parentId={req.parentId}
+      initialProject={req.projectId}
       fromMessage={req.fromMessage}
+      markParentOf={req.markParentOf}
+      blockRelation={req.blockRelation}
     />
   );
 }
@@ -96,13 +101,23 @@ export function boardForMessage(workspaceId: string): string {
 function Dialog({
   initialBoard,
   statusId,
+  initialPriority,
   parentId,
+  initialProject,
   fromMessage,
+  markParentOf,
+  blockRelation,
 }: {
   initialBoard: string;
   statusId?: string | undefined;
+  /** The list group's «+» («Срочные», a priority group): the priority to start with. */
+  initialPriority?: TaskPriority | undefined;
   parentId?: string | undefined;
+  /** The project screen's «+»: the project to start in (ADR-0184 §B). */
+  initialProject?: string | undefined;
   fromMessage?: { id: string; text: string } | undefined;
+  markParentOf?: string | undefined;
+  blockRelation?: { otherId: string; direction: 'blocks' | 'blocked' } | undefined;
 }): ReactNode {
   const [boardId, setBoardId] = useState(initialBoard);
   const board = useBoards((s) => s.boards[boardId]);
@@ -114,13 +129,14 @@ function Dialog({
   const [descKey, setDescKey] = useState(0);
   const [inlineUploads, setInlineUploads] = useState(0);
   const [status, setStatus] = useState(statusId ?? def);
-  const [priority, setPriority] = useState<TaskPriority>(TaskPriority.NONE);
+  const [priority, setPriority] = useState<TaskPriority>(initialPriority ?? TaskPriority.NONE);
   const [assignees, setAssignees] = useState<AssigneeDraft[]>([]);
   const [labels, setLabels] = useState<string[]>([]);
   const [start, setStart] = useState('');
   const [due, setDue] = useState('');
   const [estimate, setEstimate] = useState(0);
   const [milestone, setMilestone] = useState('');
+  const [project, setProject] = useState(initialProject ?? '');
   // ADR-0049: optional approvers from the start and the quorum (0 = all).
   const [approvers, setApprovers] = useState<string[]>([]);
   const [required, setRequired] = useState(0);
@@ -160,6 +176,7 @@ function Dialog({
   const today = useToday();
   const st = board?.statuses.find((s) => s.id === status);
   const ms = board?.milestones.find((m) => m.id === milestone);
+  const pj = board?.projects.find((p) => p.id === project);
   const chosen = useMemo(() => (board?.labels ?? []).filter((l) => labels.includes(l.id)), [board?.labels, labels]);
   const boards = useBoards(
     useShallow((s) =>
@@ -181,6 +198,7 @@ function Dialog({
     setStatus(sortedStatuses(next).find((s) => s.isDefault)?.id ?? sortedStatuses(next)[0]?.id ?? '');
     setLabels([]);
     setMilestone('');
+    setProject('');
     files.clear();
     dropImages(desc.current);
     // Another estimate scale: a value outside it would be refused (422).
@@ -212,6 +230,8 @@ function Dialog({
       dueOn: on(BoardFeature.DUE_DATE) ? due : '',
       estimate: on(BoardFeature.ESTIMATE) ? estimate : 0,
       milestoneId: on(BoardFeature.MILESTONES) ? milestone : '',
+      // ADR-0175: a subtask without a pick takes its parent's project on the server.
+      ...(on(BoardFeature.PROJECTS) && project ? { projectId: project } : {}),
       approverIds: on(BoardFeature.APPROVALS) ? approvers : [],
       approvalRequired: on(BoardFeature.APPROVALS) ? clampRequired(required, approvers.length) : 0,
       attachmentIds: on(BoardFeature.ATTACHMENTS) ? [...new Set([...readyIds(files.items), ...(doc ? docImageIds(doc) : [])])] : [],
@@ -220,6 +240,13 @@ function Dialog({
     });
     setBusy(false);
     if (!made) return;
+    // «Создать связанную»: the made task takes its place in the relation right away —
+    // a failing link (feature off, limits) keeps the task, the toast already said it exists.
+    if (markParentOf && markParentOf !== made.id) void updateTask(markParentOf, { parentId: made.id });
+    if (blockRelation && blockRelation.otherId !== made.id) {
+      const [a, b] = blockRelation.direction === 'blocks' ? [made.id, blockRelation.otherId] : [blockRelation.otherId, made.id];
+      void setRelation(a, b, TaskRelationKind.BLOCKS, true);
+    }
     if (fromMessage) useBoardsUi.getState().setLastBoard(board.workspaceId, boardId);
     useToasts.getState().push('success', t('boards.created', { key: made.key }), {
       label: t('boards.open'),
@@ -494,6 +521,13 @@ function Dialog({
                 }}
               />
             </>
+          ) : null}
+          {board.projects.length && on(BoardFeature.PROJECTS) ? (
+            <ProjectMenu boardId={boardId} value={project} onPick={setProject}>
+              <button type="button" className={cx(chip, !pj && 'text-muted')} data-testid="create-task-project">
+                {pj ? <ProjectIcon status={pj.status} /> : <FolderKanban className="size-3.5" aria-hidden />} {pj ? pj.name : t('boards.f.project')}
+              </button>
+            </ProjectMenu>
           ) : null}
           {board.milestones.length && on(BoardFeature.MILESTONES) ? (
             <MilestoneMenu boardId={boardId} value={milestone} onPick={setMilestone}>

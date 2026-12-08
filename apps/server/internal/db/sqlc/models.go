@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AccountSecurityEvent struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	Kind      string
+	SessionID *uuid.UUID
+	Ip        string
+	UserAgent string
+	CreatedAt time.Time
+}
+
 type Achievement struct {
 	ID             uuid.UUID
 	Title          string
@@ -401,6 +411,7 @@ type Board struct {
 	ApprovalGateOff            bool
 	HumansOnly                 bool
 	PlanRequired               bool
+	RelationTitles             bool
 }
 
 type BoardCategory struct {
@@ -408,6 +419,24 @@ type BoardCategory struct {
 	WorkspaceID uuid.UUID
 	Name        string
 	Position    int32
+	CreatedAt   time.Time
+}
+
+type BoardFavorite struct {
+	UserID    uuid.UUID
+	BoardID   uuid.UUID
+	CreatedAt time.Time
+	Position  int32
+	FolderID  *uuid.UUID
+}
+
+type BoardFavoriteFolder struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+	Name        string
+	Position    int32
+	TopLevel    bool
 	CreatedAt   time.Time
 }
 
@@ -458,6 +487,12 @@ type BoardGit struct {
 	BacklinkError string
 }
 
+type BoardHidden struct {
+	UserID    uuid.UUID
+	BoardID   uuid.UUID
+	CreatedAt time.Time
+}
+
 type BoardLabel struct {
 	ID       uuid.UUID
 	BoardID  uuid.UUID
@@ -480,6 +515,37 @@ type BoardPermission struct {
 	TargetID   string
 	Allow      int64
 	Deny       int64
+}
+
+type BoardPlacement struct {
+	UserID     uuid.UUID
+	BoardID    uuid.UUID
+	CategoryID *uuid.UUID
+	FolderID   *uuid.UUID
+	Position   int32
+	CreatedAt  time.Time
+}
+
+type BoardProject struct {
+	ID          uuid.UUID
+	BoardID     uuid.UUID
+	Name        string
+	Description string
+	Status      string
+	LeadID      *uuid.UUID
+	StartOn     pgtype.Date
+	TargetOn    pgtype.Date
+	Position    int32
+	CreatedBy   *uuid.UUID
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type BoardProjectFavorite struct {
+	UserID    uuid.UUID
+	ProjectID uuid.UUID
+	Position  int32
+	CreatedAt time.Time
 }
 
 type BoardRelease struct {
@@ -597,6 +663,7 @@ type Bot struct {
 	RevokedAt           *time.Time
 	ActsAsOwner         bool
 	ActsAsOwnerSince    *time.Time
+	OwnerConversations  bool
 }
 
 type BotBlock struct {
@@ -625,10 +692,11 @@ type BotContactShare struct {
 }
 
 type BotDelegation struct {
-	WorkspaceID uuid.UUID
-	BotID       uuid.UUID
-	UserID      uuid.UUID
-	Since       time.Time
+	WorkspaceID   uuid.UUID
+	BotID         uuid.UUID
+	UserID        uuid.UUID
+	Since         time.Time
+	Conversations bool
 }
 
 type BotDelegationDecline struct {
@@ -746,6 +814,12 @@ type CanvasItem struct {
 	Emoji       string
 }
 
+type CanvasItemFile struct {
+	ItemID    uuid.UUID
+	FileID    uuid.UUID
+	CreatedAt time.Time
+}
+
 type CanvasItemHead struct {
 	ID          uuid.UUID
 	WorkspaceID uuid.UUID
@@ -808,6 +882,84 @@ type CanvasVersion struct {
 	Authors   []uuid.UUID
 	CreatedAt time.Time
 	StateHash []byte
+}
+
+type CrrAgent struct {
+	AgentID  string
+	LastSeen time.Time
+	Rooms    int32
+	Capacity int32
+	NoAudio  bool
+}
+
+type CrrConversation struct {
+	ID             uuid.UUID
+	WorkspaceID    uuid.UUID
+	RoomID         uuid.UUID
+	StartedAt      time.Time
+	EndedAt        *time.Time
+	LastSpeechAt   time.Time
+	SpeechMs       int64
+	ParticipantIds []uuid.UUID
+	HasExternal    bool
+	Status         string
+	Summary        *string
+	SummaryModel   *string
+	TranscriptText *string
+	AudioDeletedAt *time.Time
+	DeletedAt      *time.Time
+	DeletedBy      *uuid.UUID
+	CreatedAt      time.Time
+	Attempts       int16
+	NextAt         *time.Time
+}
+
+type CrrPhrase struct {
+	ID             uuid.UUID
+	ConversationID uuid.UUID
+	WorkspaceID    uuid.UUID
+	RoomID         uuid.UUID
+	AuthorUserID   *uuid.UUID
+	AuthorKind     string
+	SipLabel       *string
+	TrackSid       string
+	StartedAt      time.Time
+	DurationMs     int32
+	BlobKey        *string
+	Bytes          int32
+	AsrStatus      string
+	AsrSuspect     bool
+	AsrAttempts    int16
+	AsrNextAt      time.Time
+	AsrLeaseUntil  *time.Time
+	Text           *string
+	AsrModel       *string
+	CreatedAt      time.Time
+}
+
+type CrrPresence struct {
+	ConversationID uuid.UUID
+	UserID         uuid.UUID
+	JoinedAt       time.Time
+	LeftAt         *time.Time
+}
+
+type CrrRoomLease struct {
+	RoomID     uuid.UUID
+	AgentID    *string
+	Generation int64
+	LeaseUntil *time.Time
+	OffAt      *time.Time
+	UpdatedAt  time.Time
+	Audio      bool
+	AudioFrom  int64
+}
+
+type Department struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	Name        string
+	CreatedAt   time.Time
 }
 
 type DirectoryObject struct {
@@ -1435,6 +1587,10 @@ type PushDevice struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	ExpiresAt            time.Time
+	WebP256dh            []byte
+	WebAuth              []byte
+	UserAgent            *string
+	LastSuccessAt        *time.Time
 }
 
 type PushIntent struct {
@@ -1475,31 +1631,33 @@ type ReadState struct {
 }
 
 type Room struct {
-	ID                uuid.UUID
-	WorkspaceID       *uuid.UUID
-	Type              string
-	Name              string
-	Topic             string
-	Position          int32
-	IsPrivate         bool
-	AudioBitrateKbps  *int32
-	MaxStreamPreset   *string
-	MaxStreams        *int32
-	CreatedAt         time.Time
-	ArchivedAt        *time.Time
-	CategoryID        *uuid.UUID
-	UserLimit         int32
-	VoiceStatus       *string
-	CameraLimit       *int32
-	DmKey             *string
-	AllowRecording    bool
-	Restricted        bool
-	Emoji             string
-	GuestApproval     bool
-	ExpiresAt         *time.Time
-	CreatedBy         *uuid.UUID
-	IconFileID        *uuid.UUID
-	JoinLeaveSoundMax *int32
+	ID                  uuid.UUID
+	WorkspaceID         *uuid.UUID
+	Type                string
+	Name                string
+	Topic               string
+	Position            int32
+	IsPrivate           bool
+	AudioBitrateKbps    *int32
+	MaxStreamPreset     *string
+	MaxStreams          *int32
+	CreatedAt           time.Time
+	ArchivedAt          *time.Time
+	CategoryID          *uuid.UUID
+	UserLimit           int32
+	VoiceStatus         *string
+	CameraLimit         *int32
+	DmKey               *string
+	AllowRecording      bool
+	Restricted          bool
+	Emoji               string
+	GuestApproval       bool
+	ExpiresAt           *time.Time
+	CreatedBy           *uuid.UUID
+	IconFileID          *uuid.UUID
+	JoinLeaveSoundMax   *int32
+	ContinuousRecording *bool
+	MeetingAutorecord   *bool
 }
 
 type RoomAdmission struct {
@@ -1593,6 +1751,20 @@ type RoomRecording struct {
 	TranscriptText  *string
 	FileStartedAt   *time.Time
 	SpeakersJson    []byte
+	Auto            bool
+	SpeechCoveredMs int32
+	SpeechSource    string
+}
+
+type RoomRecordingPolicyLog struct {
+	ID          uuid.UUID
+	WorkspaceID uuid.UUID
+	RoomID      *uuid.UUID
+	ActorID     *uuid.UUID
+	Kind        string
+	Before      []byte
+	After       []byte
+	At          time.Time
 }
 
 type RoomRecordingSpeech struct {
@@ -1601,6 +1773,22 @@ type RoomRecordingSpeech struct {
 	StartMs     int32
 	EndMs       int32
 	ReportedAt  time.Time
+}
+
+type RoomRecordingTrackBatch struct {
+	RecordingID uuid.UUID
+	BatchID     uuid.UUID
+	CoveredMs   int32
+}
+
+type RoomRecordingTrackSpeech struct {
+	RecordingID uuid.UUID
+	Identity    string
+	Kind        string
+	UserID      *uuid.UUID
+	SipCallID   *uuid.UUID
+	StartMs     int32
+	EndMs       int32
 }
 
 type Session struct {
@@ -1628,6 +1816,8 @@ type Session struct {
 	AuthorityVersion        int64
 	Scope                   *string
 	McpClientID             *string
+	SecondFactorAt          *time.Time
+	McpConversations        bool
 }
 
 type SessionWorkspaceAssurance struct {
@@ -1915,6 +2105,7 @@ type Task struct {
 	ArchivedAt       *time.Time
 	ApprovalRequired int16
 	TaskMilestoneID  *uuid.UUID
+	ProjectID        *uuid.UUID
 }
 
 type TaskActivity struct {
@@ -2077,6 +2268,7 @@ type TaskSubscriber struct {
 	NotifiedAt *time.Time
 	SeenAt     *time.Time
 	Watcher    bool
+	OpenedAt   *time.Time
 }
 
 type User struct {
@@ -2120,6 +2312,9 @@ type User struct {
 	VoiceMuted                     bool
 	VoiceDeafened                  bool
 	VoiceMuteAt                    *time.Time
+	BoardSidebarHidden             []string
+	BoardSidebarCounted            []string
+	BoardSidebarOrder              []string
 }
 
 type UserAttribution struct {
@@ -2147,6 +2342,12 @@ type UserNote struct {
 	UpdatedAt time.Time
 }
 
+type UserRecoveryCode struct {
+	UserID   uuid.UUID
+	CodeHash []byte
+	UsedAt   *time.Time
+}
+
 type UserReport struct {
 	ID           uuid.UUID
 	WorkspaceID  uuid.UUID
@@ -2167,6 +2368,14 @@ type UserStickerPack struct {
 	PackID   uuid.UUID
 	Position int32
 	AddedAt  time.Time
+}
+
+type UserTwoFactor struct {
+	UserID       uuid.UUID
+	SecretSealed []byte
+	ConfirmedAt  *time.Time
+	LastStep     int64
+	CreatedAt    time.Time
 }
 
 type WikiActivity struct {
@@ -2214,6 +2423,7 @@ type WikiPage struct {
 	TrashedAt   *time.Time
 	TrashedBy   *uuid.UUID
 	TrashedRoot bool
+	Markdown    *string
 }
 
 type WikiPageFile struct {
@@ -2306,6 +2516,12 @@ type Workspace struct {
 	UploadBurst              *int32
 	UploadPerHour            *int32
 	MaxFileMb                *int32
+	RequireTwoFactor         bool
+	CrrEnabled               bool
+	CrrDefaultNewRooms       bool
+	CrrAudioKeepDays         int32
+	CrrTextKeepDays          *int32
+	MeetingAutorecord        bool
 }
 
 type WorkspaceAdminLog struct {
@@ -2540,6 +2756,7 @@ type WorkspaceMember struct {
 	LastActiveAt     *time.Time
 	SipExtension     string
 	SipSeenAt        time.Time
+	DepartmentID     *uuid.UUID
 }
 
 type WorkspaceNotificationSetting struct {

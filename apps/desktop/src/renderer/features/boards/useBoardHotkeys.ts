@@ -1,7 +1,7 @@
 import { BoardFeature } from '@calaba/protocol';
 import { useEffect } from 'react';
 import { featureOn } from '../../lib/boards/features';
-import { archiveTask, copyTaskKey, copyTaskLink, moveTask } from '../../services/boards';
+import { archiveTask, closeProjectScreen, copyTaskKey, copyTaskLink, moveTask } from '../../services/boards';
 import { IS_MAC } from '../../services/hotkeys';
 import { replaceNextNav } from '../../services/navHistory';
 import { taskPermsOf, useBoards } from '../../stores/boards';
@@ -19,19 +19,60 @@ function typing(el: Element | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable;
 }
 
+/**
+ * The DOM part of «a layer is open» (a root to query, pure for tests): a menu, popover or dialog
+ * is open and its own keys win. An open tooltip is not a layer — its popper wrapper holds the
+ * `.tip` content (ui.tsx) as a direct child, and S under the «время в статусе» tip must keep
+ * opening the status menu (CBF-252); real menus and popovers block as before.
+ */
+export function domLayerOpen(root: ParentNode): boolean {
+  return !!root.querySelector('[role=menu], [role=dialog], [data-radix-popper-content-wrapper]:not(:has(> .tip))');
+}
+
 /** A menu, popover or dialog has the focus / is open: its own keys win. */
 function layerOpen(): boolean {
   if (useUi.getState().dialog) return true;
   const b = useBoardsUi.getState();
   if (b.createFor || b.settingsFor || b.helpOpen) return true;
-  return !!document.querySelector('[role=menu], [role=dialog], [data-radix-popper-content-wrapper]');
+  return domLayerOpen(document);
+}
+
+// The pointer's last position (no state, no re-render): with no keyboard focus the keys act on
+// the card under it — hover a row / card, press S, its status menu opens (CBF-252).
+const pointer = { x: -1, y: -1 };
+let pointerTracked = false;
+function trackPointer(): void {
+  if (pointerTracked) return;
+  pointerTracked = true;
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+    },
+    { passive: true },
+  );
+}
+
+/** The task the element belongs to: the hovered list row (`data-task`) or kanban card (`data-card`), null over the rest. */
+export function hoverTaskId(el: Element | null | undefined): string | null {
+  const n = el?.closest<HTMLElement>('[data-task], [data-card]');
+  return n?.dataset.task ?? n?.dataset.card ?? null;
 }
 
 /** The board as the screen shows it: columns of card ids (kanban) or one column of rows (list). */
 function layout(): string[][] {
   const cols = [...document.querySelectorAll<HTMLElement>('[data-testid=kanban] [data-column]')];
   if (cols.length) return cols.map((c) => [...c.querySelectorAll<HTMLElement>('[data-card]')].map((n) => n.dataset.card ?? ''));
-  const rows = [...document.querySelectorAll<HTMLElement>('[data-testid=list-view] [data-task], [data-testid=my-tasks-view] [data-task]')].map((n) => n.dataset.task ?? '');
+  const nodes = [...document.querySelectorAll<HTMLElement>('[data-testid=list-view] [data-task], [data-testid=my-tasks-view] [data-task]')];
+  // A list context parent (CBF-228) is a stop only where its task has no real row, once (ListView navIds).
+  const real = new Set(nodes.filter((n) => n.dataset.context === undefined).map((n) => n.dataset.task ?? ''));
+  const seen = new Set<string>();
+  for (const n of nodes) {
+    const id = n.dataset.task ?? '';
+    if (n.dataset.context === undefined || !real.has(id)) seen.add(id);
+  }
+  const rows = [...seen];
   return rows.length ? [rows] : [];
 }
 
@@ -45,10 +86,10 @@ function position(grid: string[][], id: string | null): [number, number] | null 
 }
 
 function reveal(id: string): void {
-  document.querySelector(`[data-card="${id}"], [data-task="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  (document.querySelector(`[data-card="${id}"], [data-task="${id}"]:not([data-context])`) ?? document.querySelector(`[data-task="${id}"]`))?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-const VIEWS: ViewKind[] = ['kanban', 'list', 'timeline'];
+const VIEWS: ViewKind[] = ['kanban', 'list', 'timeline']; // V cycles the task views; «Проекты» has its own key (4)
 
 const MENU_FEATURE: Partial<Record<string, BoardFeature>> = {
   priority: BoardFeature.PRIORITY,
@@ -65,6 +106,7 @@ const MENU_FEATURE: Partial<Record<string, BoardFeature>> = {
  */
 export function useBoardHotkeys(workspaceId: string, boardId: string): void {
   useEffect(() => {
+    trackPointer();
     const onKey = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing) return;
       const h = hotkeyOf(e, IS_MAC);
@@ -90,7 +132,9 @@ export function useBoardHotkeys(workspaceId: string, boardId: string): void {
       if (inField || layerOpen()) return;
       const s = useBoards.getState();
       const board = boardId !== MY_TASKS ? s.boards[boardId] : undefined;
-      const target = view ? ui.taskId : (ui.focused ?? ui.taskId);
+      // The action's task: the open task (the view is what the keys act on), else the keyboard
+      // focus, else the hovered row / card under the pointer's last position (CBF-252).
+      const target = view ? ui.taskId : (ui.focused ?? hoverTaskId(document.elementFromPoint(pointer.x, pointer.y)) ?? ui.taskId);
       const task = target ? s.tasks[target] : undefined;
       const me = myUserId();
       // Per-task bits (ADR-0059): a scoped viewer holds them on his own cards only.
@@ -120,8 +164,12 @@ export function useBoardHotkeys(workspaceId: string, boardId: string): void {
           case 'viewKanban':
           case 'viewList':
           case 'viewTimeline':
+          case 'viewProjects':
             if (!board || (id === 'viewTimeline' && !featureOn(board.disabledFeatures, BoardFeature.TIMELINE))) return false;
-            ui.setPrefs(boardId, { kind: id === 'viewKanban' ? 'kanban' : id === 'viewList' ? 'list' : 'timeline' });
+            if (id === 'viewProjects' && !featureOn(board.disabledFeatures, BoardFeature.PROJECTS)) return false;
+            // The «Проекты» page replaces the project screen too (CBF-263): its fixed condition goes.
+            if (id === 'viewProjects' && ui.projectOf[workspaceId]) closeProjectScreen(workspaceId, boardId);
+            ui.setPrefs(boardId, { kind: id === 'viewKanban' ? 'kanban' : id === 'viewList' ? 'list' : id === 'viewTimeline' ? 'timeline' : 'projects' });
             return true;
           case 'up':
           case 'down':
@@ -178,6 +226,21 @@ export function useBoardHotkeys(workspaceId: string, boardId: string): void {
             if (!task) return false;
             ui.openTask(task.id);
             window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('[data-testid=task-title]')?.focus(), 50);
+            return true;
+          case 'newSubtask':
+            // ⌘⇧O: «Создать связанную → Подзадачу» on the focused task.
+            if (!task || !mayEditTask(task, perms, me) || !hasBit(perms, CREATE_TASKS)) return false;
+            if (!featureOn(useBoards.getState().boards[task.boardId]?.disabledFeatures, BoardFeature.SUBTASKS)) return false;
+            if (scoped || task.parentId) return false; // one subtask level (ADR-0042)
+            ui.openCreate({ boardId: task.boardId, parentId: task.id });
+            return true;
+          case 'markSub':
+            // ⌘⇧P: «Отметить как → Подзадача от…» — the picker on the card, or in the open task.
+            if (!task || !mayEditTask(task, perms, me)) return false;
+            if (!featureOn(useBoards.getState().boards[task.boardId]?.disabledFeatures, BoardFeature.SUBTASKS)) return false;
+            if (task.subtaskCount) return false; // a task with subtasks becomes no one's subtask
+            ui.openMenu(task.id, 'markSub');
+            reveal(task.id);
             return true;
           case 'status':
           case 'assignee':

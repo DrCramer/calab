@@ -5,6 +5,7 @@ import { MediaImg } from '../../components/MediaImg';
 import { Tip, cx } from '../../components/ui';
 import { t } from '../../i18n';
 import { isSafeHref } from '../../lib/markdown/parse';
+import { leaveToBrowser } from '../../lib/newTab';
 import { openContentLink } from '../../services/contentLink';
 import { peekUnfurl, unfurl } from '../../services/chat';
 import { ownBoardLink } from '../../lib/ownBoardLink';
@@ -56,7 +57,7 @@ function PreviewImage({ path }: { path: string }): ReactNode {
  * site name, the title as a link, description, image. Whoever may hide it (the author or
  * MANAGE_MESSAGES) gets «×» on hover / keyboard focus.
  */
-export function LinkPreview({ url, onHide }: { url: string; onHide?: (() => void) | undefined }): ReactNode {
+export function LinkPreview({ url, onHide, cardsOnly }: { url: string; onHide?: (() => void) | undefined; cardsOnly?: boolean | undefined }): ReactNode {
   // undefined while loading; null = nothing to show (the server had no preview, or no access).
   // An answer already in is drawn on the first render: a remounted row keeps its height (#313).
   const [got, setGot] = useState<{ url: string; card: UnfurlResponse | null } | null>(null);
@@ -74,6 +75,8 @@ export function LinkPreview({ url, onHide }: { url: string; onHide?: (() => void
   if (card === undefined) return null;
   // Our own /t/ and /b/ links (ADR-0042): the task / board card, opened in the app.
   if (card?.task || card?.board) return <TaskLinkCard res={card} href={url} />;
+  // Task comments (CBF-238): only our task / board card; a web page's OpenGraph card is not drawn.
+  if (cardsOnly && !ownBoardLink(url, useSession.getState().serverUrl)) return null;
   // One the viewer cannot open (a private board, addendum 2026-10-14): no title, no preview — just say so.
   const own = ownBoardLink(url, useSession.getState().serverUrl);
   if (own) {
@@ -90,6 +93,7 @@ export function LinkPreview({ url, onHide }: { url: string; onHide?: (() => void
   const site = card.siteName || hostOf(href);
   // Same path as links in message text: our in-app routes open in the app, other safe links in the browser.
   const open = (e: MouseEvent): void => {
+    if (leaveToBrowser(e)) return;
     e.preventDefault();
     if (isSafeHref(href)) openContentLink(href);
   };

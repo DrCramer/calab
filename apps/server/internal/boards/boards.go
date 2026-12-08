@@ -110,6 +110,10 @@ func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler)
 	h("DELETE /api/boards/{id}", s.deleteBoard)
 	h("POST /api/boards/{id}/restore", s.restoreBoard)
 	h("PUT /api/boards/{id}/position", s.setBoardPosition)
+	h("PUT /api/boards/{id}/favorite", s.setFavorite(true))
+	h("DELETE /api/boards/{id}/favorite", s.setFavorite(false))
+	h("PUT /api/boards/{id}/hidden", s.setHidden(true))
+	h("DELETE /api/boards/{id}/hidden", s.setHidden(false))
 	h("GET /api/boards/{id}/permissions", s.getPermissions)
 	h("PUT /api/boards/{id}/permissions", s.setPermissions)
 	h("POST /api/boards/{id}/take-over", s.takeOver)
@@ -122,6 +126,12 @@ func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler)
 	h("POST /api/boards/{id}/milestones", s.createMilestone)
 	h("PATCH /api/boards/{id}/milestones/{sid}", s.updateMilestone)
 	h("DELETE /api/boards/{id}/milestones/{sid}", s.deleteMilestone)
+	h("GET /api/boards/{id}/projects", s.listProjects)
+	h("POST /api/boards/{id}/projects", s.createProject)
+	h("PATCH /api/boards/{id}/projects/{sid}", s.updateProject)
+	h("DELETE /api/boards/{id}/projects/{sid}", s.deleteProject)
+	h("PUT /api/boards/{id}/projects/{sid}/favorite", s.setProjectFavorite(true))     // ADR-0184
+	h("DELETE /api/boards/{id}/projects/{sid}/favorite", s.setProjectFavorite(false)) // ADR-0184
 	h("GET /api/boards/{id}/views", s.listViews)
 	h("POST /api/boards/{id}/views", s.createView)
 	h("PATCH /api/boards/{id}/views/{sid}", s.updateView)
@@ -135,6 +145,7 @@ func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler)
 	h("PATCH /api/tasks/{id}", s.updateTask)
 	h("POST /api/tasks/{id}/archive", func(w http.ResponseWriter, r *http.Request) error { return s.setArchived(w, r, true) })
 	h("POST /api/tasks/{id}/restore", func(w http.ResponseWriter, r *http.Request) error { return s.setArchived(w, r, false) })
+	h("POST /api/tasks/{id}/convert-to-project", s.convertToProject) // ADR-0175
 	h("PUT /api/tasks/{id}/assignees", s.setAssignees)
 	h("PUT /api/tasks/{id}/approvers", s.setApprovers)
 	h("POST /api/tasks/{id}/approval", s.vote)
@@ -146,9 +157,11 @@ func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler)
 	h("PUT /api/tasks/{id}/subscription", s.setSubscription)
 	h("PUT /api/tasks/{id}/read", s.markRead)
 	h("GET /api/tasks/{id}/activity", s.taskActivity)
+	h("GET /api/tasks/{id}/status-spans", s.taskStatusSpans)
 	h("GET /api/t/{key}", s.lookup)
 	h("GET /api/me/tasks", s.myTasks)
 	h("GET /api/me/task-notices", s.listNotices)
+	h("POST /api/me/inbox/read", s.readInbox)
 	h("GET /api/workspaces/{id}/tasks/search", s.search)
 	h("GET /api/workspaces/{id}/recent-tasks", s.listRecentTasks)
 	h("GET /api/workspaces/{id}/task-searches", s.listSavedSearches)
@@ -160,6 +173,12 @@ func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler)
 	h("PATCH /api/board-categories/{id}", s.updateCategory)
 	h("DELETE /api/board-categories/{id}", s.deleteCategory)
 	h("PUT /api/workspaces/{id}/boards/order", s.setOrder)
+	h("PUT /api/workspaces/{id}/boards/favorites", s.setFavorites) // ADR-0180
+	h("POST /api/workspaces/{id}/boards/favorite-folders", s.createFavoriteFolder)
+	h("PATCH /api/workspaces/{id}/boards/favorite-folders/{fid}", s.updateFavoriteFolder)
+	h("DELETE /api/workspaces/{id}/boards/favorite-folders/{fid}", s.deleteFavoriteFolder)
+	h("PUT /api/workspaces/{id}/boards/placements", s.setPlacements)
+	h("PUT /api/workspaces/{id}/boards/project-favorites", s.setProjectFavorites) // ADR-0184
 	h("POST /api/tasks/{id}/checklists", s.createChecklist)
 	h("PATCH /api/checklists/{id}", s.updateChecklist)
 	h("DELETE /api/checklists/{id}", s.deleteChecklist)
@@ -281,4 +300,20 @@ func member(r *http.Request, wsID uuid.UUID) (perm.Member, error) {
 		return m, httpx.Forbidden("boards are not available for guests")
 	}
 	return m, nil
+}
+
+// checkTaskRoom refuses adding add live tasks to a board of workspace ws that holds n of them
+// (ADR-0042 §6): 409 CONFLICT, reason BOARD_TASK_LIMIT, with used / limit; the limit is the
+// workspace plan's board_tasks (CBF-270), so the message names no number. Call it after
+// GetBoardForUpdate, which serializes the board's writers.
+func (s *Service) checkTaskRoom(ctx context.Context, ws uuid.UUID, n int32, add int) error {
+	limit, err := s.plans.BoardTaskLimit(ctx, ws)
+	if err != nil {
+		return err
+	}
+	if int64(n)+int64(add) > int64(limit) {
+		return httpx.Conflict("the board has reached its live task limit; archive finished tasks").
+			WithDetails(ReasonBoardTaskLimit, uint64(max(n, 0)), uint64(limit))
+	}
+	return nil
 }

@@ -9,6 +9,7 @@ import "calaba/v1/boards.proto";
 import "calaba/v1/bot.proto";
 import "calaba/v1/call.proto";
 import "calaba/v1/canvas.proto";
+import "calaba/v1/conversation.proto";
 import "calaba/v1/disk.proto";
 import "calaba/v1/event.proto";
 import "calaba/v1/invite.proto";
@@ -370,6 +371,23 @@ message DispatchEvent {
     // The caller dismissed inbox items on another device (CBF-155, ADR-0163): their user
     // channel only, personal like notes.
     InboxDismiss inbox_dismiss = 123;
+    // The workspace's departments changed (ADR-0174): the whole list; to every member.
+    WorkspaceDepartmentsUpdate workspace_departments_update = 124;
+    // The caller read tasks of the inbox on another device (ADR-0176): their user channel only.
+    InboxRead inbox_read = 125;
+    // The caller starred or unstarred a board (CBF-242): their user channel only.
+    BoardFavoriteUpdate board_favorite_update = 126;
+    // The caller hid a board from their sidebar or showed it again (ADR-0180): their user
+    // channel only.
+    BoardHiddenUpdate board_hidden_update = 127;
+    // Where the caller put boards in their own column (ADR-0180): their user channel only.
+    BoardPlacementUpdate board_placement_update = 128;
+    // A conversation of continuous recording changed (ADR-0181 §11): to those who may see it
+    // (RoomConversation).
+    RoomConversation room_conversation = 129;
+    // ADR-0184: my pinned board projects of a workspace changed (the whole list, my order) —
+    // the recipient's user channel only.
+    BoardProjectFavoriteUpdate board_project_favorite_update = 130;
   }
 }
 
@@ -510,6 +528,19 @@ message WorkspaceSnapshot {
   // The recipient's missed phone calls since they last looked at «Recent» (ADR-0137 §1; ≤ 999;
   // 0 for guests, bots and workspaces without telephony). Changes come as SIP_MISSED_CHANGED.
   uint32 sip_missed = 22;
+  // The workspace's departments (ADR-0174), by name; members[].department_id refer to them.
+  // Changes come as WORKSPACE_DEPARTMENTS_UPDATE.
+  repeated Department departments = 23;
+  // The recipient's own folders in «Избранное» of the boards sidebar (ADR-0180), by position;
+  // empty for guests and bots. Changes come as BOARD_FAVORITE_UPDATE with a layout.
+  repeated BoardFavoriteFolder board_favorite_folders = 24;
+  // The recipient's own pinned board projects (ADR-0184), their own order; only projects of
+  // boards they see, empty for guests and bots. Changes come as BOARD_PROJECT_FAVORITE_UPDATE.
+  repeated BoardProjectFavorite board_project_favorites = 26;
+  // Continuous room recording (ADR-0181) can run in this workspace: the deployment allows it
+  // (CRR_ENABLED, CRR_WORKSPACES) and the plan includes it (Business). Clients show the recording
+  // settings and the «Переговоры» section only then, instead of learning it from a 409.
+  bool crr_available = 25;
 }
 
 message Ready {
@@ -786,6 +817,13 @@ message BadgeCreate {
 
 message BadgeUpdate {
   Badge badge = 1;
+}
+
+// The departments of a workspace after a change (ADR-0174), the whole list by name; members that
+// lost a deleted department got WORKSPACE_MEMBER_UPDATE without it just before.
+message WorkspaceDepartmentsUpdate {
+  string workspace_id = 1;
+  repeated Department departments = 2;
 }
 
 // The badge is gone; its members got WORKSPACE_MEMBER_UPDATE without it just before.

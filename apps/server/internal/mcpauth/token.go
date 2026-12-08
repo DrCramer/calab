@@ -122,6 +122,13 @@ func (s *Service) exchange(r *http.Request, c auth.Client) (*v1.AuthTokens, erro
 		if req.BoundSession == nil {
 			return errGrant
 		}
+		// A revocation of the account's sessions in flight (two-factor confirmed in another
+		// session, ADR-0178 §4; a password change) holds the users row: wait for it here, before
+		// the liveness check, or the new MCP session would be committed after a revocation
+		// that could not see it.
+		if _, err := q.LockIdentityUserShared(ctx, *req.UserID); err != nil {
+			return err
+		}
 		if live, err := q.IsSessionLive(ctx, *req.BoundSession); err != nil {
 			return err
 		} else if !live {
@@ -135,7 +142,7 @@ func (s *Service) exchange(r *http.Request, c auth.Client) (*v1.AuthTokens, erro
 		if err != nil {
 			return err
 		}
-		t, sid, rep, err := s.c.Auth.MCPSessionTokens(ctx, q, *req.UserID, cl.ID, cl.Name, c)
+		t, sid, rep, err := s.c.Auth.MCPSessionTokens(ctx, q, *req.UserID, *req.BoundSession, cl.ID, cl.Name, c)
 		if err != nil {
 			return err
 		}

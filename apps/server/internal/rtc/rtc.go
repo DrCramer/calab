@@ -20,6 +20,7 @@ import (
 	v1 "github.com/calaba/calaba/server/gen/calaba/v1"
 	"github.com/calaba/calaba/server/internal/auth"
 	"github.com/calaba/calaba/server/internal/billing"
+	"github.com/calaba/calaba/server/internal/crr"
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/db/sqlc"
 	"github.com/calaba/calaba/server/internal/events"
@@ -59,6 +60,8 @@ type Service struct {
 	lk     LiveKit
 	voice  voice.Store
 	events events.Publisher
+	// CRR: the recording rule's switches for Room.recording_mode in ROOM_UPDATE (ADR-0181 §10); nil = none.
+	CRR *crr.Policy
 	// Revoked reports revoked auth sessions (set by the app); joins of revoked devices are kicked.
 	Revoked func(ctx context.Context, sessionID uuid.UUID) (bool, error)
 	// IdentityAccess verifies the exact device principal and target at the DB source.
@@ -79,6 +82,13 @@ type Service struct {
 	// OnEgress receives egress webhook events (meeting recording, ADR-0025); an error makes
 	// LiveKit redeliver the event.
 	OnEgress func(ctx context.Context, event string, info *EgressInfo) error
+	// OnVoiceChange observes every changed voice state of a workspace user (not DM calls),
+	// after VOICE_STATE_UPDATE: continuous recording keeps who heard what (ADR-0181 §6.4).
+	OnVoiceChange func(ctx context.Context, wsID uuid.UUID, c voice.Change)
+	// OnPersonJoined is told that a person's device was admitted into the call of a workspace
+	// room (participant_joined; not a DM): the meeting autorecord counts people (ADR-0181 §2).
+	// It must not block. nil = nobody.
+	OnPersonJoined func(ctx context.Context, room uuid.UUID)
 	// Calls gates the voice session of a DM (one-to-one calls, ADR-0034, dm.go); nil = no
 	// calls: a DM cannot be joined.
 	Calls CallGate
@@ -288,8 +298,10 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	grant := s.grant(r.Context(), room.WorkspaceID, id.UserID, acc.Bits, slot)
+	grant.Bot = id.IsBot
 	tok, err := JoinToken(s.cfg.APIKey, s.cfg.Secret, name, identity,
-		s.displayName(r.Context(), room.WorkspaceID, id.UserID), s.grant(r.Context(), room.WorkspaceID, id.UserID, acc.Bits, slot), TokenTTL)
+		s.displayName(r.Context(), room.WorkspaceID, id.UserID), grant, TokenTTL)
 	if err != nil {
 		return err
 	}
@@ -518,6 +530,9 @@ func (s *Service) publishVoice(ctx context.Context, wsID uuid.UUID, c voice.Chan
 	if !c.Changed() {
 		return
 	}
+	if s.OnVoiceChange != nil {
+		defer s.OnVoiceChange(context.WithoutCancel(ctx), wsID, c)
+	}
 	// The user's CURRENT state is read and published under the workspace voice lock. Each
 	// change used to publish its own snapshot after unlocking, so of two concurrent changes
 	// of one user (a webhook and a REST call, two API instances) the older snapshot could be
@@ -570,7 +585,7 @@ func (s *Service) publishCall(ctx context.Context, wsID, rid uuid.UUID) {
 	if err != nil {
 		return // room deleted meanwhile: ROOM_DELETE covers it
 	}
-	room, err := rooms.Load(ctx, s.db.Q, row)
+	room, err := rooms.Load(ctx, s.db.Q, s.CRR, row)
 	if err != nil {
 		slog.WarnContext(ctx, "load room for call update", "room", rid, "err", err)
 		return
@@ -1081,7 +1096,7 @@ func (s *Service) setVoiceStatus(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	pb, err := rooms.Load(r.Context(), s.db.Q, upd)
+	pb, err := rooms.Load(r.Context(), s.db.Q, s.CRR, upd)
 	if err != nil {
 		return err
 	}

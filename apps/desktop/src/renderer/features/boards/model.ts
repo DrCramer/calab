@@ -4,7 +4,7 @@ import { taskAuthor } from '../../lib/boards/access';
 import { byPosition } from '../../lib/boards/position';
 import type { BoardsData } from '../../lib/boards/reducers';
 import type { BoardPrefs } from '../../stores/boardsUi';
-import { statusShown } from '../../lib/boards/completion';
+import { isRecentCompletion, statusShown, taskShown } from '../../lib/boards/completion';
 import type { Tri } from '../../lib/permissions';
 
 /**
@@ -25,10 +25,17 @@ export const mayEditBoardItems = (perms: bigint | undefined): boolean => hasBit(
 /** The board-settings sections of statuses, labels and milestones (EDIT_TASKS); the rest is MANAGE_BOARD's. */
 const ITEM_SETTINGS_TABS: readonly string[] = ['statuses', 'labels', 'milestones'];
 
-/** Whether the viewer sees a board-settings section (the server decides; this only hides). */
+/**
+ * Whether the viewer sees a board-settings section (the server decides; this only hides). CBF-266:
+ * «Доступ» is every viewer's — read-only without MANAGE_BOARD (mayManageAccess).
+ */
 export function settingsTabShown(id: string, perms: bigint | undefined): boolean {
+  if (id === 'access') return true;
   return ITEM_SETTINGS_TABS.includes(id) ? mayEditBoardItems(perms) : hasBit(perms, MANAGE_BOARD);
 }
+
+/** CBF-266: whether «Доступ» is editable (MANAGE_BOARD); everyone else who sees the board reads it. */
+export const mayManageAccess = (perms: bigint | undefined): boolean => hasBit(perms, MANAGE_BOARD);
 
 /** Where «Настройки доски» opens: «Основное» for a manager, «Статусы» for an editor only; null — no entry. */
 export function settingsEntryTab(perms: bigint | undefined): 'general' | 'statuses' | null {
@@ -83,6 +90,15 @@ export function mayArchiveTask(t: Pick<Task, 'createdBy' | 'archivedAt'>, perms:
   return !t.archivedAt && mayRestoreTask(t, perms, me);
 }
 
+/**
+ * «Превратить в проект» (ADR-0175 §7): a live top-level task (with or without subtasks — the server
+ * converts both; a task-scoped viewer is excluded by the caller), on a board with the projects
+ * feature, for a MANAGE_BOARD viewer. The server decides; this only hides the item.
+ */
+export function mayConvertToProject(t: Pick<Task, 'parentId' | 'archivedAt'>, perms: bigint | undefined, projectsOn: boolean): boolean {
+  return projectsOn && !t.parentId && !t.archivedAt && hasBit(perms, MANAGE_BOARD);
+}
+
 export const sortedStatuses = (b: Pick<Board, 'statuses'> | undefined): BoardStatus[] => [...(b?.statuses ?? [])].sort((x, y) => x.position - y.position);
 
 export const doneType = (type: BoardStatusType | undefined): boolean => type === BoardStatusType.COMPLETED || type === BoardStatusType.CANCELLED;
@@ -106,24 +122,55 @@ export function columnsOf(b: Board | undefined, prefs: Pick<BoardPrefs, 'hidden'
 
 const EMPTY: readonly string[] = [];
 
-/** A status column after the filter (ids in board order). */
-export function visibleColumn(s: BoardsData, boardId: string, statusId: string, filter: FilterState, ctx: MatchCtx): readonly string[] {
+/** A status column after the filter (ids in board order); `noSubs`: «Показывать подзадачи» off. */
+export function visibleColumn(s: BoardsData, boardId: string, statusId: string, filter: FilterState, ctx: MatchCtx, noSubs = false): readonly string[] {
   const ids = s.columns[boardId]?.[statusId] ?? EMPTY;
-  if (filter.conds.length === 0) return ids;
+  if (filter.conds.length === 0 && !noSubs) return ids;
   return ids.filter((id) => {
     const t = s.tasks[id];
-    return !!t && matchTask(t, filter, ctx);
+    return !!t && !(noSubs && t.parentId) && matchTask(t, filter, ctx);
   });
+}
+
+/**
+ * The task ids of a status column as the kanban shows them (before the sort): the filter, the
+ * subtask switch and, for a done column, the «Завершённые за день / неделю / месяц» window (CBF-229).
+ */
+export function columnTaskIds(s: BoardsData, boardId: string, status: Pick<BoardStatus, 'id' | 'type'>, prefs: Pick<BoardPrefs, 'filter' | 'completion'>, ctx: MatchCtx, noSubs: boolean): readonly string[] {
+  const list = visibleColumn(s, boardId, status.id, prefs.filter, ctx, noSubs);
+  if (!isRecentCompletion(prefs.completion) || !doneType(status.type)) return list;
+  const now = Date.now();
+  return list.filter((id) => {
+    const x = s.tasks[id];
+    return !!x && taskShown(prefs.completion, x, now);
+  });
+}
+
+/**
+ * «Скрывать пустые столбцы» (CBF-236): the columns the kanban renders. `shown` is the columns
+ * the viewer has not hidden by hand (those stay hidden whatever this does), `filled` the ids among them
+ * that hold a task. Off: all of `shown`. On: the filled ones, in order; while a card is dragged the empty
+ * ones are appended after them (the columns already on screen do not move under the pointer), so a card
+ * can be dropped into an empty status. Nothing filled at all: every column, the board's normal look.
+ */
+export function kanbanColumns(shown: readonly BoardStatus[], filled: ReadonlySet<string>, hideEmpty: boolean, dragging: boolean): readonly BoardStatus[] {
+  if (!hideEmpty) return shown;
+  const full = shown.filter((s) => filled.has(s.id));
+  if (full.length === 0) return shown;
+  return dragging ? [...full, ...shown.filter((s) => !filled.has(s.id))] : full;
 }
 
 /** Every visible task of the board (list view, keyboard navigation), status by status. */
 export function visibleTasks(s: BoardsData, b: Board, prefs: Pick<BoardPrefs, 'filter' | 'completion'>, ctx: MatchCtx): Task[] {
   const out: Task[] = [];
+  // «Завершённые за день / неделю / месяц»: the done statuses pass the status gate, the tasks the window.
+  const recent = isRecentCompletion(prefs.completion);
   for (const st of sortedStatuses(b)) {
     if (!statusShown(prefs.completion, st.type)) continue;
+    const window = recent && doneType(st.type);
     for (const id of s.columns[b.id]?.[st.id] ?? EMPTY) {
       const t = s.tasks[id];
-      if (t && matchTask(t, prefs.filter, ctx)) out.push(t);
+      if (t && (!window || taskShown(prefs.completion, t)) && matchTask(t, prefs.filter, ctx)) out.push(t);
     }
   }
   return out;

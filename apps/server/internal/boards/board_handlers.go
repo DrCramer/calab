@@ -138,7 +138,15 @@ func (s *Service) listBoards(w http.ResponseWriter, r *http.Request) error {
 		if err := s.withPersonalViews(r.Context(), out, ids, uid(r)); err != nil {
 			return err
 		}
-		httpx.Write(w, http.StatusOK, &v1.ListBoardsResponse{Boards: out})
+		folders, err := s.db.Q.ListFavoriteFolders(r.Context(), sqlc.ListFavoriteFoldersParams{UserID: uid(r), WorkspaceID: wsID})
+		if err != nil {
+			return err
+		}
+		projectFavs, err := ProjectFavorites(r.Context(), s.db.Q, wsID, m)
+		if err != nil {
+			return err
+		}
+		httpx.Write(w, http.StatusOK, &v1.ListBoardsResponse{Boards: out, FavoriteFolders: FavoriteFolders(folders), BoardProjectFavorites: projectFavs})
 		return nil
 	}
 	rows, err := s.db.Q.ListBoards(r.Context(), sqlc.ListBoardsParams{WorkspaceID: wsID, Archived: true})
@@ -399,6 +407,94 @@ func (s *Service) getBoard(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// setFavorite: PUT / DELETE /api/boards/{id}/favorite (CBF-242) — the caller's own star on a
+// board they see (VIEW_BOARD or task-scoped; otherwise 404). Idempotent; a new star goes to the
+// end of the caller's order and shows the board again if it was hidden (ADR-0180). Only the
+// caller's own sessions hear of it (BOARD_FAVORITE_UPDATE, BOARD_HIDDEN_UPDATE on the user channel).
+func (s *Service) setFavorite(on bool) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, acc, err := pathBoard(r, false)
+		if err != nil {
+			return err
+		}
+		me := uid(r)
+		var pos int32
+		var unhid int64
+		if err := s.db.Tx(r.Context(), func(q *sqlc.Queries) error {
+			if !on {
+				_, err := q.RemoveBoardFavorite(r.Context(), sqlc.RemoveBoardFavoriteParams{UserID: me, BoardID: id})
+				return err
+			}
+			if err := q.LockBoardFavorites(r.Context(), me); err != nil {
+				return err
+			}
+			var err error
+			if pos, err = q.AddBoardFavorite(r.Context(), sqlc.AddBoardFavoriteParams{UserID: me, BoardID: id}); err != nil {
+				return err
+			}
+			unhid, err = q.RemoveBoardHidden(r.Context(), sqlc.RemoveBoardHiddenParams{UserID: me, BoardID: id})
+			return err
+		}); err != nil {
+			return err
+		}
+		ws := acc.WorkspaceID.String()
+		if unhid > 0 {
+			s.ev.User(r.Context(), me, hiddenEvent(ws, id, false))
+		}
+		s.ev.User(r.Context(), me, &v1.DispatchEvent{Event: &v1.DispatchEvent_BoardFavoriteUpdate{BoardFavoriteUpdate: &v1.BoardFavoriteUpdate{
+			WorkspaceId: ws, BoardId: id.String(), Favorite: on, Position: pos,
+		}}})
+		httpx.NoContent(w)
+		return nil
+	}
+}
+
+// setHidden: PUT / DELETE /api/boards/{id}/hidden (ADR-0180) — the caller hides a board they
+// see from their own sidebar, or shows it again (VIEW_BOARD or task-scoped; otherwise 404).
+// Idempotent; hiding unstars the board. Only the caller's own sessions hear of it.
+func (s *Service) setHidden(on bool) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, acc, err := pathBoard(r, false)
+		if err != nil {
+			return err
+		}
+		me := uid(r)
+		var unstarred int64
+		if err := s.db.Tx(r.Context(), func(q *sqlc.Queries) error {
+			if !on {
+				_, err := q.RemoveBoardHidden(r.Context(), sqlc.RemoveBoardHiddenParams{UserID: me, BoardID: id})
+				return err
+			}
+			if err := q.LockBoardFavorites(r.Context(), me); err != nil {
+				return err
+			}
+			if _, err := q.AddBoardHidden(r.Context(), sqlc.AddBoardHiddenParams{UserID: me, BoardID: id}); err != nil {
+				return err
+			}
+			var err error
+			unstarred, err = q.RemoveBoardFavorite(r.Context(), sqlc.RemoveBoardFavoriteParams{UserID: me, BoardID: id})
+			return err
+		}); err != nil {
+			return err
+		}
+		ws := acc.WorkspaceID.String()
+		if unstarred > 0 {
+			s.ev.User(r.Context(), me, &v1.DispatchEvent{Event: &v1.DispatchEvent_BoardFavoriteUpdate{BoardFavoriteUpdate: &v1.BoardFavoriteUpdate{
+				WorkspaceId: ws, BoardId: id.String(),
+			}}})
+		}
+		s.ev.User(r.Context(), me, hiddenEvent(ws, id, on))
+		httpx.NoContent(w)
+		return nil
+	}
+}
+
+func hiddenEvent(ws string, id uuid.UUID, on bool) *v1.DispatchEvent {
+	return &v1.DispatchEvent{Event: &v1.DispatchEvent_BoardHiddenUpdate{BoardHiddenUpdate: &v1.BoardHiddenUpdate{
+		WorkspaceId: ws, BoardId: id.String(), Hidden: on,
+	}}}
+}
+
 // withInstruction adds the board's «Инструкция для ИИ» (CBF-68) for a caller with VIEW_BOARD:
 // only GET /api/boards/{id} and the caller's own answers carry it, never lists or events.
 func (s *Service) withInstruction(ctx context.Context, b *v1.Board, acc perm.BoardAccess) error {
@@ -465,7 +561,7 @@ func (s *Service) updateBoard(w http.ResponseWriter, r *http.Request) error {
 	if req.HumansOnly != nil && auth.Agent(r.Context()) {
 		return httpx.Forbidden("only a person changes humansOnly").WithDetails(auth.ReasonHumansOnly, 0, 0)
 	}
-	p.HumansOnly, p.PlanRequired = req.HumansOnly, req.PlanRequired
+	p.HumansOnly, p.PlanRequired, p.RelationTitles = req.HumansOnly, req.PlanRequired, req.RelationTitles
 	if req.Emoji != nil {
 		e, err := validEmoji(req.GetEmoji())
 		if err != nil {

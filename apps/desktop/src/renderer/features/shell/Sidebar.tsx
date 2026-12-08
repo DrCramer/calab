@@ -91,6 +91,7 @@ import { errorText } from '../../lib/api/errors';
 import { VoiceInviteRow, VoiceStatusLine, useStatusLine } from './VoiceRoomRows';
 import { MusicianIcon, SelfVoiceStateIcons, VoiceStateIcons } from '../voice/VoiceStateIcons';
 import { isMobileNow, useMobile } from '../../lib/mobile';
+import { useKeepScroll } from '../../lib/keepScroll';
 import { useChatDrop } from '../chat/useChatDrop';
 import { applyChatDrop } from '../notes/dropActions';
 import type { DropAction, DropTarget } from '../../lib/messageDrag';
@@ -119,7 +120,7 @@ import { RoomEventBadge } from '../calendar/RoomEvent';
 import { newEvent } from '../calendar/actions';
 import { DRAG_ROOM, dropRoomAt, hoverRoomAt } from '../calendar/dragState';
 import { TempArchiveButton, useArchiveCount } from '../workspace/TempArchive';
-import { ROOM_ROW_BOX, ROOM_ROW_BUTTON } from './roomRowStyle';
+import { ROOM_ROW_BOX, ROOM_ROW_BUTTON, ROOM_UNREAD_DOT } from './roomRowStyle';
 import { PlanBadge } from '../workspace/billing/PlanBadge';
 
 export { menuBox, menuItem };
@@ -172,7 +173,7 @@ export function Sidebar({ workspaceId }: { workspaceId: string }): ReactNode {
   const me = useSession((s) => s.me?.user?.id ?? '');
   const open = useUi((s) => s.openDialog);
   const mobile = useMobile();
-  const listRef = useRef<HTMLDivElement>(null);
+  const { ref: listRef, attach: attachList } = useKeepScroll<HTMLDivElement>(`rooms:${workspaceId}`);
   const [catDialog, setCatDialog] = useState(false);
   const myRoles = useMemberRoles(workspaceId, me);
   // The mini calendar under the header (ADR-0038 §7) while the «Календарь» tab is on (docs/09 #140);
@@ -212,7 +213,7 @@ export function Sidebar({ workspaceId }: { workspaceId: string }): ReactNode {
         <SidebarMenu workspaceId={workspaceId} onCreateCategory={() => setCatDialog(true)}>
           {/* The bottom island (AppShell) floats over the column's foot: the list ends above it. */}
           <div
-            ref={listRef}
+            ref={attachList}
             className="scrollbar-none relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pt-1"
             style={{ paddingBottom: 'calc(var(--island-height, 0px) + 20px)' }}
             data-testid="room-list"
@@ -1212,8 +1213,8 @@ const JoinButton = memo(function JoinButton({ name, onJoin, always }: { name: st
 
 /**
  * Unread mentions on a room row. `edge`: the badge is the last thing at the row's right edge at rest,
- * so it takes the `COUNT_SLOT` flush with that edge (cancelling the trailing pr-2.5) and sits on the
- * section «+» axis like every sidebar counter (docs/08 «Бейджи и счётчики», CBF-170); the row actions
+ * so it takes the `COUNT_SLOT` flush with that edge (cancelling the trailing pr-2.5) and ends 12 px
+ * inside it like every sidebar counter (docs/08 «Бейджи и счётчики», CBF-170); the row actions
  * replace it on hover / keyboard focus. Without `edge` (a voice row with its call timer / N of M at
  * the edge) it stays a plain badge before them.
  */
@@ -1281,6 +1282,7 @@ const TextRoomRow = memo(function TextRoomRow({
               {room.name}
             </span>
           </button>
+          {unread && !active ? <span aria-hidden data-testid="room-unread-dot" className={cx(ROOM_UNREAD_DOT, 'left-[2px] top-1/2 -translate-y-1/2')} /> : null}
           <span className="flex shrink-0 items-center gap-1 pr-2.5">
             <KnockBadge roomId={room.id} />
             <MentionBadge n={mentions} edge />
@@ -1433,6 +1435,7 @@ function VoiceRoomRow({
                 </span>
                 {temp ? <TempLeft expires={expires} /> : null}
               </button>
+              {unread && !active ? <span aria-hidden data-testid="room-unread-dot" className={cx(ROOM_UNREAD_DOT, 'left-[2px]', card ? 'top-[18px] -translate-y-1/2' : 'top-1/2 -translate-y-1/2')} /> : null}
               <span className={cx('flex shrink-0 items-center gap-1', !card && 'pr-2.5')}>
                 <KnockBadge roomId={room.id} />
                 <MentionBadge n={mentions} edge={edge} />

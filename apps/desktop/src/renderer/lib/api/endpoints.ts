@@ -138,9 +138,12 @@ import {
   ListMessagesResponseSchema,
   ListTaskNoticesResponseSchema,
   InboxDismissSchema,
+  InboxReadSchema,
   ListReactionUsersResponseSchema,
   MoveMemberRequestSchema,
   ListSessionsResponseSchema,
+  SessionSchema,
+  UpdateSessionRequestSchema,
   RequestStreamRequestSchema,
   RequestStreamResponseSchema,
   SetRoomPermissionsRequestSchema,
@@ -165,6 +168,13 @@ import {
   SetMemberRolesRequestSchema,
   SetMemberRolesResponseSchema,
   ListBadgesResponseSchema,
+  ListDepartmentsResponseSchema,
+  CreateDepartmentRequestSchema,
+  CreateDepartmentResponseSchema,
+  UpdateDepartmentRequestSchema,
+  UpdateDepartmentResponseSchema,
+  SetMemberDepartmentRequestSchema,
+  SetMemberDepartmentResponseSchema,
   ListAchievementsResponseSchema,
   ListMemberAchievementsResponseSchema,
   MemberAchievementSchema,
@@ -213,6 +223,7 @@ import {
   UpdateWorkspaceRequestSchema,
   UpdateWorkspaceResponseSchema,
   ListWorkspaceAuditResponseSchema,
+  ListRecordingPolicyLogResponseSchema,
   UploadFileResponseSchema,
   VerifyEmailRequestSchema,
   VerifyEmailResponseSchema,
@@ -259,8 +270,11 @@ import {
   UpdateBotResponseSchema,
   GetBotResponseSchema,
   InviteBotDelegationRequestSchema,
+  GrantBotDelegationRequestSchema,
   SetBotAvatarResponseSchema,
   SearchResponseSchema,
+  ListConversationsResponseSchema,
+  GetConversationResponseSchema,
   type StickerPackResponse,
   type UploadStickersResponse,
   type FileMeta,
@@ -304,6 +318,9 @@ export const api = {
       call('GET', `/api/usernames/${encodeURIComponent(name)}/available`, UsernameAvailabilityResponseSchema),
     sessions: () => call('GET', '/api/me/sessions', ListSessionsResponseSchema),
     revokeSession: (id: string) => callEmpty('DELETE', `/api/me/sessions/${id}`),
+    /** The `conversations` scope of my own MCP connection (ADR-0181 addendum); 404 for anything else. */
+    updateSession: (id: string, init: MessageInitShape<typeof UpdateSessionRequestSchema>) =>
+      call('PATCH', `/api/me/sessions/${id}`, SessionSchema, body(UpdateSessionRequestSchema, init)),
     /** 204; every other session is revoked, this one stays. 403 INVALID_CREDENTIALS = wrong current password. */
     changePassword: (init: MessageInitShape<typeof ChangePasswordRequestSchema>) =>
       callEmpty('PATCH', '/api/me/password', body(ChangePasswordRequestSchema, init)),
@@ -322,10 +339,12 @@ export const api = {
     mentions: (p: { limit?: number; before?: string; workspace_id?: string }, signal?: AbortSignal) =>
       call('GET', `/api/me/mentions${qs(p)}`, ListMessagesResponseSchema, undefined, signal),
     /** My task notices (ADR-0141), newest first, of tasks I see now (cursor `before`, limit ≤ 100). */
-    taskNotices: (p: { limit?: number; before?: string }, signal?: AbortSignal) =>
+    taskNotices: (p: { limit?: number; before?: string; unread?: 1 }, signal?: AbortSignal) =>
       call('GET', `/api/me/task-notices${qs(p)}`, ListTaskNoticesResponseSchema, undefined, signal),
     /** CBF-155: the ✕ on «Упоминания» cards (≤ 100 ids of each kind) → 204; INBOX_DISMISS to my sessions. */
     dismissInbox: (init: MessageInitShape<typeof InboxDismissSchema>) => callEmpty('POST', '/api/me/inbox/dismiss', body(InboxDismissSchema, init)),
+    /** ADR-0176: my unread tasks among `taskIds` (≤ 100), or all of them, become read → the ones that were unread; INBOX_READ to my sessions. */
+    readInbox: (init: MessageInitShape<typeof InboxReadSchema>) => call('POST', '/api/me/inbox/read', InboxReadSchema, body(InboxReadSchema, init)),
   },
   users: {
     /** My private note about a user (docs/09 #20); empty text = none. 404 = no shared workspace / DM. */
@@ -344,6 +363,9 @@ export const api = {
     /** The journal of private-access decisions (addendum 2026-10-14): the owner or VIEW_JOURNALS; newest first. */
     audit: (id: string, before = '', signal?: AbortSignal) =>
       call('GET', `/api/workspaces/${id}/audit${before ? `?before=${encodeURIComponent(before)}` : ''}`, ListWorkspaceAuditResponseSchema, undefined, signal),
+    /** The recording journal (ADR-0181 §6.6): the owner or VIEW_JOURNALS; newest first, 50 a page. */
+    recordingLog: (id: string, before = '', signal?: AbortSignal) =>
+      call('GET', `/api/workspaces/${id}/recording-log${before ? `?before=${encodeURIComponent(before)}` : ''}`, ListRecordingPolicyLogResponseSchema, undefined, signal),
     joinOpen: (id: string) => call('POST', `/api/workspaces/${id}/join`, JoinWorkspaceResponseSchema),
     /** My notification settings of the workspace; replaces them (MENTIONS without mutedUntil = default). */
     setNotifications: (id: string, init: MessageInitShape<typeof UpdateWorkspaceNotificationSettingsRequestSchema>) =>
@@ -425,6 +447,24 @@ export const api = {
     /** "" clears → WORKSPACE_MEMBER_UPDATE. */
     setMember: (workspaceId: string, userId: string, badgeId: string) =>
       call('PUT', `/api/workspaces/${workspaceId}/members/${userId}/badge`, SetMemberBadgeResponseSchema, body(SetMemberBadgeRequestSchema, { badgeId })),
+  },
+  /**
+   * Departments (ADR-0174): the list for any member; create / rename / delete and assigning with
+   * MANAGE_MEMBERS (no role hierarchy; not guests, not bots). Changes → WORKSPACE_DEPARTMENTS_UPDATE
+   * (the whole list) / WORKSPACE_MEMBER_UPDATE.
+   */
+  departments: {
+    list: (workspaceId: string) => call('GET', `/api/workspaces/${workspaceId}/departments`, ListDepartmentsResponseSchema),
+    /** 201; 409 DEPARTMENT_EXISTS (the name, ignoring case) / DEPARTMENT_LIMIT (100); 422 = bad name. */
+    create: (workspaceId: string, name: string) =>
+      call('POST', `/api/workspaces/${workspaceId}/departments`, CreateDepartmentResponseSchema, body(CreateDepartmentRequestSchema, { name })),
+    rename: (workspaceId: string, departmentId: string, name: string) =>
+      call('PATCH', `/api/workspaces/${workspaceId}/departments/${departmentId}`, UpdateDepartmentResponseSchema, body(UpdateDepartmentRequestSchema, { name })),
+    /** 204: its members are left without one (WORKSPACE_MEMBER_UPDATE each, then the list). */
+    remove: (workspaceId: string, departmentId: string) => callEmpty('DELETE', `/api/workspaces/${workspaceId}/departments/${departmentId}`),
+    /** "" clears → WORKSPACE_MEMBER_UPDATE. */
+    setMember: (workspaceId: string, userId: string, departmentId: string) =>
+      call('PUT', `/api/workspaces/${workspaceId}/members/${userId}/department`, SetMemberDepartmentResponseSchema, body(SetMemberDepartmentRequestSchema, { departmentId })),
   },
   /**
    * Achievements (ADR-0061, amendment 1): the workspace catalog — read by any member (archived
@@ -646,15 +686,15 @@ export const api = {
     /** 201 {bot}; 404 no such bot; 409 already a member or PLAN_LIMIT. */
     add: (workspaceId: string, ref: { botUserId?: string; username?: string }) =>
       call('POST', `/api/workspaces/${workspaceId}/bots/add`, AddBotResponseSchema, body(AddBotRequestSchema, ref)),
-    /** {bot}: its home workspace; acts_as_owner (ADR-0106) — the bot's owner only (403 ON_BEHALF_OWNER_ONLY). */
+    /** {bot}: its home workspace; acts_as_owner (ADR-0106) and owner_conversations (ADR-0181 addendum) — the bot's owner only (403 ON_BEHALF_OWNER_ONLY). */
     update: (workspaceId: string, botUserId: string, init: MessageInitShape<typeof UpdateBotRequestSchema>) =>
       call('PATCH', `/api/workspaces/${workspaceId}/bots/${botUserId}`, UpdateBotResponseSchema, body(UpdateBotRequestSchema, init)),
     /** ADR-0111: the bot in this workspace and whom it may act for (consents, pending invitations). */
     delegations: (workspaceId: string, botUserId: string, signal?: AbortSignal) =>
       call('GET', `/api/workspaces/${workspaceId}/bots/${botUserId}`, GetBotResponseSchema, undefined, signal),
-    /** My own consent (403 ON_BEHALF_SELF_ONLY for anyone else's id). */
-    grantDelegation: (workspaceId: string, botUserId: string, me: string) =>
-      call('PUT', `/api/workspaces/${workspaceId}/bots/${botUserId}/delegations/${me}`, GetBotResponseSchema),
+    /** My own consent (403 ON_BEHALF_SELF_ONLY for anyone else's id); conversations — its `conversations` scope (ADR-0181 addendum). */
+    grantDelegation: (workspaceId: string, botUserId: string, me: string, init?: MessageInitShape<typeof GrantBotDelegationRequestSchema>) =>
+      call('PUT', `/api/workspaces/${workspaceId}/bots/${botUserId}/delegations/${me}`, GetBotResponseSchema, init ? body(GrantBotDelegationRequestSchema, init) : undefined),
     /** My own revocation, effective at once. */
     revokeDelegation: (workspaceId: string, botUserId: string, me: string) =>
       call('DELETE', `/api/workspaces/${workspaceId}/bots/${botUserId}/delegations/${me}`, GetBotResponseSchema),
@@ -912,6 +952,19 @@ export const api = {
    * 403 (guest / allow_recording off), 409 NOT_PAIRED | ALREADY_RECORDING | RECORDING_LIMIT |
    * CONFLICT (nobody in the call), 503; stop → 404 when nothing is recorded.
    */
+  /**
+   * The archive of continuous room recording (ADR-0181 §5.6, §6.4): what the caller may read is the
+   * server's rule; `before` pages the room's list (newest first), `from` / `to` (RFC 3339) bound the
+   * start, `people` — user ids, comma-separated. Search with text or across rooms: api.search with
+   * type=conversations.
+   */
+  conversations: {
+    list: (roomId: string, p: { before?: string; limit?: number; from?: string; to?: string; people?: string }, signal?: AbortSignal) =>
+      call('GET', `/api/rooms/${roomId}/conversations${qs(p)}`, ListConversationsResponseSchema, undefined, signal),
+    get: (id: string, signal?: AbortSignal) => call('GET', `/api/conversations/${id}`, GetConversationResponseSchema, undefined, signal),
+    /** MANAGE_RECORDINGS: the whole conversation, or only its audio (`audioOnly`). */
+    remove: (id: string, audioOnly: boolean) => callEmpty('DELETE', `/api/conversations/${id}${audioOnly ? '?audio_only=1' : ''}`),
+  },
   recording: {
     integration: (workspaceId: string) => call('GET', `/api/workspaces/${workspaceId}/integrations/gptunnel`, GetGptunnelIntegrationResponseSchema),
     pair: (workspaceId: string, code: string) =>

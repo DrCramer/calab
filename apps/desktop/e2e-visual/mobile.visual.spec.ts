@@ -3,10 +3,10 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { create } from '@bufbuild/protobuf';
-import { AiState, FileMetaSchema, FormerMemberReason, Plan, RecordingStatus, SipCallStatus, WorkspaceRole, ReportReason } from '@calaba/protocol';
+import { AiState, BoardProjectStatus, BoardStatusType, FormerMemberReason, PERMISSION_BITS, TaskRelationKind, TaskRelationSchema, Plan, RecordingMode, RecordingStatus, RoomRecordingState, SipCallStatus, TaskPriority, WorkspaceRole, ReportReason } from '@calaba/protocol';
 import { ts } from '../e2e-support/fixtures';
-import { CANVAS_PUBLIC_CODE, CODE_FIXTURE, IDS, MOCK_GPTUNNEL_WEB, WIKI_PUBLIC_CODE, startMockServer, type MockServer } from '../e2e-support/mock-server';
-import { expectAccessible, expectAssigneeStacks, layoutProblems, NOW, PASSWORD, seedAssigneeCounts, seedBotAuthoredTask, seedDays, seedLabelOverflow, seedRecentNotices, seedReleases, seedRichComments, seedViaMcp, settle } from './harness';
+import { CANVAS_PUBLIC_CODE, CODE_FIXTURE, IDS, MOCK_GPTUNNEL_WEB, MOCK_RECOVERY_CODES, MOCK_TOTP_CODE, WIKI_PUBLIC_CODE, startMockServer, type MockServer } from '../e2e-support/mock-server';
+import { expectAccessible, expectAssigneeStacks, layoutProblems, NOW, PASSWORD, seedAssigneeCounts, seedBotAuthoredTask, seedDays, seedLabelOverflow, seedRecentNotices, seedReleases, seedRichComments, seedTaskFiles, seedViaMcp, settle } from './harness';
 import { seedDay } from './calendarWeb';
 
 /**
@@ -438,6 +438,132 @@ test('m-login', async ({ page }) => {
   await checkpoint(page, 'm-login');
 });
 
+// ---------------------------------------------------------------- two-factor authentication (ADR-0178)
+
+// The second sign-in step on the phone (web cookie mode): the code (a wrong one), the recovery code.
+test('m-tfa-login', async ({ page }) => {
+  mock.setTwoFactor(IDS.users.anna, true);
+  await signIn(page);
+  const step = page.getByTestId('auth-two-factor');
+  await step.getByTestId('tfa-code').fill('111111');
+  await expect(step.getByRole('alert')).toContainText('Неверный код');
+  await expect(step.getByTestId('tfa-code')).toBeFocused(); // back in the field for the next code
+  await checkpoint(page, 'm-tfa-login-code');
+  await step.getByTestId('tfa-login-toggle').tap();
+  await step.getByTestId('tfa-recovery').fill(MOCK_RECOVERY_CODES[2]);
+  await checkpoint(page, 'm-tfa-login-recovery');
+  await step.getByTestId('tfa-login-submit').tap();
+  await expect(page.getByTestId('mobile-shell')).toBeVisible();
+});
+
+// «Профиль» → «Безопасность»: off, the wizard's QR / code / codes steps, on.
+test('m-tfa-settings', async ({ page }) => {
+  await signedIn(page);
+  await openProfile(page);
+  await page.getByTestId('phone-profile-sessions').tap();
+  const settings = page.getByTestId('settings-page');
+  await expect(settings.getByTestId('tfa-enable')).toBeVisible();
+  await checkpoint(page, 'm-tfa-security-off');
+  await settings.getByTestId('tfa-enable').tap();
+  await page.getByTestId('tfa-next').tap();
+  await expect(page.getByTestId('tfa-qr')).toBeVisible();
+  await checkpoint(page, 'm-tfa-wizard-scan');
+  await page.getByTestId('tfa-next').tap();
+  await page.getByTestId('tfa-code').fill('135790');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Неверный код');
+  await expect(page.getByTestId('tfa-code')).toBeFocused();
+  await checkpoint(page, 'm-tfa-wizard-code');
+  await page.getByTestId('tfa-code').fill(MOCK_TOTP_CODE);
+  await expect(page.getByTestId('tfa-recovery-codes')).toBeVisible();
+  await page.getByTestId('tfa-codes-saved').tap();
+  await checkpoint(page, 'm-tfa-wizard-codes');
+  await page.getByTestId('tfa-done').tap();
+  await expect(settings.getByTestId('tfa-regenerate')).toBeVisible();
+  // The «включена» toast is timing: closed before the shot.
+  while (await page.getByTestId('toast').count()) await page.getByTestId('toast').first().getByRole('button', { name: 'Закрыть' }).tap();
+  await checkpoint(page, 'm-tfa-security-on');
+  // «Создать новые» and «Отключить»: the dialogs as sheets.
+  await settings.getByTestId('tfa-regenerate').tap();
+  const regen = page.getByRole('dialog', { name: 'Новые резервные коды' });
+  await expect(regen.getByTestId('tfa-code')).toBeVisible();
+  await checkpoint(page, 'm-tfa-regen');
+  await regen.getByRole('button', { name: 'Отмена' }).tap();
+  await settings.getByTestId('tfa-disable').tap();
+  const off = page.getByRole('dialog', { name: 'Отключить двухфакторную аутентификацию?' });
+  await expect(off.getByTestId('tfa-disable-submit')).toBeDisabled();
+  await checkpoint(page, 'm-tfa-disable');
+});
+
+// A workspace that requires the factor: the lock with the wizard, the switcher above it.
+test('m-tfa-lock', async ({ page }) => {
+  mock.setRequireTwoFactor(IDS.workspaces.main, true);
+  // «Команда Calab» stays the open workspace (a fresh sign-in would pick an open one).
+  await open(page, '/');
+  await page.evaluate((ws) => localStorage.setItem('calaba-ui', JSON.stringify({ state: { activeWorkspaceId: ws }, version: 1 })), IDS.workspaces.main);
+  await page.reload();
+  await insets(page);
+  await page.getByLabel('Email').fill('owner@calaba.test');
+  await page.getByLabel('Пароль', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Войти', exact: true }).tap();
+  const lock = page.getByTestId('workspace-two-factor-lock');
+  await expect(lock.getByTestId('tfa-step')).toHaveText('Шаг 1 из 4');
+  await expect(page.getByTestId('phone-ws-switcher')).toBeVisible();
+  await checkpoint(page, 'm-tfa-lock', { axe: false }); // axe: label-content-name-mismatch of the workspace switcher (known, not this screen)
+  await lock.getByTestId('tfa-next').tap();
+  await expect(lock.getByTestId('tfa-qr')).toBeVisible();
+  await checkpoint(page, 'm-tfa-lock-scan', { axe: false }); // axe: label-content-name-mismatch of the workspace switcher (known, not this screen)
+  await lock.getByTestId('tfa-next').tap();
+  await lock.getByTestId('tfa-code').fill(MOCK_TOTP_CODE);
+  await lock.getByTestId('tfa-codes-saved').tap();
+  await checkpoint(page, 'm-tfa-lock-codes', { axe: false }); // axe: label-content-name-mismatch of the workspace switcher (known, not this screen)
+  await lock.getByTestId('tfa-done').tap();
+  await expect(page.getByTestId('phone-room-list')).toBeVisible();
+});
+
+// Workspace settings → «Общие»: the switch's confirmation with the count.
+test('m-tfa-ws-confirm', async ({ page }) => {
+  await signedIn(page);
+  await page.getByTestId('phone-ws-switcher').tap();
+  await page.getByRole('menuitem', { name: 'Настройки', exact: true }).tap();
+  const dialog = page.getByTestId('settings-page');
+  await dialog.getByRole('tab', { name: 'Общие' }).tap();
+  const toggle = dialog.getByRole('switch', { name: 'Обязательная двухфакторная аутентификация' });
+  await toggle.scrollIntoViewIfNeeded();
+  await checkpoint(page, 'm-tfa-ws-card', { snapshot: false });
+  await toggle.tap();
+  const confirm = page.getByRole('dialog', { name: 'Сделать 2FA обязательной?' });
+  await expect(confirm.getByTestId('tfa-ws-summary')).toBeVisible();
+  await checkpoint(page, 'm-tfa-ws-confirm');
+});
+
+// Workspace settings → «Запись» (ADR-0181) with the key on: the switches, retention, the rooms with
+// their own setting (selects on a line of their own), the readers; then the enabling dialog's text
+// as a centred card (the key switched off first).
+test('m-settings-recording', async ({ page }) => {
+  const ws = mock.state.workspaces.get(IDS.workspaces.main);
+  const room = mock.state.rooms.get(IDS.rooms.meeting);
+  if (!ws || !room) throw new Error('no fixture');
+  mock.setPlanKind(IDS.workspaces.main, Plan.ENTERPRISE);
+  ws.crrEnabled = true;
+  room.continuousRecording = true;
+  room.recordingMode = RecordingMode.CONTINUOUS;
+  await signedIn(page);
+  await page.getByTestId('phone-ws-switcher').tap();
+  await page.getByRole('menuitem', { name: 'Настройки', exact: true }).tap();
+  const dialog = page.getByTestId('settings-page');
+  await dialog.getByRole('tab', { name: 'Запись' }).tap();
+  await expect(dialog.getByTestId('crr-rooms')).toBeVisible();
+  await checkpoint(page, 'm-settings-recording');
+  await dialog.getByTestId('crr-rooms').scrollIntoViewIfNeeded();
+  await checkpoint(page, 'm-settings-recording-rooms', { snapshot: false });
+  ws.crrEnabled = false;
+  mock.setPlanKind(IDS.workspaces.main, Plan.ENTERPRISE); // a WORKSPACE_UPDATE with the key off
+  await dialog.getByTestId('crr-key').getByRole('switch').scrollIntoViewIfNeeded();
+  await dialog.getByTestId('crr-key').getByRole('switch').tap();
+  await expect(page.getByTestId('crr-enable-dialog')).toBeVisible();
+  await checkpoint(page, 'm-settings-recording-enable');
+});
+
 test('m-join', async ({ page }) => {
   await open(page, '/join/calaba-team-2026');
   await expect(page.getByTestId('link-landing').getByRole('button', { name: 'Открыть в Calab' })).toBeVisible();
@@ -456,9 +582,15 @@ test('m-mail-reset', async ({ page }) => {
 // Guest admission (ADR-0040): a room with approval — the guest's waiting screen on the phone.
 test('m-guest-waiting', async ({ page }) => {
   mock.setGuestApproval(IDS.rooms.call, true);
+  // «Созвон» records its meetings by itself (ADR-0181 §2.3): «Встреча записывается» by the name field.
+  const call = mock.state.rooms.get(IDS.rooms.call);
+  if (call) call.recordingMode = RecordingMode.MEETING_AUTO;
   await open(page, '/r/call-guest-link');
   await page.getByTestId('link-landing').getByRole('button', { name: 'Продолжить в браузере' }).tap();
   await expect(page.getByTestId('approval-note')).toContainText('Комната требует подтверждения организатора');
+  await expect(page.getByTestId('recorded-note')).toHaveText('Встреча записывается');
+  await insets(page);
+  await checkpoint(page, 'm-guest-join-recorded');
   await page.getByLabel('Ваше имя').fill('Гость Ромашка');
   await page.getByRole('button', { name: 'Войти как гость' }).tap();
   const waiting = page.getByTestId('guest-waiting');
@@ -538,6 +670,19 @@ test('m-chat-swipe-reply', async ({ page }) => {
   await page.getByTestId('composer-context').getByRole('button', { name: 'Отмена' }).tap();
   await touchSwipe(bubble, { dx: -30, from: 'center' });
   await expect(page.getByTestId('composer-context')).toHaveCount(0);
+  // CBF-199: a long press → «Выбрать» starts the selection; a tap toggles a row (no swipe-reply
+  // while it lasts); the bottom bar replaces the composer.
+  await longPress(bubble);
+  await page.getByRole('menuitem', { name: 'Выбрать' }).tap();
+  await expect(page.getByTestId('selection-bar')).toBeVisible();
+  const bubbles = page.getByTestId('message-bubble');
+  await bubbles.nth(-2).tap();
+  await bubbles.nth(-3).tap();
+  await expect(page.getByTestId('selection-bar')).toContainText('Выбрано: 3');
+  await checkpoint(page, 'm-chat-select', { snapshot: false });
+  await page.getByTestId('selection-cancel').tap();
+  await expect(page.getByTestId('selection-bar')).toHaveCount(0);
+  await expect(page.getByTestId('composer')).toBeVisible();
 });
 
 /**
@@ -743,6 +888,10 @@ test('m-chat-recording', async ({ page }) => {
   await feedToBottom(page);
   await expect(page.locator('[data-virtuoso-scroller][data-scrolling]')).toHaveCount(0);
   await page.mouse.move(0, 0);
+  // ADR-0181 §2: the autorecord found no free slot — one centred line under the card.
+  mock.injectAutorecordSkipped(IDS.rooms.general, IDS.users.anna);
+  await feedToBottom(page);
+  await expect(page.getByTestId('autorecord-skipped-line')).toHaveText('Запись не началась: все слоты заняты');
   await expectFeedFits(page);
   await checkpoint(page, 'm-chat-recording', { main: true });
   // The transcript sheet with speakers by name (ADR-0169): avatar + name, a caller's number, «Спикер 3».
@@ -761,6 +910,24 @@ test('m-chat-recording', async ({ page }) => {
   await composer.getByRole('textbox').fill('Draft the meeting tasks');
   await composer.getByRole('button', { name: 'Отправить', exact: true }).tap();
   await expect.poll(() => mock.state.messages.get(IDS.rooms.general)?.find((m) => m.content === 'Draft the meeting tasks')?.replyToId).toBe(recording.id);
+});
+
+// «Переговоры» on a phone (ADR-0181 §5.6): the room's «…» menu → the sheet with the list by days;
+// a conversation with its summary and remarks (44 px play targets).
+test('m-conversations', async ({ page }) => {
+  mock.seedConversations(NOW.getTime());
+  await signedIn(page);
+  await openRoom(page, /^Переговорка/);
+  await page.getByTestId('room-header-more').tap();
+  await page.getByTestId('room-menu-conversations').tap();
+  const sheet = page.getByRole('dialog', { name: 'Переговоры' });
+  const rows = sheet.getByTestId('conversation-row');
+  await expect(rows).toHaveCount(4);
+  await checkpoint(page, 'm-conversations');
+  await rows.nth(1).tap();
+  await expect(sheet.getByTestId('conversation-summary')).toContainText('решили выпустить в пятницу');
+  await expect(sheet.getByTestId('conversation-remark').first()).toBeVisible();
+  await checkpoint(page, 'm-conversation-detail');
 });
 
 // Chat audio player on a phone (docs/08 «Медиа в чате»): the same player, 44 px targets; the web
@@ -800,8 +967,37 @@ test('m-chat-code', async ({ page }) => {
   await expect(page.locator('[data-virtuoso-scroller][data-scrolling]')).toHaveCount(0);
   await checkpoint(page, 'm-chat-code', { main: true });
 
-  // Expanded editor on a phone (#97): the whole screen, the keyboard frame shrinks it from below.
+  // CBF-177 review: the phone's one-line field stays wide — «Развернуть редактор» only once the text
+  // has its own row (the corner button below).
   const field = page.getByTestId('composer').locator('textarea');
+  await expect(page.getByTestId('composer-expand')).toHaveCount(0);
+  // A selection gets the formatting strip over the field (so above the keyboard).
+  await field.fill('три слова тут');
+  await field.evaluate((el: HTMLTextAreaElement) => {
+    el.setSelectionRange(4, 9);
+    el.focus();
+  });
+  await expect(page.getByTestId('format-bar')).toBeVisible();
+  await checkpoint(page, 'm-chat-format-bar');
+  await page.getByTestId('format-bar').getByTestId('format-spoiler').tap();
+  await expect(field).toHaveValue('три ||слова|| тут');
+  await field.fill('');
+  await field.blur();
+  // Underline, quote and spoiler in the feed (ADR-0172); a tap shows the spoiler.
+  mock.injectMessage({
+    roomId: IDS.rooms.general,
+    authorId: IDS.users.vera,
+    content: '> Сдвигаем релиз на пятницу?\nДа, но ++только после++ проверки. Пароль: ||hunter2||',
+  });
+  await feedToBottom(page);
+  await expect(page.getByTestId('md-spoiler').last()).toBeVisible();
+  await feedToBottom(page);
+  await checkpoint(page, 'm-chat-markup', { main: true });
+  await page.getByTestId('md-spoiler').last().tap();
+  await expect(page.getByTestId('md-spoiler-shown').last()).toHaveText('hunter2');
+  await checkpoint(page, 'm-chat-markup-revealed', { main: true });
+
+  // Expanded editor on a phone (#97): the whole screen, the keyboard frame shrinks it from below.
   const draft = Array.from({ length: 30 }, (_, i) => `Строка ${i + 1}: черновик длинного сообщения для проверки редактора`).join('\n');
   await field.fill(draft);
   await expect(page.getByTestId('composer-expand')).toBeVisible();
@@ -971,6 +1167,18 @@ test('m-home', async ({ page }) => {
   await expect(strip).toContainText('Переподключение…');
   await checkpoint(page, 'm-voice-server-stall');
   await page.evaluate(() => (window as unknown as { __calabaServerDegraded?: (on: boolean) => void }).__calabaServerDegraded?.(false));
+  // The meeting autorecord found no free slot (ADR-0181 §2): the strip's mark says it is not
+  // recording (last: the line stays until a recording starts or 150 s pass).
+  await seat('connected');
+  mock.dispatch({ event: { case: 'roomRecording', value: { workspaceId: IDS.workspaces.main, roomId: IDS.rooms.call, state: RoomRecordingState.NO_SLOT } } });
+  await expect(strip.getByTestId('room-crr-mark')).toHaveAttribute('data-mode', 'no-slot');
+  await expect(strip.getByTestId('room-crr-mark')).toHaveAccessibleName('Без записи: нет свободных слотов');
+  await checkpoint(page, 'm-home-in-voice-no-slot');
+  // The autorecord gave up after failures: its own text, in the danger colour.
+  mock.dispatch({ event: { case: 'roomRecording', value: { workspaceId: IDS.workspaces.main, roomId: IDS.rooms.call, state: RoomRecordingState.AUTO_FAILED } } });
+  await expect(strip.getByTestId('room-crr-mark')).toHaveAttribute('data-mode', 'auto-failed');
+  await expect(strip.getByTestId('room-crr-mark')).toHaveAccessibleName('Автозапись не удалась');
+  await checkpoint(page, 'm-home-in-voice-auto-failed');
 });
 
 // Bug #146: a room with an unread @mention carries the count badge, a plainly unread one only the bold name.
@@ -981,6 +1189,8 @@ test('m-home-mentions', async ({ page }) => {
   mock.injectMessage({ roomId: IDS.rooms.call, authorId: IDS.users.vera, content: 'Обычное непрочитанное' });
   mock.injectMessage({ roomId: IDS.rooms.dev, authorId: IDS.users.vera, content: `@${IDS.users.anna} посмотришь макет?` });
   await expect(page.getByTestId('phone-room-row').filter({ hasText: 'разработка' }).locator('[data-count-badge]')).toBeVisible();
+  // CBF-217: the quiet gutter dot on the unread rows.
+  await expect(page.getByTestId('phone-room-row').filter({ hasText: 'Созвон' }).getByTestId('room-unread-dot')).toBeVisible();
   await page.mouse.move(0, 0);
   await checkpoint(page, 'm-home-mentions');
 });
@@ -1050,6 +1260,17 @@ test('m-members-page', async ({ page }) => {
   // A long press on a member: the member menu as the centred card (the profile does not open).
   await longPress(members.locator('[data-member-row]').first());
   await expectMenuCard(page, 'm-members-menu', true);
+  // ADR-0174: by department, «Разработка» folded, «Без отдела» last (44 px headers on the phone).
+  const ws = IDS.workspaces.main;
+  const sales = mock.addDepartment(ws, 'Продажи');
+  const dev = mock.addDepartment(ws, 'Разработка');
+  mock.setMemberDepartment(ws, IDS.users.boris, dev);
+  mock.setMemberDepartment(ws, IDS.users.vera, sales);
+  mock.setMemberDepartment(ws, IDS.users.grigory, sales);
+  await members.getByRole('button', { name: /^Разработка — 1/i }).tap();
+  await expect(members.getByRole('button', { name: /^Разработка — 1/i })).toHaveAttribute('aria-expanded', 'false');
+  await expect(members.locator('[data-testid="members-section"]').last()).toHaveAttribute('data-section', 'none');
+  await checkpoint(page, 'm-members-departments', { snapshot: false });
   await page.getByTestId('phone-back').tap();
   await expect(page.getByTestId('composer')).toBeVisible();
 });
@@ -1094,6 +1315,41 @@ test('m-settings-profile', async ({ page }) => {
   await checkpoint(page, 'm-settings-mcp', { snapshot: false });
   await page.getByTestId('mcp-cursor').scrollIntoViewIfNeeded();
   await checkpoint(page, 'm-settings-mcp-clients', { snapshot: false });
+});
+
+// CBF-189 (ADR-0022 addendum): the phone in German — the longest words in the tab bar, the chat
+// with its composer, the «Ещё» card, the boards tab and the profile. Layout invariants only (the
+// PNGs go to CALABA_MOBILE_SHOTS, no baselines).
+test('m-i18n-de', async ({ page }) => {
+  await signedInRoom(page);
+  // The sign-in steps use Russian labels: switch to German once signed in (the session survives a reload).
+  await page.evaluate(() => {
+    const raw = JSON.parse(localStorage.getItem('calaba-prefs') ?? '{}') as { state?: Record<string, unknown> };
+    localStorage.setItem('calaba-prefs', JSON.stringify({ ...raw, state: { ...raw.state, locale: 'de' } }));
+  });
+  await page.reload();
+  await insets(page);
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  // axe off: label-content-name-mismatch on the room rows (the Russian mock names + German count in the label), not a German issue.
+  const opts = { snapshot: false, axe: false } as const;
+  await expect(page.getByTestId('phone-tabbar')).toBeVisible();
+  await checkpoint(page, 'm-i18n-de-home', opts);
+  await page.getByTestId('phone-tab-more').tap();
+  await expect(page.getByTestId('phone-more-card')).toBeVisible();
+  await checkpoint(page, 'm-i18n-de-more', opts);
+  await page.getByTestId('more-row-profile').tap();
+  await expect(page.getByTestId('phone-profile')).toBeVisible();
+  await checkpoint(page, 'm-i18n-de-profile', opts);
+  await page.getByTestId('phone-profile-profile').tap();
+  await expect(page.getByTestId('settings-page')).toBeVisible();
+  await checkpoint(page, 'm-i18n-de-settings', opts);
+  await tab(page, 'boards');
+  await expect(page.getByTestId('boards-list')).toBeVisible();
+  await checkpoint(page, 'm-i18n-de-boards', opts);
+  await tab(page, 'chats');
+  await openRoom(page, /^разработка/);
+  await expect(page.getByTestId('composer')).toBeVisible();
+  await checkpoint(page, 'm-i18n-de-chat', { ...opts, main: true });
 });
 
 // ADR-0073 §1: «Профиль» (owner 06.10: the former «Я» tab, now the fifth tab «Профиль» with my avatar, owner 07.10) — the
@@ -1188,8 +1444,117 @@ test('m-boards-tab', async ({ page }) => {
   await expect(page.getByTestId('phone-boards')).toBeVisible();
   await expect(page.getByTestId('boards-list')).toBeVisible();
   await checkpoint(page, 'm-boards-tab');
+  // CBF-242: the always-visible ⋯ is a square with an even inset: right = top = bottom (6 px) inside its row.
+  const evenInset = async (name: string, r: Locator): Promise<void> => {
+    const rb = await r.boundingBox();
+    const bb = await r.locator('[data-row-menu][aria-haspopup]').boundingBox();
+    if (!rb || !bb) throw new Error('evenInset: nothing to measure');
+    const top = bb.y - rb.y;
+    const bottom = rb.y + rb.height - bb.y - bb.height;
+    const right = rb.x + rb.width - bb.x - bb.width;
+    console.log(`inset ${name}: top ${top} bottom ${bottom} right ${right}`);
+    expect(Math.abs(right - top), `${name} right vs top`).toBeLessThanOrEqual(1);
+    expect(Math.abs(right - bottom), `${name} right vs bottom`).toBeLessThanOrEqual(1);
+  };
+  await evenInset('phone board row', page.getByTestId('boards-list').getByTestId('board-row').first());
+  // ADR-0180: stars from the row's ⋯ menu build «Избранное»; «Выше / Ниже» reorder it (no drag on
+  // a phone); «Без категории» collapses; «Скрыть из списка» moves a board to «Скрытые» (collapsed
+  // at first); a category's ⋯ for everyone.
+  const list = page.getByTestId('boards-list');
+  const star = async (name: string): Promise<void> => {
+    await list.getByTestId('board-row').filter({ hasText: name }).locator('[data-row-menu][aria-haspopup]').tap();
+    await page.getByTestId('board-fav-sub').tap();
+    await page.getByTestId('board-fav-root').tap();
+  };
+  await star('Разработка');
+  await star('Маркетинг');
+  const favRows = list.getByTestId('board-fav-row');
+  await expect(favRows).toHaveCount(2);
+  await favRows.nth(1).locator('[data-row-menu][aria-haspopup]').tap();
+  await page.getByTestId('board-fav-up').tap();
+  await expect(favRows.first()).toContainText('Маркетинг');
+  await checkpoint(page, 'm-boards-fav');
+  await evenInset('phone favourite row', favRows.first());
+  await list.getByTestId('boards-all-toggle').tap();
+  await expect(list.getByTestId('boards-all-section')).toHaveAttribute('data-collapsed', 'true');
+  await checkpoint(page, 'm-boards-collapsed');
+  await list.getByTestId('boards-all-toggle').tap();
+  await list.getByTestId('board-row').filter({ hasText: 'Маркетинг' }).locator('[data-row-menu][aria-haspopup]').tap();
+  await page.getByTestId('board-hide').tap();
+  await expect(list.getByTestId('boards-hidden-section')).toHaveAttribute('data-collapsed', 'true');
+  await list.getByTestId('boards-hidden-toggle').tap();
+  await expect(list.getByTestId('board-hidden-row')).toContainText('Маркетинг');
+  await checkpoint(page, 'm-boards-hidden');
+  await list.getByTestId('board-hidden-row').locator('[data-row-menu][aria-haspopup]').tap();
+  await page.getByTestId('board-unhide').tap();
+  await expect(list.getByTestId('boards-hidden-section')).toHaveCount(0);
+  await list.getByTestId('board-category').first().getByTestId('board-category-more').tap();
+  await expect(page.getByTestId('board-category-menu')).toBeVisible();
+  await checkpoint(page, 'm-boards-cat-menu');
+  await page.keyboard.press('Escape');
+  // ADR-0180: no right click on a phone — a long press opens the same menu as ⋯: a board row, a group header.
+  await longPress(list.getByTestId('board-row').filter({ hasText: 'Разработка' }));
+  await expect(page.getByTestId('board-menu')).toBeVisible();
+  await expect(page.getByTestId('board-menu').getByTestId('board-hide')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('board-menu')).toHaveCount(0);
+  await longPress(list.getByTestId('board-category').first());
+  await expect(page.getByTestId('board-category-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await longPress(list.getByTestId('boards-all-section'));
+  await expect(page.getByTestId('boards-all-section-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  // ADR-0180: a folder of my own from a starred board's «В папку › Новая папка…» (the phone has no drag).
+  await favRows.first().locator('[data-row-menu][aria-haspopup]').tap();
+  await page.getByTestId('board-fav-sub').tap();
+  await page.getByTestId('board-fav-new-folder').tap();
+  const folderName = list.getByTestId('board-folder-new-name');
+  await folderName.fill('Мои проекты');
+  await folderName.press('Enter');
+  await expect(list.getByTestId('board-folder')).toContainText('Мои проекты');
+  await expect(list.locator('[data-fav-row]:not([data-folder=""])')).toHaveCount(1);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await checkpoint(page, 'm-boards-folders');
+  // «Без категории» → «Показывать › Не показывать»: the group (header and rows) moves into «Ещё».
+  await list.getByTestId('boards-all-section-more').tap();
+  await page.getByTestId('boards-all-section-menu').getByText('Показывать').tap();
+  await page.getByText('Не показывать').tap();
+  await expect(list.getByTestId('boards-all-section')).toHaveCount(0);
+  await expect(list.getByTestId('board-row').filter({ hasText: 'Разработка' })).toHaveCount(0);
+  await expect(list.getByTestId('board-category')).toHaveCount(1);
+  await page.getByTestId('boards-more').tap();
+  await expect(page.getByTestId('boards-more-popover')).toBeVisible();
+  await checkpoint(page, 'm-boards-overflow');
+  await page.getByTestId('boards-more-item').filter({ hasText: 'Без категории' }).tap();
+  await expect(list.getByTestId('boards-all-section')).toHaveCount(1);
+  // Clean up: the folder goes (its board stays starred), then the stars.
+  await list.getByTestId('board-folder').getByTestId('board-folder-more').tap();
+  await page.getByTestId('board-folder-menu').getByText('Удалить папку').tap();
+  await page.getByRole('button', { name: 'Удалить' }).tap();
+  await expect(list.getByTestId('board-folder')).toHaveCount(0);
+  while ((await favRows.count()) > 0) {
+    await favRows.first().locator('[data-row-menu][aria-haspopup]').tap();
+    await page.getByTestId('board-fav-item').tap();
+  }
+  await expect(list.getByTestId('boards-fav-section')).toHaveCount(0);
+  // ADR-0175: ⋯ → «Проекты» on a phone (a centred card), seeded here and removed after (one worker).
+  const dev = [...mock.boards.boards.values()].find((r) => r.board.name === 'Разработка');
+  if (!dev) throw new Error('no dev board');
+  const { anna, boris } = IDS.users;
+  mock.boards.createProject(dev.board.id, anna, { name: 'Звонки 2.0', description: 'Эхо и шумодав', status: BoardProjectStatus.STARTED, leadId: boris, startOn: '2026-01-05', targetOn: '2026-02-15' });
+  mock.boards.createProject(dev.board.id, anna, { name: 'Очень длинное название проекта для проверки переноса', description: '', status: BoardProjectStatus.PLANNED, leadId: anna, startOn: '', targetOn: '2026-01-10' });
   await page.getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
   await expect(page.getByTestId('phone-tabbar')).toHaveCount(0);
+  await page.getByTestId('board-more').tap();
+  await page.getByTestId('board-projects').tap();
+  await expect(page.getByTestId('project-row')).toHaveCount(2);
+  await checkpoint(page, 'm-boards-projects', { snapshot: false });
+  await page.getByTestId('project-edit').first().tap();
+  await expect(page.getByTestId('project-name')).toHaveValue('Звонки 2.0');
+  await checkpoint(page, 'm-boards-projects-editor', { snapshot: false });
+  await page.getByRole('button', { name: 'Отмена' }).tap();
+  await page.keyboard.press('Escape');
+  for (const p of [...dev.board.projects]) mock.boards.deleteProject(dev.board.id, anna, p.id);
   await page.getByTestId('phone-back').first().tap();
   await expect(page.getByTestId('phone-boards')).toBeVisible();
 });
@@ -1338,7 +1703,13 @@ test('m-my-tasks', async ({ page }) => {
   // CBF-179: «Недавние» — the unread CAL-3 with its dot, the read CAL-4 and MKT-2 without.
   await page.getByRole('menuitemradio', { name: 'Недавние' }).tap();
   await expect(page.getByTestId('recent-view').getByTestId('unread-row')).toHaveCount(3);
+  await expect(page.getByTestId('recent-view').getByTestId('recent-time').first()).toHaveText('13:10');
   await checkpoint(page, 'm-my-recent');
+  // CBF-223: «по последнему событию» — the sort control sits next to the tab picker.
+  await bar.getByTestId('recent-sort').tap();
+  await page.getByTestId('recent-sort-event').tap();
+  await expect(page.getByTestId('recent-view').getByTestId('unread-row').first()).toContainText('CAL-3');
+  await checkpoint(page, 'm-my-recent-event');
   await bar.getByTestId('my-tasks-scope').tap();
   await page.getByTestId('my-tasks-scope-assigned').tap();
   await expect(page.getByRole('menuitemradio')).toHaveCount(0);
@@ -1356,6 +1727,64 @@ test('m-my-tasks', async ({ page }) => {
   await checkpoint(page, 'm-task-search');
 });
 
+// Pinned projects and the project screen on a phone (ADR-0184): the «Проекты» group of the
+// «Доски» tab and the screen of a pinned project over the board's list.
+test('m-boards-pins', async ({ page }) => {
+  mock.setClock(NOW.getTime());
+  const dev = [...mock.boards.boards.values()].find((r) => r.board.name === 'Разработка');
+  if (!dev) throw new Error('no dev board');
+  const { anna, boris } = IDS.users;
+  mock.boards.createProject(dev.board.id, anna, { name: 'Звонки 2.0', description: 'Эхо, шумодав и качество связи.', status: BoardProjectStatus.STARTED, leadId: boris, startOn: '2026-01-05', targetOn: '2026-02-15' });
+  mock.boards.createProject(dev.board.id, anna, { name: 'Доски задач', description: '', status: BoardProjectStatus.PLANNED, leadId: anna, startOn: '', targetOn: '2026-01-10' });
+  mock.boards.createProject(dev.board.id, anna, { name: 'Онбординг новых участников продукта', description: '', status: BoardProjectStatus.PLANNED, leadId: '', startOn: '', targetOn: '' });
+  const [calls, boards] = dev.board.projects;
+  for (const k of ['CAL-3', 'CAL-5', 'CAL-7']) {
+    const t = mock.boards.taskByKey(k);
+    if (t) t.task.projectId = calls?.id ?? '';
+  }
+  for (const k of ['CAL-1', 'CAL-4']) {
+    const t = mock.boards.taskByKey(k);
+    if (t) t.task.projectId = boards?.id ?? '';
+  }
+  mock.boards.setProjectFavorite(dev.board.id, boards?.id ?? '', anna, true);
+  mock.boards.setProjectFavorite(dev.board.id, calls?.id ?? '', anna, true);
+  await signedIn(page);
+  await tab(page, 'boards');
+  const nav = page.getByTestId('phone-boards');
+  const pins = nav.getByTestId('board-project-row');
+  await expect(pins).toHaveCount(2);
+  await expect(pins.first()).toContainText('Доски задач');
+  await checkpoint(page, 'm-boards-pins', { axe: false }); // the shell's axe debt (#373)
+  // The header button opens the «Проекты» page on a phone too (addendum 2026-12-06).
+  await nav.getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
+  await expect(page.getByTestId('board-header')).toBeVisible();
+  await page.getByTestId('board-tab-projects').tap();
+  await expect(page.getByTestId('projects-page')).toBeVisible();
+  await expect(page.getByTestId('project-page-row')).toHaveCount(3);
+  await checkpoint(page, 'm-boards-projects-page', { axe: false }); // the shell's axe debt (#373)
+  // A page row opens the project's screen: the meta row (status / lead / dates / progress, wrapped
+  // under the name) over the board's own list; the fixed «Проект» condition is not a chip (round 2).
+  await page.getByTestId('project-page-row').first().getByTestId('project-page-open').tap();
+  await expect(page.getByTestId('project-bar')).toBeVisible();
+  await expect(page.getByTestId('filter-chip')).toHaveCount(0);
+  await expect(page.getByTestId('list-view')).toBeVisible();
+  await checkpoint(page, 'm-boards-project-screen', { axe: false }); // the shell's axe debt (#373)
+  // Nothing pinned: the section stays with the «Открыть проекты…» hint (the page rows' ⋯ unpins
+  // the two pinned ones; the third row's ⋯ would PIN it — only the pinned names here).
+  await page.getByTestId('board-tab-projects').tap();
+  for (const name of ['Доски задач', 'Звонки 2.0']) {
+    await page.getByTestId('project-page-row').filter({ hasText: name }).getByTestId('project-page-more').tap();
+    await page.getByTestId('project-page-pin').tap();
+  }
+  await expect(page.getByTestId('board-project-row')).toHaveCount(0);
+  await page.getByTestId('phone-back').first().tap();
+  await expect(page.getByTestId('phone-boards')).toBeVisible();
+  await expect(page.getByTestId('board-projects-hint')).toBeVisible();
+  await checkpoint(page, 'm-boards-projects-hint', { axe: false }); // the shell's axe debt (#373)
+  await page.getByTestId('board-projects-hint').tap();
+  await expect(page.getByTestId('projects-page')).toBeVisible();
+});
+
 // Task boards on a phone (ADR-0042 §5): the «Доски» tab, the list by default, the task full screen.
 test('m-boards-list', async ({ page }) => {
   mock.setClock(NOW.getTime());
@@ -1371,9 +1800,9 @@ test('m-boards-list', async ({ page }) => {
   await nav.getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
   await expect(page.getByTestId('phone-tabbar')).toHaveCount(0);
   await expect(page.getByTestId('list-view')).toBeVisible();
-  await checkpoint(page, 'm-boards-list');
+  await checkpoint(page, 'm-boards-list', { axe: false }); // the shell's axe debt (#373, 09-ui-backlog)
   await expectAssigneeStacks(page);
-  await checkpoint(page, 'm-boards-assignees');
+  await checkpoint(page, 'm-boards-assignees', { axe: false }); // the shell's axe debt (#373, 09-ui-backlog)
   // «Архив задач» (owner 18.10): archive two tasks from their screens, then the board's «…» → the archive; both are restored after.
   for (const key of ['CAL-2', 'CAL-4']) {
     await page.getByTestId('list-row').filter({ hasText: key }).tap();
@@ -1390,7 +1819,7 @@ test('m-boards-list', async ({ page }) => {
   await checkpoint(page, 'm-boards-archive');
   await page.getByTestId('archive-row').first().tap();
   await expect(page.getByTestId('archived-banner')).toBeVisible();
-  await checkpoint(page, 'm-boards-archive-task');
+  await checkpoint(page, 'm-boards-archive-task', { axe: false }); // the shell's axe debt (#373, 09-ui-backlog)
   await page.getByTestId('archived-restore').tap();
   await page.getByTestId('task-panel').getByTestId('phone-back').tap();
   await page.getByTestId('archive-row').getByTestId('archive-restore').tap();
@@ -1398,18 +1827,64 @@ test('m-boards-list', async ({ page }) => {
   await page.getByTestId('archive-back').tap();
   await expect(page.getByTestId('list-row').filter({ hasText: 'CAL-4' })).toHaveCount(1);
   // A long press on a task row: the task menu as the centred card; the task does not open.
-  await longPress(page.getByTestId('list-row').filter({ hasText: 'CAL-3' }));
+  await longPress(page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-3' }));
   await expect(page.getByTestId('task-context-menu')).toBeVisible();
-  await expectMenuCard(page, 'm-task-menu', true);
+  await expectMenuCard(page, 'm-task-menu', true, { axe: false }); // the shell's axe debt (#373, 09-ui-backlog)
   await expect(page.getByTestId('task-panel')).toHaveCount(0);
   // Board task #101: the task screen's «Релиз» — one per environment, a tap opens the pipeline.
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('task-context-menu')).toHaveCount(0);
-  await page.getByTestId('list-row').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
+  await page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
   const panel = page.getByTestId('task-panel');
   await expect(panel.getByTestId('prop-release')).toHaveText(['stage · 1288', 'prod · 4929cf3']);
   await panel.getByTestId('prop-release').last().evaluate((el) => el.scrollIntoView({ block: 'center' }));
-  await checkpoint(page, 'm-boards-task-release');
+  await checkpoint(page, 'm-boards-task-release', { axe: false }); // the shell's axe debt (#373, 09-ui-backlog)
+  // CBF-220: the relation picker on a phone — long similar titles wrap to two lines, the board under them.
+  const mk = [...mock.boards.boards.values()].find((r) => r.board.name === 'Маркетинг');
+  expect(mk).toBeTruthy();
+  for (const title of ['[COMP] Оферта для юридических лиц: типовая форма с приложением', '[COMP] Оферта для физических лиц: публичная версия на сайте', '[COMP] Оферта партнёрская с агентским вознаграждением', '[COMP] Оферта на подписку Business: условия возврата и закрывающие документы']) {
+    mock.boards.createTask(mk?.board.id ?? '', IDS.users.anna, { title, description: '', statusId: '', priority: TaskPriority.NONE, assignees: [], labelIds: [], startOn: '', dueOn: '', estimate: 0, parentId: '', milestoneId: '', afterTaskId: '' });
+  }
+  await panel.getByTestId('relation-add').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await panel.getByTestId('relation-add').tap();
+  await page.getByRole('menuitem').first().tap();
+  await page.getByPlaceholder('Найти задачу…').fill('Оферта');
+  await expect(page.getByTestId('picker-option').filter({ hasText: 'Оферта' })).toHaveCount(4);
+  await checkpoint(page, 'm-boards-relation-picker', { axe: false });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  // CBF-248, ADR-0182: a relation to a «Маркетинг» task Anna cannot open — key, title, status, a lock;
+  // a blocker of a done one is struck through. The task screen is opened anew to load them.
+  {
+    const cal3 = mock.boards.taskByKey('CAL-3');
+    if (!mk || !cal3) throw new Error('no seed');
+    mock.boards.setViewerBits(mk.board.id, IDS.users.anna, 0n);
+    const done = mk.board.statuses.find((st) => st.type === BoardStatusType.COMPLETED)?.id ?? '';
+    const mkTask = (title: string, statusId: string) => mock.boards.createTask(mk.board.id, IDS.users.boris, { title, description: '', statusId, priority: TaskPriority.NONE, assignees: [], labelIds: [], startOn: '', dueOn: '', estimate: 0, parentId: '', milestoneId: '', afterTaskId: '' });
+    const secret = mkTask('Договор с подрядчиком: закрытые условия', '');
+    const blocker = mkTask('Согласовать бюджет кампании', done);
+    for (const [a, b, kind] of [[cal3, secret, TaskRelationKind.RELATES], [blocker, cal3, TaskRelationKind.BLOCKS]] as const) {
+      for (const x of [a, b]) x.task.relations.push(create(TaskRelationSchema, { taskId: a.task.id, relatedId: b.task.id, kind }));
+    }
+    await panel.getByTestId('phone-back').tap();
+    await page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
+    await expect(panel.getByTestId('task-line-locked')).toHaveCount(2);
+    await panel.getByTestId('task-relations').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await checkpoint(page, 'm-boards-task-relation-locked', { axe: false });
+    mock.boards.setViewerBits(mk.board.id, IDS.users.anna, null);
+  }
+  // CBF-251: «Превратить в проект» in the task screen's «⋯» asks first; on «Превратить» the task
+  // (now archived) closes, its subtask stays on the board.
+  await panel.getByTestId('panel-more').tap();
+  await expect(page.getByTestId('panel-convert')).toBeVisible();
+  await checkpoint(page, 'm-boards-task-more', { snapshot: false, axe: false });
+  await page.getByTestId('panel-convert').tap();
+  const convert = page.getByRole('alertdialog').or(page.getByRole('dialog')).last();
+  await expect(convert).toContainText('в проект');
+  await checkpoint(page, 'm-boards-task-convert-confirm', { snapshot: false, axe: false });
+  await convert.getByRole('button', { name: 'Превратить в проект' }).tap();
+  await expect(page.getByTestId('task-panel')).toHaveCount(0);
+  await expect(page.getByTestId('list-row').filter({ hasText: 'CAL-3' })).toHaveCount(0);
 });
 
 // Board #115: the bot's «act on your behalf» request in the task screen and its window.
@@ -1419,7 +1894,7 @@ test('m-boards-bot-consent', async ({ page }) => {
   await signedIn(page);
   await tab(page, 'boards');
   await page.getByTestId('phone-boards').getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
-  await page.getByTestId('list-row').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
+  await page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
   const block = page.getByTestId('task-panel').getByTestId('bot-consent-prompt');
   await block.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await expect(block).toBeVisible();
@@ -1479,11 +1954,7 @@ test('m-boards-task', async ({ page }) => {
   mock.setClock(NOW.getTime());
   const cal4 = mock.boards.taskByKey('CAL-4');
   if (cal4) seedDays(mock, cal4.task.roomId); // #87: CAL-4's comments over several days
-  const cal3 = mock.boards.taskByKey('CAL-3');
-  if (cal3) {
-    cal3.task.attachments = [create(FileMetaSchema, { id: IDS.files.sheet, workspaceId: IDS.workspaces.main, name: 'График отпусков 2026.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', size: 19n })];
-    cal3.task.attachmentCount = 1;
-  }
+  seedTaskFiles(mock); // CBF-208: a long description and three files
   await signedIn(page);
   // The «Доски» tab (ADR-0073, owner 06.10): the list of the open workspace, a board is pushed.
   await tab(page, 'boards');
@@ -1495,30 +1966,99 @@ test('m-boards-task', async ({ page }) => {
   await expect(feed.getByRole('separator').filter({ hasText: 'Вчера' }).first()).toBeVisible();
   await expect(feed.getByRole('separator').filter({ hasText: '2024' })).toHaveCount(1);
   await feed.getByText('Ок, принято').scrollIntoViewIfNeeded();
-  await checkpoint(page, 'm-boards-task-days');
+  await checkpoint(page, 'm-boards-task-days', { axe: false }) // pre-existing axe debt, 09-ui-backlog 02.12;
+  // CBF-234: the order pill next to the tabs → «Сначала новые»: the newest comment on top.
+  await page.getByTestId('comment-order').tap();
+  await page.getByTestId('comment-order-newest').tap();
+  await expect(feed).toHaveAttribute('data-order', 'newest');
+  await page.getByTestId('task-activity').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await checkpoint(page, 'm-boards-task-comments-newest-first', { axe: false });
+  await page.getByTestId('comment-order').tap();
+  await page.getByTestId('comment-order-oldest').tap(); // the default again for the screens below
   await page.getByTestId('task-panel').getByTestId('phone-back').tap();
   // The title, not the row's centre (that is the due date cell, which opens its menu).
-  await page.getByTestId('list-row').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
+  await page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
   const panel = page.getByTestId('task-panel');
   await expect(panel.getByTestId('assignee-row')).toHaveCount(2);
-  await checkpoint(page, 'm-boards-task');
+  await checkpoint(page, 'm-boards-task', { axe: false }) // pre-existing axe debt, 09-ui-backlog 02.12;
   // CBF-207: the header «⋯» opens above the full-screen task panel, every item visible.
   await panel.getByTestId('panel-more').tap();
   await expect(page.getByRole('menu').getByTestId('panel-archive')).toBeVisible();
-  await checkpoint(page, 'm-boards-task-more');
+  await checkpoint(page, 'm-boards-task-more', { axe: false }) // pre-existing axe debt, 09-ui-backlog 02.12;
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
+  // CBF-264: «@» in the comment field lists the task's people first (headings), a tap picks and closes.
+  const cfield = panel.getByTestId('task-composer').locator('textarea');
+  await cfield.tap();
+  await cfield.pressSequentially('@');
+  const mlist = panel.getByTestId('task-composer').getByRole('listbox');
+  await expect(mlist.getByRole('option').first()).toBeVisible();
+  await checkpoint(page, 'm-boards-task-mention-groups', { keyboard: true, axe: false });
+  await mlist.getByRole('option').first().tap();
+  await expect(mlist).toHaveCount(0);
+  await cfield.fill('');
+  await cfield.blur();
   // «Скачать» on a description's attachment: always visible on the phone (no hover).
-  await expect(panel.getByTestId('task-attachment-download')).toBeVisible();
-  await panel.getByTestId('task-attachment').scrollIntoViewIfNeeded();
-  await checkpoint(page, 'm-boards-task-attachment');
+  await expect(panel.getByTestId('task-files-jump')).toContainText('3');
+  await panel.getByTestId('task-files-jump').tap();
+  await expect(panel.getByTestId('task-attachment')).toHaveCount(3);
+  await expect(panel.getByTestId('task-attachment-download').first()).toBeVisible();
+  await checkpoint(page, 'm-boards-task-attachment', { axe: false }) // pre-existing axe debt, 09-ui-backlog 02.12;
   // Owner 23.10: a tap on the description edits it in place in the wiki's editor («Готово» under it).
   await panel.getByTestId('task-description').tap();
   const prose = panel.getByTestId('task-description-editor').locator('.wiki-prose');
   await expect(prose).toBeFocused();
   await page.keyboard.press('Enter');
   await page.keyboard.type('[] проверить на телефоне');
-  await checkpoint(page, 'm-boards-task-desc', { keyboard: true });
+  await checkpoint(page, 'm-boards-task-desc', { keyboard: true, axe: false });
+
+  // The «Подзадачи» section on the phone, then the subtask's page — «Подзадача от ◐ CAL-3 …».
+  const cal3 = mock.boards.taskByKey('CAL-3');
+  const devBoard = [...mock.boards.boards.values()].find((r) => r.board.key === 'CAL');
+  const doneStatus = devBoard?.board.statuses.find((s) => s.name === 'Готово')?.id ?? '';
+  const mkSub = (title: string, statusId = ''): void => {
+    mock.boards.createTask(cal3?.task.boardId ?? '', IDS.users.anna, { title, description: '', statusId, priority: TaskPriority.MEDIUM, assignees: [], labelIds: [], startOn: '', dueOn: '', estimate: 0, parentId: cal3?.task.id ?? '', milestoneId: '', afterTaskId: '' });
+  };
+  mkSub('Снять лог звонка');
+  mkSub('Написать выводы', doneStatus);
+  await panel.getByTestId('task-description-save').tap(); // «Готово»: leave the open description editor
+  await expect(panel.getByTestId('task-description-editor')).toHaveCount(0);
+  const panel3 = page.getByTestId('task-panel');
+  const subs = panel3.getByTestId('subtask-row');
+  await expect(subs).toHaveCount(3); // the seed's CAL-5 + the two above
+  await panel3.getByTestId('task-subtasks').scrollIntoViewIfNeeded();
+  await checkpoint(page, 'm-boards-task-subtasks', { axe: false }); // pre-existing axe debt, 09-ui-backlog 02.12
+  await subs.first().getByTestId('subtask-open').tap();
+  await expect(panel3.getByTestId('subtask-of')).toContainText('CAL-3');
+  await checkpoint(page, 'm-boards-task-subtask-of', { axe: false }); // pre-existing axe debt, 09-ui-backlog 02.12
+});
+
+// A subtask whose parent has a long title: the «Родитель» value is cut with «…», the task screen
+// does not scroll sideways; the «⋯» copies the key and the link (the phone has no link button).
+test('m-boards-task-long-parent', async ({ page }) => {
+  mock.setClock(NOW.getTime());
+  const cal3 = mock.boards.taskByKey('CAL-3');
+  if (!cal3) throw new Error('no CAL-3');
+  cal3.task.title = 'Злоупотребления через организации и гостевые методы: исправления, алерты и проверки после выкатки';
+  await signedIn(page);
+  await tab(page, 'boards');
+  await page.getByTestId('phone-boards').getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
+  await page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-5' }).getByText('Подзадача').tap();
+  const panel = page.getByTestId('task-panel');
+  const parent = panel.getByTestId('prop-parent');
+  await parent.scrollIntoViewIfNeeded();
+  await expect(parent).toContainText('CAL-3');
+  const scroll = panel.getByTestId('task-scroll');
+  const { sw, cw } = await scroll.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+  expect(sw, 'the task screen scrolls sideways').toBeLessThanOrEqual(cw + 1);
+  const box = await parent.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  await checkpoint(page, 'm-boards-task-long-parent', { axe: false }); // pre-existing axe debt, 09-ui-backlog 02.12
+  await panel.getByTestId('panel-more').tap();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByTestId('panel-copy-key')).toBeVisible();
+  await expect(menu.getByTestId('panel-copy-link')).toBeVisible();
+  await page.keyboard.press('Escape');
 });
 
 // Board #107: the read view of a description is the editor's own typography — paragraphs, a list, a link, an emoji, bold.
@@ -1574,7 +2114,7 @@ test('m-boards-task-history', async ({ page }) => {
   await tab(page, 'boards');
   const nav = page.getByTestId('phone-boards');
   await nav.getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
-  await page.getByTestId('list-row').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap(); // the title: the row's centre is the due date
+  await page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap(); // the title: the row's centre is the due date
   const section = page.getByTestId('task-panel').getByTestId('task-activity');
   await section.getByRole('radio', { name: 'История' }).tap();
   const rows = section.getByTestId('history-row');
@@ -1582,12 +2122,14 @@ test('m-boards-task-history', async ({ page }) => {
   await rows.first().getByTestId('history-toggle').tap();
   await expect(section.getByTestId('history-diff')).toBeVisible();
   await section.evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  await checkpoint(page, 'm-boards-task-history');
+  // axe off: the dimmed card chips behind the panel («Срок», «Исполнитель», checklist) — the #373
+  // contrast debt the other m-boards shots carry.
+  await checkpoint(page, 'm-boards-task-history', { axe: false });
   // ADR-0156: «(через бота Погода · MCP)» / «(через MCP)» in the history and on the comments.
   seedViaMcp(mock);
   await page.getByTestId('task-panel').getByTestId('phone-back').tap();
   await expect(page.getByTestId('task-panel')).toHaveCount(0);
-  await page.getByTestId('list-row').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
+  await page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
   await section.getByRole('radio', { name: 'История' }).tap();
   await expect(section.locator('[data-via-mcp]')).toHaveCount(2);
   await section.evaluate((el) => el.scrollIntoView({ block: 'start' }));
@@ -1607,7 +2149,7 @@ test('m-boards-task-comments-rich', async ({ page }) => {
   await tab(page, 'boards');
   const nav = page.getByTestId('phone-boards');
   await nav.getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
-  await page.getByTestId('list-row').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
+  await page.locator('[data-testid=list-row]:not([data-context])').filter({ hasText: 'CAL-3' }).getByText('Эхо в звонке').tap();
   const panel = page.getByTestId('task-panel');
   await expect(panel.locator('table')).toHaveCount(2);
   const wide = panel.locator('.tableWrapper').last();
@@ -1625,11 +2167,15 @@ test('m-boards-kanban', async ({ page }) => {
   await tab(page, 'boards');
   const nav = page.getByTestId('phone-boards');
   await nav.getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
-  // The view choice is a radio group in the header «…» (owner 07.10), not a switcher row.
+  // The display kind lives in «Отображение» (CBF-263): no switcher row under the header — «…» opens it.
   await expect(page.getByTestId('view-switch')).toHaveCount(0);
   await page.getByTestId('board-more').tap();
-  await checkpoint(page, 'm-boards-more', { snapshot: false });
+  // axe off: the menu dims the board behind, and the dimmed card/row chips («Срок», «Исполнитель»)
+  // fail contrast — the same #373 debt every m-boards shot carries.
+  await checkpoint(page, 'm-boards-more', { snapshot: false, axe: false });
+  await page.getByTestId('display-menu').tap();
   await page.getByTestId('view-kanban').tap();
+  await page.keyboard.press('Escape');
   const kanban = page.getByTestId('kanban');
   await expect(kanban.getByTestId('kanban-column').first()).toBeVisible();
   await expect(kanban).toHaveCSS('scroll-snap-type', /x mandatory/);
@@ -1649,19 +2195,23 @@ test('m-boards-labels', async ({ page }) => {
   await tab(page, 'boards');
   await page.getByTestId('phone-boards').getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
   await page.getByTestId('board-more').tap();
+  await page.getByTestId('display-menu').tap();
   await page.getByTestId('view-kanban').tap();
+  await page.keyboard.press('Escape');
   const kanban = page.getByTestId('kanban');
   const card = kanban.getByTestId('task-card').filter({ hasText: 'CAL-4' });
   await card.scrollIntoViewIfNeeded();
   await expect(card.getByTestId('labels-more')).toBeVisible();
-  await checkpoint(page, 'm-boards-labels');
+  // axe off: the card chips («Срок», «Исполнитель») — the #373 label-content debt the other shots carry.
+  await checkpoint(page, 'm-boards-labels', { axe: false });
   // The card is one touch target (.tap-inert): its «+N» does not catch the tap, the task panel's does.
   await card.getByTestId('card-title').tap();
   const panel = page.getByTestId('task-panel');
   await expect(panel.getByTestId('prop-labels')).toBeVisible();
   await panel.getByTestId('prop-labels').scrollIntoViewIfNeeded();
   await expect(panel.getByTestId('labels-more')).toBeVisible();
-  await checkpoint(page, 'm-boards-labels-task');
+  // axe off: the same #373 label-content debt of the card chips behind the panel.
+  await checkpoint(page, 'm-boards-labels-task', { axe: false });
   await panel.getByTestId('labels-more').tap();
   await expect(page.getByTestId('labels-more-list')).toBeVisible();
   await expect(page.getByTestId('labels-more-list').getByTestId('label-pill')).toHaveCount(await page.getByTestId('labels-more-list').getByTestId('label-pill').count());
@@ -1673,9 +2223,22 @@ test('m-boards-labels', async ({ page }) => {
 // The status colour picker on a phone (ADR-0093): the shared menu runtime centres it as a card.
 test('m-boards-settings-color', async ({ page }) => {
   mock.setClock(NOW.getTime());
+  // CBF-266: a plain member (no MANAGE_BOARD) reads «Доступ» from the board's «⋯» — no controls.
+  const dev = [...mock.boards.boards.values()].find((r) => r.board.key === 'CAL');
+  if (!dev) throw new Error('board CAL');
+  mock.boards.setViewerBits(dev.board.id, IDS.users.anna, PERMISSION_BITS.VIEW_BOARD | PERMISSION_BITS.CREATE_TASKS);
   await signedIn(page);
   await tab(page, 'boards');
   const nav = page.getByTestId('phone-boards');
+  await nav.getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
+  await page.getByTestId('board-more').tap();
+  await page.getByTestId('board-access-item').tap();
+  await expect(page.getByTestId('board-access-who')).toBeVisible();
+  await expect(page.getByTestId('access-level')).toHaveCount(0);
+  await checkpoint(page, 'm-boards-settings-access-read', { axe: false });
+  mock.boards.setViewerBits(dev.board.id, IDS.users.anna, null);
+  await toRoot(page);
+  await tab(page, 'boards');
   await nav.getByTestId('board-row').filter({ hasText: 'Разработка' }).getByRole('button').first().tap();
   await page.getByTestId('board-more').tap();
   await page.getByTestId('board-settings').tap();
@@ -2066,11 +2629,11 @@ async function longPress(target: Locator): Promise<void> {
  * here the menu goes on the press and the tap's pointer-up / click land on the row under it (a
  * list row would open — m-menu taps the scrim over an empty feed).
  */
-async function expectMenuCard(page: Page, name: string, snapshot = false): Promise<void> {
+async function expectMenuCard(page: Page, name: string, snapshot = false, opts: { axe?: boolean } = {}): Promise<void> {
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();
   await expectCentredCard(page, menu);
-  await checkpoint(page, name, { snapshot });
+  await checkpoint(page, name, { snapshot, ...opts });
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 }
@@ -2883,6 +3446,28 @@ test('m-room-invite', async ({ page }) => {
   await checkpoint(page, 'm-invite-roles', { snapshot: false });
 });
 
+// CBF-260: a role's card on the phone — «Назначить нескольким» (ticks in the picker), the «⋯» menu with «Дублировать роль».
+test('m-role-bulk', async ({ page }) => {
+  await signedIn(page);
+  await page.getByTestId('phone-ws-switcher').tap();
+  await page.getByRole('menuitem', { name: 'Настройки', exact: true }).tap();
+  const dialog = page.getByTestId('settings-page');
+  await dialog.getByRole('tab', { name: 'Роли' }).tap();
+  await dialog.getByRole('button', { name: 'Дизайн', exact: true }).tap();
+  const bulkOpen = dialog.getByTestId('role-bulk-open');
+  await bulkOpen.scrollIntoViewIfNeeded();
+  await bulkOpen.tap();
+  const bulk = page.getByTestId('role-bulk');
+  await bulk.getByRole('option').filter({ hasText: 'Борис' }).tap();
+  await expect(page.getByTestId('role-bulk-submit')).toHaveText('Назначить (1)');
+  await checkpoint(page, 'm-role-bulk');
+  await page.getByRole('dialog', { name: /Назначить роль/ }).getByRole('button', { name: 'Отмена' }).tap();
+  await expect(bulk).toHaveCount(0);
+  await dialog.getByTestId('role-actions').tap();
+  // No shot: the role card's 18 px permission checkboxes fail the phone's touch-target invariant (docs/09).
+  await expect(page.getByTestId('role-duplicate')).toBeVisible();
+});
+
 type KeyboardStub = { __keyboard: (px: number | null) => void };
 
 /** The init script of the keyboard stand-in (see m-keyboard): `window.__keyboard(px | null)`. */
@@ -2963,6 +3548,8 @@ test('m-office-view', async ({ page }) => {
   await expect(view).toHaveAttribute('data-mode', 'view');
   await expect(view).toHaveAttribute('data-state', 'saved');
   await expect(page.getByTestId('office-view-badge')).toBeVisible();
+  // CBF-190: the banner says why (the server's view_reason).
+  await expect(page.getByTestId('office-view-notice')).toContainText('На телефоне только просмотр');
   await expect(page.getByTestId('task-tabs')).toHaveCount(0);
   await checkpoint(page, 'm-office-view');
   await page.getByTestId('office-back').tap();

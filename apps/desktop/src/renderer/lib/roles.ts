@@ -4,6 +4,7 @@ import {
   BILLING_BITS,
   BILLING_PERMISSIONS,
   BUILTIN_ROLE_POSITION,
+  CONVERSATION_BITS,
   PERMISSION_BITS,
   ROLE_DEFAULTS,
   ROLE_TARGET_ID,
@@ -378,6 +379,14 @@ export function billingEditableBits(a: RoleActor, r: Pick<Role, 'position' | 'bu
 }
 
 /**
+ * «Читать все переговоры» (VIEW_CONVERSATIONS, ADR-0181 §6.4) on a role: only the workspace owner
+ * grants or revokes it (the server's 403 OWNER_ONLY), never on the guest role, on a role I may edit.
+ */
+export function conversationsEditable(a: RoleActor, r: Pick<Role, 'position' | 'builtin'>): boolean {
+  return a.owner && !isFullRole(r) && r.builtin !== WorkspaceRole.GUEST && canEditRole(a, r);
+}
+
+/**
  * The role's bits with billing permission `name` switched: on adds it and what it implies (MANAGE →
  * TOPUP → VIEW), off removes it and what implies it — the stored bits always match what the
  * checkboxes show and what the server computes.
@@ -405,11 +414,58 @@ export function canAssignRole(a: RoleActor, role: Pick<Role, 'position' | 'built
   if (!canAssignRoles(a)) return false;
   // ADR-0087: roles with billing bits are the owner's to give and take.
   if ((role.permissions & BILLING_PERMISSIONS) !== 0n && !a.owner) return false;
+  // ADR-0181 §6.4: so are roles that read every conversation.
+  if ((role.permissions & CONVERSATION_BITS.VIEW) !== 0n && !a.owner) return false;
   if (role.builtin === WorkspaceRole.MEMBER || role.builtin === WorkspaceRole.GUEST || role.builtin === WorkspaceRole.OWNER) return false;
   if (role.builtin === WorkspaceRole.ADMIN) return a.owner && !self;
   if (!a.owner && role.position >= a.top) return false;
   if (!a.admin && (role.permissions & ~a.perms) !== 0n) return false;
   return self || a.owner || targetTop < a.top;
+}
+
+/**
+ * «Дублировать роль» (CBF-260): the copy is created like any new role (POST …/roles, server
+ * checkGrant), so only a custom role I may edit (the copy goes right below it), when I may create
+ * roles, and with no bit I could not put on a new role myself: never ADMINISTRATOR, billing and
+ * VIEW_CONVERSATIONS the owner's, MANAGE_ROLES / MANAGE_WORKSPACE an admin's, the rest within mine.
+ */
+export function canDuplicateRole(a: RoleActor, r: Pick<Role, 'position' | 'builtin' | 'permissions'>): boolean {
+  if (!isCustomRole(r) || !canCreateRole(a) || !canEditRole(a, r)) return false;
+  const ownerOnly = BILLING_PERMISSIONS | CONVERSATION_BITS.VIEW;
+  if ((r.permissions & ADMINISTRATOR) !== 0n) return false;
+  if (!a.owner && (r.permissions & ownerOnly) !== 0n) return false;
+  if (a.admin) return true;
+  const rest = r.permissions & ~ownerOnly;
+  return (rest & (MANAGE_ROLES | MANAGE_WORKSPACE)) === 0n && (rest & ~a.perms) === 0n;
+}
+
+/** Length in characters as the server counts them (code points). */
+const charCount = (s: string): number => Array.from(s).length;
+
+/**
+ * The copy's name: `copyOf(name)` («Дизайн (копия)»), then «… 2», «… 3» while taken; a long name
+ * is cut with «…» so that the result stays within ROLE_NAME_MAX characters.
+ */
+export function copyRoleName(name: string, roles: readonly Pick<Role, 'id' | 'name'>[], copyOf: (name: string) => string): string {
+  const chars = Array.from(name);
+  for (let i = 1; ; i++) {
+    const tail = i === 1 ? '' : ` ${i}`;
+    const over = charCount(copyOf(name) + tail) - ROLE_NAME_MAX;
+    const n = over > 0 ? copyOf(`${chars.slice(0, Math.max(1, chars.length - over - 1)).join('')}…`) + tail : copyOf(name) + tail;
+    if (roleNameError(n, roles) === null) return n;
+  }
+}
+
+/**
+ * The custom roles' order (highest first, PUT …/roles/order) that puts the copy `copyId` right
+ * below `sourceId`; `before` is the role list before the copy was created (it went to the
+ * bottom). Null when the copy is there already (the source was the lowest custom role).
+ */
+export function orderWithCopy(before: readonly Role[], sourceId: string, copyId: string): string[] | null {
+  const ids = sortRoles(before.filter(isCustomRole)).map((r) => r.id);
+  const i = ids.indexOf(sourceId);
+  if (i < 0 || i === ids.length - 1) return null;
+  return [...ids.slice(0, i + 1), copyId, ...ids.slice(i + 1)];
 }
 
 /**

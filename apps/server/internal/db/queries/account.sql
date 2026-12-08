@@ -10,7 +10,7 @@ UPDATE users SET
     settings = '{}', timezone = NULL, locale = NULL, presence_status = NULL, presence_until = NULL,
     birthday_day = NULL, birthday_month = NULL, birthday_year = NULL, birthday_hidden = true,
     username = NULL, phone = NULL, task_notify_off = DEFAULT, task_notify_bots = DEFAULT,
-    calendar_zones = DEFAULT, storage_quota_bytes = NULL, hide_message_text_in_notifications = DEFAULT,
+    calendar_zones = DEFAULT, board_sidebar_hidden = DEFAULT, board_sidebar_counted = DEFAULT, board_sidebar_order = DEFAULT, storage_quota_bytes = NULL, hide_message_text_in_notifications = DEFAULT,
     voice_muted = DEFAULT, voice_deafened = DEFAULT, voice_mute_at = NULL,
     disabled_at = coalesce(disabled_at, now()), deleted_at = now()
 WHERE id = $1 AND NOT is_guest AND NOT is_bot AND deleted_at IS NULL
@@ -51,7 +51,7 @@ WITH
     declines AS (DELETE FROM bot_delegation_declines WHERE bot_delegation_declines.user_id = sqlc.arg('user_id')::uuid),
     devices AS (DELETE FROM push_devices WHERE push_devices.user_id = sqlc.arg('user_id')::uuid),
     people_notes AS (DELETE FROM user_notes WHERE user_notes.author_id = sqlc.arg('user_id')::uuid OR user_notes.subject_id = sqlc.arg('user_id')::uuid),
-    owned_bots AS (UPDATE bots SET acts_as_owner = false, acts_as_owner_since = NULL WHERE bots.owner_user_id = sqlc.arg('user_id')::uuid AND bots.acts_as_owner)
+    owned_bots AS (UPDATE bots SET acts_as_owner = false, acts_as_owner_since = NULL, owner_conversations = false WHERE bots.owner_user_id = sqlc.arg('user_id')::uuid AND bots.acts_as_owner)
 SELECT 1;
 
 -- name: DeleteUserNotesRooms :many

@@ -1,8 +1,8 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import { timestampFromMs } from '@bufbuild/protobuf/wkt';
-import { TaskActivitySchema, TaskSchema, type Task } from '@calaba/protocol';
+import { BoardFavoriteFolderSchema, BoardPlacementSchema, BoardProjectSchema, BoardSchema, TaskActivitySchema, TaskSchema, type Board, type Task } from '@calaba/protocol';
 import { describe, expect, it } from 'vitest';
-import { EMPTY_DATA, appendActivity, removeTask, setBoardTasks, upsertTask, type BoardsData } from './reducers';
+import { EMPTY_DATA, appendActivity, removeTask, setBoardTasks, setFavorite, setFavoriteLayout, setHidden, setPlacements, upsertBoard, upsertTask, type BoardsData } from './reducers';
 
 const task = (id: string, statusId: string, position: number, p: MessageInitShape<typeof TaskSchema> = {}): Task =>
   create(TaskSchema, { id, boardId: 'b1', workspaceId: 'w1', statusId, position, key: `CAL-${id}`, title: id, roomId: `r-${id}`, ...p });
@@ -109,5 +109,75 @@ describe('board reducers', () => {
     expect(d.activity).toBe(before);
     expect(d.activityGone['t1']).toEqual(['01', '02', '00']);
     expect(appendActivity(d, undefined, '', '')).toEqual({});
+  });
+});
+
+describe('my sidebar marks (CBF-242, ADR-0180)', () => {
+  const board = (id: string, p: MessageInitShape<typeof BoardSchema> = {}) => create(BoardSchema, { id, workspaceId: 'w1', name: id, ...p });
+  const data = (): BoardsData => ({ ...EMPTY_DATA, boards: { a: board('a', { favorite: true, favoritePosition: 0 }), b: board('b'), c: board('c', { workspaceId: 'w2', favorite: true }) } });
+
+  it('a BOARD_UPDATE (zero marks) keeps my star, its place and my hidden mark', () => {
+    let d = data();
+    d = { ...d, ...setHidden(d, 'b', true) };
+    d = { ...d, ...upsertBoard(d, board('a', { name: 'renamed' }), true) };
+    d = { ...d, ...upsertBoard(d, board('b'), true) };
+    expect([d.boards['a']?.favorite, d.boards['a']?.name, d.boards['b']?.hidden]).toEqual([true, 'renamed', true]);
+  });
+
+  it('a layout stars the placed boards with their folder and place, unstars the rest of that workspace only, replaces its folders', () => {
+    let d: BoardsData = { ...data(), favFolders: { old: create(BoardFavoriteFolderSchema, { id: 'old', workspaceId: 'w1' }), other: create(BoardFavoriteFolderSchema, { id: 'other', workspaceId: 'w2' }) } };
+    const f1 = create(BoardFavoriteFolderSchema, { id: 'f1', workspaceId: 'w1', name: 'F', position: 0 });
+    const placed = new Map([['b', { folderId: 'f1', position: 0 }]]);
+    d = { ...d, ...setFavoriteLayout(d, 'w1', [f1], placed) };
+    expect([d.boards['a']?.favorite, d.boards['b']?.favorite, d.boards['b']?.favoriteFolderId, d.boards['c']?.favorite]).toEqual([false, true, 'f1', true]);
+    expect(Object.keys(d.favFolders).sort()).toEqual(['f1', 'other']);
+    expect(setFavoriteLayout(d, 'w1', [f1], placed)).toEqual({});
+    // A plain star goes to the root.
+    d = { ...d, ...setFavorite(d, 'b', true, 3) };
+    expect([d.boards['b']?.favoriteFolderId, d.boards['b']?.favoritePosition]).toEqual(['', 3]);
+  });
+});
+
+describe('my pinned projects (ADR-0184)', () => {
+  const board = (id: string, p: MessageInitShape<typeof BoardSchema> = {}) => create(BoardSchema, { id, workspaceId: 'w1', name: id, ...p });
+  const pins = (): BoardsData => ({
+    ...EMPTY_DATA,
+    boards: { a: board('a', { projects: [create(BoardProjectSchema, { id: 'p1', boardId: 'a', name: 'P1' }), create(BoardProjectSchema, { id: 'p2', boardId: 'a', name: 'P2' })] }) },
+    projectFavs: { p1: { projectId: 'p1', workspaceId: 'w1', position: 0 }, p2: { projectId: 'p2', workspaceId: 'w1', position: 1 } },
+  });
+
+  it('a board refetch after READY (GET /api/boards/{id}) keeps the pins of the projects it still lists', () => {
+    const d = pins();
+    const again = { ...d, ...upsertBoard(d, d.boards['a'] as Board) }; // the same projects, as the GET answer carries them
+    expect(again.projectFavs).toBe(d.projectFavs);
+  });
+
+  it('only the pins of the projects that left the board go (deleted — the server drops the rows by cascade)', () => {
+    const d = pins();
+    const next = board('a', { projects: [create(BoardProjectSchema, { id: 'p1', boardId: 'a', name: 'P1' })] });
+    const shrunk = { ...d, ...upsertBoard(d, next) };
+    expect(Object.keys(shrunk.projectFavs)).toEqual(['p1']);
+    // A project added later does not touch the pins.
+    const grown = { ...shrunk, ...upsertBoard(shrunk, board('a', { projects: [...next.projects ?? [], create(BoardProjectSchema, { id: 'p3', boardId: 'a', name: 'P3' })] })) };
+    expect(Object.keys(grown.projectFavs)).toEqual(['p1']);
+  });
+});
+
+describe('my placements (ADR-0180)', () => {
+  const b = (id: string, ws = 'w1') => create(BoardSchema, { id, workspaceId: ws, name: id });
+  it('sets, replaces and clears the placements of one workspace; another workspace and an upsert keep theirs', () => {
+    let d: BoardsData = { ...EMPTY_DATA, boards: { a: b('a'), c: b('c'), z: b('z', 'w2') } };
+    d = { ...d, ...setPlacements(d, 'w2', [create(BoardPlacementSchema, { boardId: 'z', categoryId: 'k', position: 1 })]) };
+    d = { ...d, ...setPlacements(d, 'w1', [create(BoardPlacementSchema, { boardId: 'a', folderId: 'f', position: 0 })]) };
+    expect(d.boards['a']?.placement?.folderId).toBe('f');
+    expect(d.boards['c']?.placement).toBeUndefined();
+    // A board event without the person's fields keeps the placement.
+    d = { ...d, ...upsertBoard(d, b('a')) };
+    expect(d.boards['a']?.placement?.folderId).toBe('f');
+    const same = setPlacements(d, 'w1', [create(BoardPlacementSchema, { boardId: 'a', folderId: 'f', position: 0 })]);
+    expect(same).toEqual({});
+    d = { ...d, ...setPlacements(d, 'w1', []) };
+    expect(d.boards['a']?.placement).toBeUndefined();
+    expect(d.boards['z']?.placement?.categoryId).toBe('k');
   });
 });

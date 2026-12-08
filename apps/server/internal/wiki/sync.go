@@ -170,12 +170,24 @@ func (b wikiBackend) Authorize(ctx context.Context, id auth.Identity, page uuid.
 // snapshotMeta is the JSON of a SNAPSHOT_POST.
 type snapshotMeta struct {
 	PlainText string `json:"plain_text"`
-	Title     string `json:"title"`
-	Preview   string `json:"preview"`
+	// Markdown: the page as Markdown (CBF-196, @calaba/wiki-doc toMarkdown); nil = the client sent
+	// none (an older one): the stored Markdown is cleared, readers fall back to plain_text.
+	Markdown *string `json:"markdown,omitempty"`
+	Title    string  `json:"title"`
+	Preview  string  `json:"preview"`
 	// Broadcast: the state holds an edit no UPDATE carried (a transaction too big for a frame):
 	// the other sockets of the page get it as a SNAPSHOT. Otherwise the post is a silent
 	// compaction.
 	Broadcast bool `json:"broadcast,omitempty"`
+}
+
+// stripNUL removes U+0000 from client text: Postgres text columns reject it, which failed the
+// whole snapshot (CBF-196).
+func stripNUL(s string) string {
+	if strings.IndexByte(s, 0) < 0 {
+		return s
+	}
+	return strings.ReplaceAll(s, "\x00", "")
 }
 
 func (wikiBackend) DecodeMeta(raw []byte) (any, bool, error) {
@@ -192,8 +204,13 @@ func (wikiBackend) DecodeMeta(raw []byte) (any, bool, error) {
 func (b wikiBackend) PostSnapshot(ctx context.Context, p ysync.Post) (ysync.Result, error) {
 	s, uid, page, state := b.s, p.By, p.Doc, p.State
 	meta := p.Meta.(snapshotMeta)
-	text := clipBytes(meta.PlainText, MaxText)
-	preview := clip(strings.Join(strings.Fields(meta.Preview), " "), 200)
+	text := clipBytes(stripNUL(meta.PlainText), MaxText)
+	var markdown *string
+	if meta.Markdown != nil {
+		md := clipBytes(stripNUL(*meta.Markdown), MaxText)
+		markdown = &md
+	}
+	preview := clip(strings.Join(strings.Fields(stripNUL(meta.Preview)), " "), 200)
 	title := clip(strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return ' '
@@ -218,7 +235,7 @@ func (b wikiBackend) PostSnapshot(ctx context.Context, p ysync.Post) (ysync.Resu
 			return err
 		}
 		through = seq
-		row, err := q.SetWikiPageContent(ctx, sqlc.SetWikiPageContentParams{ID: page, PlainText: text, Preview: preview,
+		row, err := q.SetWikiPageContent(ctx, sqlc.SetWikiPageContentParams{ID: page, PlainText: text, Markdown: markdown, Preview: preview,
 			DocSize: int32(len(state)), UpdatedBy: &uid}) //nolint:gosec // ≤ MaxState
 		if err != nil {
 			return err

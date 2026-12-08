@@ -2,7 +2,7 @@ import { isCalendarLink } from '../shared/calendarLink';
 import { readFileSync } from 'node:fs';
 import { cpus, hostname } from 'node:os';
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain, nativeTheme, powerMonitor, screen, shell, systemPreferences, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, powerMonitor, screen, shell, systemPreferences, type IpcMainInvokeEvent } from 'electron';
 import log from 'electron-log/main';
 import {
   IPC,
@@ -11,6 +11,7 @@ import {
   type CaptureSelection,
   type DownloadArgs,
   type LoginArgs,
+  type LoginTwoFactorArgs,
   type PermissionStatus,
   type PrivacyPane,
   type ProcessMetrics,
@@ -30,6 +31,7 @@ import {
   getAccessToken,
   guestJoin,
   login,
+  loginTwoFactor,
   logout,
   register,
   restore,
@@ -50,10 +52,11 @@ import { prepareDragOut, startDragOut } from './dragOut';
 import { decodeImageNative } from './imageDecode';
 import { cancelCapture, captureNext, pttStatus, setBinding } from './ptt';
 import { getSettings, updateSettings } from './settings';
-import { parseMainStrings, setMainStrings } from './strings';
+import { mainStrings, parseMainStrings, setMainStrings } from './strings';
 import { refreshTrayIcon, setTrayBadge, setTrayState } from './tray';
 import { setMenuState } from './appMenu';
-import { parseMenuState } from '../shared/menu';
+import { formatMenuItems } from './contextMenuModel';
+import { parseFormatMenu, parseMenuState, type FormatMenuKind } from '../shared/menu';
 import { checkForUpdates, downloadUpdate, installUpdate, updateChannelChanged, updateSettingsChanged, updatesNudge, updateStatus } from './updater';
 import { reloadIfServerChanged } from './csp';
 import { setResumeSeat, takeResumeVoice } from './resumeVoice';
@@ -89,6 +92,11 @@ function obj(v: unknown): Record<string, unknown> {
 function parseLogin(v: unknown): LoginArgs {
   const r = obj(v);
   return { serverUrl: str(r['serverUrl'], 512), email: str(r['email'], 320), password: str(r['password'], 256) };
+}
+
+function parseLoginTwoFactor(v: unknown): LoginTwoFactorArgs {
+  const r = obj(v);
+  return { serverUrl: str(r['serverUrl'], 512), challenge: str(r['challenge'], 256), code: str(r['code'], 64) };
 }
 
 function parseRegister(v: unknown): RegisterArgs {
@@ -145,6 +153,7 @@ function parseSettings(v: unknown): Partial<AppSettings> {
     out.updateChannel = r['updateChannel'];
   }
   if (r['closeToTray'] !== undefined) out.closeToTray = Boolean(r['closeToTray']);
+  if (r['confirmQuitInCall'] !== undefined) out.confirmQuitInCall = Boolean(r['confirmQuitInCall']);
   if (r['monoTrayIcon'] !== undefined) out.monoTrayIcon = Boolean(r['monoTrayIcon']);
   return out;
 }
@@ -211,6 +220,7 @@ export function registerIpc(): void {
     return r;
   };
   handle(IPC.authLogin, async (_e, a) => afterAuth(await login(parseLogin(a))));
+  handle(IPC.authLoginTwoFactor, async (_e, a) => afterAuth(await loginTwoFactor(parseLoginTwoFactor(a))));
   handle(IPC.authRegister, async (_e, a) => afterAuth(await register(parseRegister(a))));
   handle(IPC.authGuestJoin, (_e, a) => {
     const r = obj(a);
@@ -384,6 +394,18 @@ export function registerIpc(): void {
 
   // ---- macOS menu ----
   handle(IPC.menuState, (_e, a) => setMenuState(parseMenuState(a)));
+  // A composer field's context menu over a selection: the renderer prevented the page's
+  // contextmenu (so no native 'context-menu' fallback pops too) and asks for this one.
+  handle(IPC.menuFormatPopup, (e, a) => {
+    const req = parseFormatMenu(a);
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!req || !win) return null;
+    return new Promise<FormatMenuKind | null>((resolve) => {
+      const menu = Menu.buildFromTemplate(formatMenuItems(req, mainStrings(), resolve));
+      // A click may be dispatched after the menu reports closing (macOS): give it a moment.
+      menu.popup({ window: win, callback: () => setTimeout(() => resolve(null), 100) });
+    });
+  });
 
   // ---- files ----
   handle(IPC.filesDownload, (_e, a) => {

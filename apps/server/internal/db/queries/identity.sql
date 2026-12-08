@@ -256,13 +256,17 @@ SELECT uuidv7()::uuid AS id;
 -- name: GetIdentityGateState :one
 -- A single MVCC snapshot; transaction-sensitive callers use Queries.WithTx and locks.
 SELECT sqlc.embed(s), u.is_guest, u.is_bot,
-(u.disabled_at IS NOT NULL OR (u.is_guest AND u.guest_expires_at<=clock_timestamp()))::boolean AS user_disabled,
+(u.disabled_at IS NOT NULL OR (u.is_guest AND COALESCE(u.guest_expires_at<=clock_timestamp(),false)))::boolean AS user_disabled,
 w.id AS workspace_id, (w.suspended_at IS NOT NULL)::boolean AS workspace_suspended,
+-- ADR-0178: the workspace requires two-factor authentication; when the account's factor was confirmed.
+w.require_two_factor, tf.confirmed_at AS two_factor_confirmed_at,
 EXISTS(SELECT FROM billing_accounts ba WHERE ba.workspace_id=w.id AND ba.status='suspended')::boolean AS billing_suspended,
 -- ADR-0087: a holder of BILLING_TOPUP / BILLING_MANAGE (bits 33, 34) keeps the billing scope under a billing suspension.
 EXISTS(SELECT FROM member_roles mr JOIN workspace_roles wr ON wr.id=mr.role_id WHERE mr.workspace_id=w.id AND mr.user_id=u.id AND (wr.permissions & 25769803776::bigint)<>0)::boolean AS billing_payer,
 (m.user_id IS NOT NULL)::boolean AS member,
 COALESCE(CASE WHEN w.owner_id=u.id AND m.role='owner' THEN 'owner' WHEN m.role='owner' THEN 'member' ELSE m.role END,'')::text AS builtin_role,
+-- ADR-0178 §8: the OR of the permissions of the member's roles (perm.Member.Raw): a guest is exempt only within perm.GuestMax.
+COALESCE((SELECT bit_or(wr.permissions) FROM member_roles mr JOIN workspace_roles wr ON wr.id=mr.role_id WHERE mr.workspace_id=w.id AND mr.user_id=u.id),0)::bigint AS role_permissions,
 (COALESCE(x.status='suspended',false) OR EXISTS(SELECT FROM workspace_bans b WHERE b.workspace_id=w.id AND (b.user_id=u.id OR b.email=u.email)))::boolean AS suspended,
 COALESCE(x.version,1)::bigint AS access_version,
 COALESCE(p.mode,'off')::text AS policy_mode, COALESCE(p.version,1)::bigint AS policy_version,
@@ -296,6 +300,7 @@ gd.enabled AS directory_granted, gd.source AS directory_source, gd.valid_until A
 go.enabled AS oauth_enabled, go.source AS oauth_source,go.valid_until AS oauth_valid_until,go.revoked_at AS oauth_revoked_at,COALESCE(go.version,0)::bigint AS oauth_version
 FROM sessions s JOIN users u ON u.id=s.user_id JOIN workspaces w ON w.id=sqlc.arg('workspace_id')
 LEFT JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=u.id
+LEFT JOIN user_two_factor tf ON tf.user_id=u.id AND tf.confirmed_at IS NOT NULL
 LEFT JOIN workspace_identity_access x ON x.workspace_id=w.id AND x.user_id=u.id
 LEFT JOIN workspace_identity_policies p ON p.workspace_id=w.id
 LEFT JOIN workspace_plans wp ON wp.workspace_id=w.id
@@ -315,13 +320,17 @@ WHERE s.id=sqlc.arg('session_id') AND s.user_id=sqlc.arg('user_id');
 -- session row is absent. Keep the two in step; identitypolicy converts these rows to
 -- GetIdentityGateStateRow.
 SELECT sqlc.embed(s), u.is_guest, u.is_bot,
-(u.disabled_at IS NOT NULL OR (u.is_guest AND u.guest_expires_at<=clock_timestamp()))::boolean AS user_disabled,
+(u.disabled_at IS NOT NULL OR (u.is_guest AND COALESCE(u.guest_expires_at<=clock_timestamp(),false)))::boolean AS user_disabled,
 w.id AS workspace_id, (w.suspended_at IS NOT NULL)::boolean AS workspace_suspended,
+-- ADR-0178: the workspace requires two-factor authentication; when the account's factor was confirmed.
+w.require_two_factor, tf.confirmed_at AS two_factor_confirmed_at,
 EXISTS(SELECT FROM billing_accounts ba WHERE ba.workspace_id=w.id AND ba.status='suspended')::boolean AS billing_suspended,
 -- ADR-0087: a holder of BILLING_TOPUP / BILLING_MANAGE (bits 33, 34) keeps the billing scope under a billing suspension.
 EXISTS(SELECT FROM member_roles mr JOIN workspace_roles wr ON wr.id=mr.role_id WHERE mr.workspace_id=w.id AND mr.user_id=u.id AND (wr.permissions & 25769803776::bigint)<>0)::boolean AS billing_payer,
 (m.user_id IS NOT NULL)::boolean AS member,
 COALESCE(CASE WHEN w.owner_id=u.id AND m.role='owner' THEN 'owner' WHEN m.role='owner' THEN 'member' ELSE m.role END,'')::text AS builtin_role,
+-- ADR-0178 §8: the OR of the permissions of the member's roles (perm.Member.Raw): a guest is exempt only within perm.GuestMax.
+COALESCE((SELECT bit_or(wr.permissions) FROM member_roles mr JOIN workspace_roles wr ON wr.id=mr.role_id WHERE mr.workspace_id=w.id AND mr.user_id=u.id),0)::bigint AS role_permissions,
 (COALESCE(x.status='suspended',false) OR EXISTS(SELECT FROM workspace_bans b WHERE b.workspace_id=w.id AND (b.user_id=u.id OR b.email=u.email)))::boolean AS suspended,
 COALESCE(x.version,1)::bigint AS access_version,
 COALESCE(p.mode,'off')::text AS policy_mode, COALESCE(p.version,1)::bigint AS policy_version,
@@ -358,6 +367,7 @@ JOIN unnest(sqlc.arg('user_ids')::uuid[]) WITH ORDINALITY AS ku(user_id, ord) ON
 JOIN sessions s ON s.id=k.session_id AND s.user_id=ku.user_id
 JOIN users u ON u.id=s.user_id JOIN workspaces w ON w.id=sqlc.arg('workspace_id')
 LEFT JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=u.id
+LEFT JOIN user_two_factor tf ON tf.user_id=u.id AND tf.confirmed_at IS NOT NULL
 LEFT JOIN workspace_identity_access x ON x.workspace_id=w.id AND x.user_id=u.id
 LEFT JOIN workspace_identity_policies p ON p.workspace_id=w.id
 LEFT JOIN workspace_plans wp ON wp.workspace_id=w.id

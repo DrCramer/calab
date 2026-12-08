@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -363,10 +364,11 @@ type boardItems struct {
 	def        *sqlc.BoardStatus
 	labels     map[uuid.UUID]sqlc.BoardLabel
 	milestones map[uuid.UUID]bool
+	projects   map[uuid.UUID]bool
 }
 
 func items(ctx context.Context, q *sqlc.Queries, boardID uuid.UUID) (boardItems, error) {
-	it := boardItems{statuses: map[uuid.UUID]sqlc.BoardStatus{}, labels: map[uuid.UUID]sqlc.BoardLabel{}, milestones: map[uuid.UUID]bool{}}
+	it := boardItems{statuses: map[uuid.UUID]sqlc.BoardStatus{}, labels: map[uuid.UUID]sqlc.BoardLabel{}, milestones: map[uuid.UUID]bool{}, projects: map[uuid.UUID]bool{}}
 	ss, err := q.ListBoardStatuses(ctx, []uuid.UUID{boardID})
 	if err != nil {
 		return it, err
@@ -394,6 +396,13 @@ func items(ctx context.Context, q *sqlc.Queries, boardID uuid.UUID) (boardItems,
 	}
 	for _, m := range ms {
 		it.milestones[m.ID] = true
+	}
+	ps, err := q.ListBoardProjects(ctx, []uuid.UUID{boardID})
+	if err != nil {
+		return it, err
+	}
+	for _, p := range ps {
+		it.projects[p.ID] = true
 	}
 	return it, nil
 }
@@ -585,7 +594,7 @@ func updateRow(ctx context.Context, q *sqlc.Queries, t taskRow) error {
 	return q.UpdateTaskFields(ctx, sqlc.UpdateTaskFieldsParams{
 		ID: t.ID, Title: t.Title, Description: t.Description, StatusID: t.StatusID, Priority: t.Priority,
 		Estimate: t.Estimate, StartOn: t.StartOn, DueOn: t.DueOn, ParentID: t.ParentID, MilestoneID: t.MilestoneID,
-		TaskMilestoneID: t.TaskMilestoneID, Position: t.Position, StartedAt: t.StartedAt, CompletedAt: t.CompletedAt, CompletedBy: t.CompletedBy,
+		TaskMilestoneID: t.TaskMilestoneID, ProjectID: t.ProjectID, Position: t.Position, StartedAt: t.StartedAt, CompletedAt: t.CompletedAt, CompletedBy: t.CompletedBy,
 	})
 }
 
@@ -877,6 +886,10 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 	if err != nil {
 		return err
 	}
+	project, err := parseOptID("projectId", req.GetProjectId())
+	if err != nil {
+		return err
+	}
 	after, err := parseOptID("afterTaskId", req.GetAfterTaskId())
 	if err != nil {
 		return err
@@ -897,8 +910,8 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 		if err != nil {
 			return err
 		}
-		if n >= MaxTasks {
-			return httpx.Conflict("at most 5000 live tasks per board; archive finished ones").WithDetails(ReasonBoardTaskLimit, uint64(max(n, 0)), MaxTasks)
+		if err := s.checkTaskRoom(r.Context(), b.WorkspaceID, n, 1); err != nil {
+			return err
 		}
 		if err := humansOnly(r.Context(), b.HumansOnly, parent); err != nil { // ADR-0171
 			return err
@@ -932,6 +945,9 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 		if ms != nil && !it.milestones[*ms] {
 			return httpx.Validation("milestoneId", "a milestone of this board is required")
 		}
+		if project != nil && !it.projects[*project] {
+			return httpx.Validation("projectId", "a project of this board is required")
+		}
 		if acc.TaskScoped { // create-only (ADR-0115): a parent or a neighbour only among the tasks they see
 			for _, ref := range []struct {
 				id    *uuid.UUID
@@ -955,6 +971,14 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 		if parent != nil {
 			if err := checkParent(r.Context(), q, tx, boardID, *parent, uuid.Nil); err != nil {
 				return err
+			}
+			// ADR-0175 §6: a subtask created without a project goes into its parent's.
+			if project == nil && !Disabled(b.DisabledFeatures, v1.BoardFeature_BOARD_FEATURE_PROJECTS) {
+				if p, ok, err := taskByID(r.Context(), tx, *parent, false); err != nil {
+					return err
+				} else if ok {
+					project = p.ProjectID
+				}
 			}
 		}
 		assignees, err := assigneesIn(r.Context(), q, boardID, req.GetAssignees())
@@ -985,13 +1009,14 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 		}
 		t := taskRow{BoardID: boardID, Number: number, Title: title, Description: desc, StatusID: st.ID, Priority: prio,
 			CreatedBy: &me, Estimate: est, StartOn: start, DueOn: due, ParentID: parent, MilestoneID: ms, Position: pos,
-			RoomID: roomID, BoardKey: b.Key, WorkspaceID: b.WorkspaceID, ApprovalRequired: required}
+			RoomID: roomID, BoardKey: b.Key, WorkspaceID: b.WorkspaceID, ApprovalRequired: required, ProjectID: project}
 		finishFields(&t, st.Type, me, now)
 		if taskID, err = q.InsertTask(r.Context(), sqlc.InsertTaskParams{
 			BoardID: t.BoardID, Number: t.Number, Title: t.Title, Description: t.Description, StatusID: t.StatusID,
 			Priority: t.Priority, CreatedBy: t.CreatedBy, Estimate: t.Estimate, StartOn: t.StartOn, DueOn: t.DueOn,
 			ParentID: t.ParentID, MilestoneID: t.MilestoneID, Position: t.Position, RoomID: t.RoomID,
 			StartedAt: t.StartedAt, CompletedAt: t.CompletedAt, CompletedBy: t.CompletedBy, ApprovalRequired: required,
+			ProjectID: t.ProjectID,
 		}); err != nil {
 			return err
 		}
@@ -1024,6 +1049,9 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 		if parent != nil {
 			after["parent_id"] = parent.String()
 			c.tasks = append(c.tasks, *parent)
+		}
+		if project != nil {
+			after["project_id"] = project.String()
 		}
 		if err := c.record(r.Context(), q, t, me, "created", nil, after); err != nil {
 			return err
@@ -1067,6 +1095,7 @@ func createFeatures(b sqlc.Board, req *v1.CreateTaskRequest, est *int16) error {
 		{v1.BoardFeature_BOARD_FEATURE_PRIORITY, "priority", req.GetPriority() != v1.TaskPriority_TASK_PRIORITY_NONE},
 		{v1.BoardFeature_BOARD_FEATURE_LABELS, "labelIds", len(req.GetLabelIds()) > 0},
 		{v1.BoardFeature_BOARD_FEATURE_MILESTONES, "milestoneId", req.GetMilestoneId() != ""},
+		{v1.BoardFeature_BOARD_FEATURE_PROJECTS, "projectId", req.GetProjectId() != ""},
 		{v1.BoardFeature_BOARD_FEATURE_SUBTASKS, "parentId", req.GetParentId() != ""},
 		{v1.BoardFeature_BOARD_FEATURE_ATTACHMENTS, "attachmentIds", len(req.GetAttachmentIds()) > 0},
 		{v1.BoardFeature_BOARD_FEATURE_APPROVALS, "approverIds", len(req.GetApproverIds()) > 0},
@@ -1108,6 +1137,7 @@ func updateFeatures(ctx context.Context, q *sqlc.Queries, acc perm.BoardAccess, 
 		{v1.BoardFeature_BOARD_FEATURE_DUE_DATE, "dueOn", t.DueOn.Valid && dateAny(old.DueOn) != dateAny(t.DueOn)},
 		{v1.BoardFeature_BOARD_FEATURE_PRIORITY, "priority", t.Priority != 0 && t.Priority != old.Priority},
 		{v1.BoardFeature_BOARD_FEATURE_MILESTONES, "milestoneId", t.MilestoneID != nil && !eqID(old.MilestoneID, t.MilestoneID)},
+		{v1.BoardFeature_BOARD_FEATURE_PROJECTS, "projectId", t.ProjectID != nil && !eqID(old.ProjectID, t.ProjectID)},
 		{v1.BoardFeature_BOARD_FEATURE_SUBTASKS, "parentId", t.ParentID != nil && !eqID(old.ParentID, t.ParentID)},
 		{v1.BoardFeature_BOARD_FEATURE_MILESTONES, "taskMilestoneId", t.TaskMilestoneID != nil && !eqID(old.TaskMilestoneID, t.TaskMilestoneID)},
 	} {
@@ -1135,8 +1165,9 @@ func adds(was, next []uuid.UUID) bool {
 	return false
 }
 
-// checkParent: a live task of the same board without a parent itself (one level), not the task
-// itself nor one of its subtasks, with < 200 subtasks.
+// checkParent: a live task of the same board, not the task itself nor one of its own
+// descendants (a cycle), with the resulting chain at most MaxSubtaskDepth parent links deep,
+// with < 200 direct subtasks. `self` is the task being re-parented (uuid.Nil on create).
 func checkParent(ctx context.Context, q *sqlc.Queries, dbtx sqlc.DBTX, boardID, parentID, self uuid.UUID) error {
 	if parentID == self {
 		return httpx.Validation("parentId", "a task cannot be its own parent")
@@ -1148,18 +1179,6 @@ func checkParent(ctx context.Context, q *sqlc.Queries, dbtx sqlc.DBTX, boardID, 
 	if !ok || p.BoardID != boardID || p.ArchivedAt != nil {
 		return httpx.Validation("parentId", "a live task of this board is required")
 	}
-	if p.ParentID != nil {
-		return httpx.Validation("parentId", "subtasks have one level")
-	}
-	if self != uuid.Nil {
-		var kids int
-		if err := dbtx.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE parent_id = $1`, self).Scan(&kids); err != nil {
-			return err
-		}
-		if kids > 0 {
-			return httpx.Validation("parentId", "a task with subtasks cannot become a subtask")
-		}
-	}
 	n, err := q.CountLiveSubtasks(ctx, &parentID)
 	if err != nil {
 		return err
@@ -1167,8 +1186,70 @@ func checkParent(ctx context.Context, q *sqlc.Queries, dbtx sqlc.DBTX, boardID, 
 	if n >= MaxSubtasks {
 		return httpx.Conflict("at most 200 subtasks")
 	}
+	depth, err := chainDepth(ctx, dbtx, parentID, self)
+	if err != nil {
+		return err
+	}
+	height := 0
+	if self != uuid.Nil {
+		if height, err = subtreeHeight(ctx, dbtx, self); err != nil {
+			return err
+		}
+	}
+	if !withinSubtaskDepth(depth, height) {
+		return httpx.Validation("parentId", fmt.Sprintf("subtasks nest at most %d levels deep", MaxSubtaskDepth))
+	}
 	return nil
 }
+
+// chainDepth walks the parent links up from id and returns how many there are to the root.
+// self (when not Nil) is the task being re-parented: meeting it on the way up means the new
+// parent hangs inside the task's own subtree — a cycle, refused.
+func chainDepth(ctx context.Context, dbtx sqlc.DBTX, id, self uuid.UUID) (int, error) {
+	depth := 0
+	for {
+		if self != uuid.Nil && id == self {
+			return 0, httpx.Validation("parentId", "a task cannot become its own descendant")
+		}
+		var up *uuid.UUID
+		if err := dbtx.QueryRow(ctx, `SELECT parent_id FROM tasks WHERE id = $1`, id).Scan(&up); err != nil {
+			return 0, err
+		}
+		if up == nil {
+			return depth, nil
+		}
+		depth++
+		if depth > MaxSubtaskDepth {
+			return 0, httpx.Validation("parentId", fmt.Sprintf("subtasks nest at most %d levels deep", MaxSubtaskDepth))
+		}
+		id = *up
+	}
+}
+
+// subtreeHeight: how deep the task's own subtree goes (0 = no subtasks). Live tasks only — a
+// deliberate choice: archived branches do not render, and `chainDepth` above still counts every
+// link, so an archived middle task cannot hide a live cycle.
+func subtreeHeight(ctx context.Context, dbtx sqlc.DBTX, id uuid.UUID) (int, error) {
+	var h *int
+	if err := dbtx.QueryRow(ctx, `
+		WITH RECURSIVE sub(id, d) AS (
+			SELECT id, 0 FROM tasks WHERE id = $1 AND archived_at IS NULL
+			UNION ALL
+			SELECT t.id, sub.d + 1 FROM tasks t JOIN sub ON t.parent_id = sub.id
+			WHERE t.archived_at IS NULL AND sub.d < $2
+		)
+		SELECT max(d) FROM sub`, id, MaxSubtaskDepth).Scan(&h); err != nil {
+		return 0, err
+	}
+	if h == nil {
+		return 0, nil
+	}
+	return *h, nil
+}
+
+// withinSubtaskDepth: a task with a subtree `height` deep placed under a parent `depth` links
+// from the root keeps the whole chain inside the cap.
+func withinSubtaskDepth(depth, height int) bool { return depth+1+height <= MaxSubtaskDepth }
 
 func fileIDs(raw []string) ([]uuid.UUID, error) {
 	if len(raw) > MaxAttachments {
@@ -1306,12 +1387,46 @@ func (s *Service) taskResponse(r *http.Request, id uuid.UUID, full bool) (*v1.Ta
 			}
 			out.Related = append(out.Related, p)
 		}
+		if out.LockedRelated, err = lockedRelated(ctx, s.db.Q, rows, visible, t.ParentID); err != nil {
+			return nil, err
+		}
 	}
 	room, err := s.db.Q.GetRoom(ctx, t.RoomID)
 	if err == nil {
-		out.Room, err = rooms.Load(ctx, s.db.Q, room)
+		out.Room, err = rooms.Load(ctx, s.db.Q, nil, room) // a task room is never recorded: no rule needed
 	}
 	return out, err
+}
+
+// lockedRelated: the related rows the caller does not see (not in visible; never the parent —
+// parent and subtask rows keep the plain filter) as LockedTask rows of key, title and status
+// icon, only of boards with relation_titles on (CBF-248, ADR-0182). Opening such a task stays
+// 404: this is the relation row only, nothing else of the task.
+func lockedRelated(ctx context.Context, q *sqlc.Queries, rows, visible []taskRow, parent *uuid.UUID) ([]*v1.LockedTask, error) {
+	var hidden []uuid.UUID
+	for _, x := range rows {
+		if parent != nil && x.ID == *parent {
+			continue
+		}
+		if !slices.ContainsFunc(visible, func(v taskRow) bool { return v.ID == x.ID }) {
+			hidden = append(hidden, x.ID)
+		}
+	}
+	if len(hidden) == 0 {
+		return nil, nil
+	}
+	stubs, err := q.ListRelationStubs(ctx, hidden)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*v1.LockedTask, 0, len(stubs))
+	for _, x := range stubs {
+		out = append(out, &v1.LockedTask{
+			Id: x.ID.String(), Key: TaskKey(x.BoardKey, x.Number), Title: x.Title,
+			StatusName: x.StatusName, StatusType: StatusTypeFromDB(x.StatusType), StatusColor: color(x.StatusColor), StatusIcon: x.StatusIcon,
+		})
+	}
+	return out, nil
 }
 
 func (s *Service) getTask(w http.ResponseWriter, r *http.Request) error {
@@ -1397,6 +1512,13 @@ func (s *Service) updateTask(w http.ResponseWriter, r *http.Request) error {
 		if t.ArchivedAt != nil {
 			return httpx.Conflict("the task is archived; restore it first")
 		}
+		// Re-parenting walks the parent chain and the task's subtree; without the board lock two
+		// concurrent PATCHes could each pass the cycle check and commit a cycle together.
+		if req.ParentId != nil {
+			if _, err := q.GetBoardForUpdate(r.Context(), t.BoardID); err != nil {
+				return err
+			}
+		}
 		old := t
 		it, err := items(r.Context(), q, t.BoardID)
 		if err != nil {
@@ -1450,13 +1572,21 @@ func (s *Service) updateTask(w http.ResponseWriter, r *http.Request) error {
 				return httpx.Validation("milestoneId", "a milestone of this board is required")
 			}
 		}
+		if req.ProjectId != nil { // ADR-0175
+			if t.ProjectID, err = parseOptID("projectId", req.GetProjectId()); err != nil {
+				return err
+			}
+			if t.ProjectID != nil && !it.projects[*t.ProjectID] {
+				return httpx.Validation("projectId", "a project of this board is required")
+			}
+		}
 		if req.ParentId != nil {
 			if t.ParentID, err = parseOptID("parentId", req.GetParentId()); err != nil {
 				return err
 			}
 			if t.ParentID != nil && !eqID(t.ParentID, old.ParentID) {
 				// ADR-0059: only under a task the caller sees — checked first, so that checkParent's
-				// answers (one level, subtask limit) say nothing about a task they do not see.
+				// answers (depth, cycles, subtask limit) say nothing about a task they do not see.
 				if acc.TaskScoped {
 					p, _, err := taskByID(r.Context(), tx, *t.ParentID, false)
 					if err != nil {
@@ -1794,6 +1924,14 @@ func (s *Service) recordFields(ctx context.Context, q *sqlc.Queries, old, t task
 		withMilestone(msBefore, names, old.MilestoneID)
 		withMilestone(msAfter, names, t.MilestoneID)
 	}
+	prBefore, prAfter := map[string]any{"project_id": idAny(old.ProjectID)}, map[string]any{"project_id": idAny(t.ProjectID)}
+	if !eqID(old.ProjectID, t.ProjectID) { // ADR-0175: the name snapshot
+		names, err := projectNames(ctx, q, t.BoardID)
+		if err != nil {
+			return err
+		}
+		prBefore, prAfter = projectEntry(old.ProjectID, names), projectEntry(t.ProjectID, names)
+	}
 	entries := []entry{
 		{"title", map[string]any{"title": old.Title}, map[string]any{"title": t.Title}, old.Title != t.Title},
 		// The text itself too (ADR-0091 §3): the history shows what changed.
@@ -1805,6 +1943,7 @@ func (s *Service) recordFields(ctx context.Context, q *sqlc.Queries, old, t task
 			dateAny(old.StartOn) != dateAny(t.StartOn) || dateAny(old.DueOn) != dateAny(t.DueOn)},
 		{"parent", parentBefore, parentAfter, !eqID(old.ParentID, t.ParentID)},
 		{"milestone", msBefore, msAfter, !eqID(old.MilestoneID, t.MilestoneID)},
+		{kindProject, prBefore, prAfter, !eqID(old.ProjectID, t.ProjectID)},
 		{"status", map[string]any{"status_id": old.StatusID.String(), "status_type": from.Type, "position": old.Position},
 			map[string]any{"status_id": t.StatusID.String(), "status_type": to.Type, "position": t.Position}, old.StatusID != t.StatusID},
 	}
@@ -1854,8 +1993,8 @@ func (s *Service) moveBoard(r *http.Request, q *sqlc.Queries, tx pgx.Tx, t *task
 	}
 	if n, err := q.CountLiveTasks(r.Context(), dstID); err != nil {
 		return err
-	} else if n >= MaxTasks {
-		return httpx.Conflict("at most 5000 live tasks per board").WithDetails(ReasonBoardTaskLimit, uint64(max(n, 0)), MaxTasks)
+	} else if err := s.checkTaskRoom(r.Context(), b.WorkspaceID, n, 1); err != nil {
+		return err
 	}
 	srcItems, err := items(r.Context(), q, t.BoardID)
 	if err != nil {
@@ -1996,8 +2135,8 @@ func (s *Service) setArchived(w http.ResponseWriter, r *http.Request, archived b
 			if err != nil {
 				return err
 			}
-			if n >= MaxTasks {
-				return httpx.Conflict("at most 5000 live tasks per board").WithDetails(ReasonBoardTaskLimit, uint64(max(n, 0)), MaxTasks)
+			if err := s.checkTaskRoom(r.Context(), acc.WorkspaceID, n, 1); err != nil {
+				return err
 			}
 		}
 		if err := q.SetTaskArchived(r.Context(), sqlc.SetTaskArchivedParams{ID: t.ID, Archived: archived}); err != nil {
@@ -2147,7 +2286,19 @@ func (s *Service) relation(w http.ResponseWriter, r *http.Request, other uuid.UU
 			return httpx.Validation("relatedId", "a task cannot relate to itself")
 		}
 		o, _, err := s.taskAccess(r, tx, other, false)
-		if err != nil {
+		unseen := err != nil
+		locked := unseen && !add
+		if locked {
+			// CBF-248, ADR-0182: whoever edits this task removes its relation to a task they
+			// cannot open — the row shows it locked. Only an existing relation: otherwise the
+			// same refusal as before, so this is no probe of other tasks.
+			var ok bool
+			if o, ok, err = taskByID(r.Context(), tx, other, false); err != nil {
+				return err
+			}
+			unseen = !ok || o.WorkspaceID != t.WorkspaceID
+		}
+		if unseen {
 			return httpx.Validation("relatedId", "a task you can see is required")
 		}
 		if o.WorkspaceID != t.WorkspaceID {
@@ -2161,7 +2312,17 @@ func (s *Service) relation(w http.ResponseWriter, r *http.Request, other uuid.UU
 		} else if n, err = q.DeleteTaskRelation(r.Context(), sqlc.DeleteTaskRelationParams{Kind: kind, A: t.ID, B: other}); err != nil {
 			return err
 		}
+		if n == 0 && locked && kind == "blocks" {
+			// The hidden task blocks this one: its own endpoint is closed to the caller, so the
+			// relation goes from this side (ADR-0182).
+			if n, err = q.DeleteTaskRelation(r.Context(), sqlc.DeleteTaskRelationParams{Kind: kind, A: other, B: t.ID}); err != nil {
+				return err
+			}
+		}
 		if n == 0 {
+			if locked {
+				return httpx.Validation("relatedId", "a task you can see is required")
+			}
 			return nil // a repeat (or nothing to remove)
 		}
 		// RELATIONS off (ADR-0058 §3): a new relation is refused, removing stays allowed.
