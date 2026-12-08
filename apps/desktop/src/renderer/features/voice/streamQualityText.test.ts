@@ -78,7 +78,7 @@ describe('values', () => {
     expect(lines).toContain('превью: выкл');
     expect(lines).toContain('упирается в процессор');
     expect(lines).toContain('H264 High · аппаратный кодек');
-    expect(lines.join('\n')).toContain('пресет «720p»');
+    expect(lines.join('\n')).toContain('пресет «720p · 15 fps»');
     expect(sentLines(null, 'viewer')).toEqual(['Нет данных: у ведущего старая версия']);
     expect(sfuLine(summary)).toBe('Сервер просит: полный, превью');
     expect(sfuLine({ ...summary, sfu: [] })).toBe('Сервер не просит ни одного слоя');
