@@ -62,6 +62,12 @@ var botRouteGroups = []botRouteGroup{
 		"GET /api/rooms/{id}/conversations",
 		"GET /api/conversations/{id}",
 	}},
+	{access: botDeny, why: "RAG over the archive of recorded conversations (ADR-0186): never a bot as itself; on behalf of a person (and through their MCP connection) only with that person's own `conversations` grant, the same visibility rule as theirs, read-only", routes: []string{
+		"POST /api/conversations/search",
+	}},
+	{access: botDeny, why: "answers over recorded conversations (ADR-0186 step 2): a call on the workspace's AI key for a person in the app only — never a bot, as itself or on behalf; an agent has its own model and reads search", routes: []string{
+		"POST /api/conversations/ask",
+	}},
 	{access: botDeny, why: "the audio and the deletion of recorded conversations (ADR-0181 §6.3, §6.4): never a bot, as itself or on behalf of anyone — VIEW_CONVERSATIONS and MANAGE_RECORDINGS of the archive are people's, the agents' scope is the text only", routes: []string{
 		"GET /api/conversations/{id}/remarks/{rid}/audio",
 		"DELETE /api/conversations/{id}",
@@ -79,10 +85,13 @@ var botRouteGroups = []botRouteGroup{
 		"PUT /api/boards/{id}/hidden",
 		"DELETE /api/boards/{id}/hidden",
 	}},
-	{access: botDeny, why: "a person's own pinned board projects (ADR-0184): the sidebar shortcut and its order, no use to a bot", routes: []string{
+	{access: botDeny, why: "a person's own pinned board projects (ADR-0184): the sidebar shortcut, its order and folders, no use to a bot", routes: []string{
 		"PUT /api/boards/{id}/projects/{sid}/favorite",
 		"DELETE /api/boards/{id}/projects/{sid}/favorite",
 		"PUT /api/workspaces/{id}/boards/project-favorites",
+		"POST /api/workspaces/{id}/boards/project-folders",
+		"PATCH /api/workspaces/{id}/boards/project-folders/{fid}",
+		"DELETE /api/workspaces/{id}/boards/project-folders/{fid}",
 	}},
 	// ---------------------------------------------------------------- public
 	{access: botPublic, why: "outside the API or before authentication; /gateway takes IDENTIFY with the bot token", routes: []string{
@@ -339,6 +348,10 @@ var botRouteGroups = []botRouteGroup{
 		"PATCH /api/boards/{id}/projects/{sid}",
 		"DELETE /api/boards/{id}/projects/{sid}",
 		"POST /api/tasks/{id}/convert-to-project",
+		"GET /api/boards/{id}/projects/{sid}/documents", // CBF-293
+		"POST /api/boards/{id}/projects/{sid}/documents",
+		"PUT /api/boards/{id}/projects/{sid}/documents/order",
+		"DELETE /api/boards/{id}/projects/{sid}/documents/{did}",
 		"GET /api/boards/{id}/views",
 		"POST /api/boards/{id}/views",
 		"PATCH /api/boards/{id}/views/{sid}",
@@ -427,6 +440,7 @@ var botRouteGroups = []botRouteGroup{
 		"GET /api/workspaces/{id}/wiki/activity",
 		"GET /api/workspaces/{id}/wiki/settings",
 		"PUT /api/workspaces/{id}/wiki/settings",
+		"GET /api/workspaces/{id}/wiki/page-info",
 		"GET /api/wiki/pages/{id}",
 		"PATCH /api/wiki/pages/{id}",
 		"DELETE /api/wiki/pages/{id}",
@@ -981,6 +995,9 @@ var onBehalfRoutes = withGroupOnBehalf(map[string]onBehalfAccess{
 	// `conversations` grant (conversations.Granted; ADR-0181 addendum 2026-12-07)
 	"GET /api/rooms/{id}/conversations": onBehalfOpen,
 	"GET /api/conversations/{id}":       onBehalfOpen,
+	// and its search by words (ADR-0186 step 4); a member's consent is per workspace and the
+	// search spans the caller's workspaces: closed to it by identityRoutes (scopeAggregate)
+	"POST /api/conversations/search": onBehalfOpen,
 	// the owner's account: the profile and its picture are the person's
 	"PATCH /api/me":       onBehalfClosed,
 	"POST /api/me/avatar": onBehalfClosed,

@@ -16,13 +16,13 @@ import { BadgeOrRoleMark } from '../people/MemberBadge';
 import { MemberContextMenu } from '../people/MemberContextMenu';
 import { BirthdayMark } from '../people/Birthday';
 import { MutedByMe } from '../../components/SpeakerIdentity';
-import { MusicianIcon, SelfVoiceStateIcons, VoiceStateIcons } from '../voice/VoiceStateIcons';
+import { MusicianIcon, OnPhoneIcon } from '../voice/VoiceStateIcons';
 import { JustJoinedDot } from '../voice/JustJoinedDot';
 import { joinedAtMs } from '../../lib/justJoined';
 import { useMobile } from '../../lib/mobile';
 import { customStatusLine, isOnline, memberActivity, memberSecondLine, nameOf } from '../people/members';
 import { ALL_MEMBERS, NO_DEPARTMENT, collapsedKey, groupByDepartment, loadCollapsed, saveCollapsed } from '../people/departments';
-import { openProfile as openFullProfile } from '../people/actions';
+import { openProfile as openFullProfile, showRoom } from '../people/actions';
 import { useUpcomingBirthdays } from '../people/upcomingBirthdays';
 import { cardDueAt, formatBirthdayShort, greetZone } from '../../lib/birthday';
 import { fmt } from '../../lib/format';
@@ -493,7 +493,7 @@ const MemberRow = memo(function MemberRow({
   const line = memberSecondLine(customStatusLine(u), memberActivity(v, onCall));
   let activity: ReactNode = null;
   let activityLabel = '';
-  // State icons live outside the truncating activity span: they never shrink, the texts ellipsize first (#326).
+  // Camera / musician / handset live outside the truncating activity span: they never shrink, the texts ellipsize first (#326).
   let trailing: ReactNode = null;
   if (line.activity === 'stream') {
     activityLabel = t('people.streaming');
@@ -516,18 +516,37 @@ const MemberRow = memo(function MemberRow({
     );
   } else if (line.activity === 'voice' && v) {
     activityLabel = roomName ?? t('people.inVoice');
+    const voiceRoomId = v.roomId;
     activity = (
       <>
         <Volume2 className="size-3.5 shrink-0 text-ok" aria-hidden />
-        <span className="min-w-0 truncate">{activityLabel}</span>
+        {roomName && !phone ? (
+          // The room name is a link (desktop pointer): the room list scrolls to it and flashes it.
+          // Not a nested button (the row is one); the keyboard has «Показать комнату» in the
+          // member menu and the profile card.
+          <span
+            className="min-w-0 cursor-pointer truncate hover:text-fg hover:underline"
+            title={t('people.showRoomOf', { room: roomName })}
+            data-testid="member-voice-room"
+            onClick={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              showRoom(workspaceId, voiceRoomId);
+            }}
+          >
+            {activityLabel}
+          </span>
+        ) : (
+          <span className="min-w-0 truncate">{activityLabel}</span>
+        )}
       </>
     );
     trailing = (
       <>
         {v.camera ? <Video className="size-3.5 shrink-0" aria-label={t('video.stateOn')} role="img" /> : null}
         {v.musician ? <MusicianIcon className="size-3.5" /> : null}
-        {/* #96: my own line draws the self panel's view, not the server copy. */}
-        {isMe ? <SelfVoiceStateIcons onPhone={v.onPhone} pttWait={false} /> : <VoiceStateIcons muted={v.muted} deafened={v.deafened} serverMuted={v.serverMuted} onPhone={v.onPhone} />}
+        {/* CBF-290: no mic / deafen / server-mute / PTT icons in this column — the voice room shows them. */}
+        {v.onPhone ? <OnPhoneIcon /> : null}
       </>
     );
   } else if (line.activity === 'call') {

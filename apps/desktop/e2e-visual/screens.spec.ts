@@ -8,7 +8,7 @@ import { CODE_FIXTURE, IDS, MOCK_GPTUNNEL_CODE, MOCK_GPTUNNEL_WEB, MOCK_RECOVERY
 import { MEMBER_BOARD_BITS } from '../e2e-support/mock-boards';
 import { encodePng } from '../e2e-support/png';
 import { expect, test } from './app';
-import { NOW, checkpoint, expectAssigneeStacks, expectToolbarHeights, joinVoice, login, seedAssigneeCounts, seedBotAuthoredTask, seedDays, seedLabelOverflow, seedRecentNotices, seedReleases, seedRichComments, seedStatusSpans, seedTaskFiles, seedViaMcp, settle } from './harness';
+import { NOW, checkpoint, expectAssigneeStacks, expectToolbarHeights, joinVoice, login, seedAssigneeCounts, seedBotAuthoredTask, seedDays, seedLabelOverflow, seedRecentNotices, seedReleases, seedRichComments, seedStatusSpans, seedTaskDocs, seedTaskFiles, seedViaMcp, settle } from './harness';
 import { DAY, seedDay } from './calendarWeb';
 import { startPublisher } from './publisher';
 
@@ -1225,7 +1225,7 @@ test('main-members-toggled', async ({ open, win, mock, shot }) => {
   await win.getByRole('button', { name: 'Участники' }).click();
   await checkpoint(shot, 'main-members-toggled');
   // ADR-0150: Вера's connection is lost (the seat is kept): dimmed, a crossed wifi instead of her
-  // other icons, in the sidebar voice row and the members list; next to Борис (muted). Server-side state only, no LiveKit.
+  // other icons, in the sidebar voice row and the members list (which never shows mute icons, CBF-290); next to Борис (muted). Server-side state only, no LiveKit.
   mock.setVoiceState({ userId: IDS.users.vera, roomId: IDS.rooms.meeting, streaming: false, connectionLost: true });
   const sidebar = win.locator('aside').first();
   await expect(sidebar.getByRole('listitem', { name: /Вера/ }).locator('[data-voice-icon="connection-lost"]')).toHaveCount(1);
@@ -1244,19 +1244,17 @@ test('main-members-toggled', async ({ open, win, mock, shot }) => {
   }
   [IDS.users.vera, IDS.users.grigory, IDS.users.dina].forEach((uid, i) => mock.setMemberRoles(IDS.workspaces.main, uid, roleIds.slice(i, i + 1)));
   await checkpoint(shot, 'main-members-roles');
-  // #326: mic + sound muted and a text status — the state icons must stay fully
-  // visible (the status and the room name ellipsize first).
+  // CBF-290 (was #326): mic + sound muted and a text status — the members column shows no mic /
+  // deafen icons at all, the status and the room name use the freed width.
   const boris = await fetch(`${mock.url}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'boris@calaba.test', password: PASSWORD }) });
   const borisToken = ((await boris.json()) as { tokens: { accessToken: string } }).tokens.accessToken;
   const statusRes = await fetch(`${mock.url}/api/me/status`, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: `Bearer ${borisToken}` }, body: JSON.stringify({ text: 'Отошёл на обед', emoji: '' }) });
   expect(statusRes.status).toBe(200);
   mock.setVoiceState({ userId: IDS.users.boris, roomId: IDS.rooms.meeting, streaming: false, muted: true, deafened: true });
   const borisRow = win.getByRole('complementary', { name: 'Участники' }).getByRole('button', { name: /Борис Петров/ });
-  await expect(borisRow.locator('[data-voice-icon="deafened"]')).toHaveCount(1);
+  await expect(borisRow.getByTestId('member-voice-room')).toBeVisible();
   await expect(borisRow.getByTestId('member-custom-status')).toContainText('Отошёл');
-  const panelBox = await win.getByRole('complementary', { name: 'Участники' }).boundingBox();
-  const iconBox = await borisRow.locator('[data-voice-icon="deafened"]').boundingBox();
-  expect(iconBox && panelBox && iconBox.x + iconBox.width <= panelBox.x + panelBox.width).toBe(true);
+  await expect(borisRow.locator('[data-voice-icon="deafened"], [data-voice-icon="muted"], [data-voice-icon="server-muted"], [data-voice-icon="ptt-idle"]')).toHaveCount(0);
   await checkpoint(shot, 'main-members-icons-clip');
   // ADR-0174: departments — a section per department by name (the empty «Бухгалтерия» is not
   // shown), «Продажи» folded, «Без отдела» last; presence stays the avatar dot.
@@ -1822,6 +1820,17 @@ test('chat-mention-popover', async ({ open, win, mock, shot }) => {
   await expect(list).toBeVisible();
   await expect(list.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
   await checkpoint(shot, 'chat-mention-popover');
+  // CBF-268 (ADR-0188): a mentionable role («Дизайн») is found by name after the people.
+  await composer.pressSequentially('Диз');
+  await expect(list.getByRole('option', { name: /@Дизайн/ })).toBeVisible();
+  await checkpoint(shot, 'chat-mention-role');
+  // Picked, the field reads «@Дизайн »; the feed renders a role mention as a chip with the role's dot.
+  await list.getByRole('option', { name: /@Дизайн/ }).click();
+  await expect(composer).toHaveValue('@Дизайн ');
+  await composer.fill('');
+  mock.injectMessage({ roomId: IDS.rooms.general, authorId: IDS.users.boris, content: `@&${IDS.roles.design} посмотрите макеты к пятнице` });
+  await expect(win.locator(`[data-mention="&${IDS.roles.design}"]`).last()).toHaveText('@Дизайн');
+  await checkpoint(shot, 'chat-role-mention');
 });
 
 // The room bell (docs/09 item 22): «Как в пространстве (Только упоминания)» by default, the
@@ -2327,6 +2336,11 @@ test('settings-roles', async ({ open, win, mock, shot }) => {
   await expect(dialog.getByTestId('role-row')).toHaveCount(6);
   await expect(dialog.getByTestId('role-row').filter({ hasText: 'Дизайн' })).toContainText('2 участника');
   await checkpoint(shot, 'settings-roles');
+  // CBF-268 (ADR-0188): everybody holds «Участник», so its «Упоминаемая» is off and says why.
+  await dialog.getByRole('button', { name: 'Участник', exact: true }).click();
+  await expect(dialog.getByTestId('role-title')).toHaveText('Участник');
+  await expect(dialog.getByRole('switch', { name: 'Упоминаемая' })).toBeDisabled();
+  await checkpoint(shot, 'settings-role-base');
 });
 
 /** The role card of «Дизайн»: name, palette (blue picked), «Упоминаемая», the permission matrix, members. */
@@ -5259,6 +5273,22 @@ async function boardsMode(win: Page, mock: MockServer): Promise<void> {
   await expect(win.getByTestId('task-card').filter({ hasText: 'CAL-3' })).toBeVisible();
 }
 
+
+/** CBF-272: a long menu stays inside the window: its box fits, the list scrolls, the pinned bottom actions are visible. */
+async function expectMenuInWindow(menu: Locator): Promise<void> {
+  const r = await menu.evaluate((el) => {
+    const b = el.getBoundingClientRect();
+    const list = el.querySelector<HTMLElement>('[data-testid="boards-create-list"]');
+    const last = el.querySelector<HTMLElement>('[data-testid="boards-create-board"]')?.getBoundingClientRect();
+    return { top: b.top, bottom: b.bottom, view: window.innerHeight, scrolls: !!list && list.scrollHeight > list.clientHeight, lastBottom: last?.bottom ?? 0 };
+  });
+  expect(r.top).toBeGreaterThanOrEqual(0);
+  expect(r.bottom).toBeLessThanOrEqual(r.view);
+  expect(r.scrolls, 'the board list scrolls').toBe(true);
+  expect(r.lastBottom, '«Создать доску» is inside the menu and the window').toBeLessThanOrEqual(Math.min(r.bottom, r.view));
+  await expect(menu.getByTestId('boards-create-board')).toBeInViewport();
+}
+
 /** The kanban: the boards column, statuses with counts, cards with every chip (overdue CAL-3). */
 test('boards-kanban', async ({ open, win, mock, shot }) => {
   await open();
@@ -5330,6 +5360,16 @@ test('boards-kanban', async ({ open, win, mock, shot }) => {
   await checkpoint(shot, 'boards-create-menu', { axe: false }); // the shell's axe debt (#373, 09-ui-backlog)
   await win.keyboard.press('Escape');
   await expect(createMenu).toHaveCount(0);
+
+  // CBF-272: 24 boards — the menu stays inside the window, only the board list scrolls, the bottom actions stay reachable.
+  const extra = Array.from({ length: 24 }, (_, i) => mock.boards.createBoard(IDS.workspaces.main, IDS.users.anna, { name: `Доска для длинного меню ${i + 1}`, key: `LM${i + 1}`, emoji: '', isPrivate: false, description: '', template: BoardTemplate.SIMPLE }).board.id);
+  await win.getByTestId('section-create-board').click();
+  await expect(createMenu.getByTestId('boards-create-list').getByRole('menuitem')).toHaveCount(extra.length + 2);
+  await expectMenuInWindow(createMenu);
+  await checkpoint(shot, 'boards-create-menu-long', { axe: false });
+  await win.keyboard.press('Escape');
+  await expect(createMenu).toHaveCount(0);
+  for (const id of extra) mock.boards.removeBoard(id, IDS.users.anna, true);
 
   // CBF-240: columns wider than the board — the horizontal bar sits at the bottom of the visible area (no scrolling down to it).
   const board = win.getByTestId('kanban');
@@ -5495,6 +5535,7 @@ test('boards-task', async ({ open, win, mock, shot }) => {
   await open();
   await mainWindow(win, mock);
   seedTaskFiles(mock); // CBF-208: a long description and three files
+  seedTaskDocs(mock); // CBF-295: document chips over the long text
   seedStatusSpans(mock); // the status history of CAL-3 for the «время в статусе» hover
   await boardsMode(win, mock);
   await win.getByTestId('task-card').filter({ hasText: 'CAL-3' }).getByTestId('card-title').click();
@@ -5602,6 +5643,26 @@ test('boards-task', async ({ open, win, mock, shot }) => {
   await expect(panel.getByTestId('task-description-img')).toBeVisible();
   await expect(panel.getByTestId('task-description')).toContainText('Проверить экспорт');
   await checkpoint(shot, 'boards-task-inline-image', { axe: false }); // pre-existing axe debt, 09-ui-backlog 02.12
+
+  // CBF-295: `@` in the description offers the wiki's pages («Документы») below the people — the
+  // server's hits join after their pause; the pick leaves a live chip in the text.
+  await panel.getByTestId('task-description').click();
+  await expect(prose).toBeFocused();
+  await win.keyboard.type('@спр');
+  const atList = win.getByRole('listbox', { name: 'Упомянуть' });
+  await expect(atList).toContainText('Документы');
+  await expect(atList.getByRole('option', { name: 'Справочник команды' })).toBeVisible();
+  await checkpoint(shot, 'boards-task-at-docs', { axe: false }); // pre-existing axe debt, 09-ui-backlog 02.12
+  await win.keyboard.press('Enter');
+  // The seeded chips are still in the text — the picked page lands after them (the last link); the
+  // long text has it below the fold, so it scrolls into view for the shot.
+  const picked = prose.locator('a.wiki-page-link').last();
+  await expect(picked).toContainText('Справочник команды');
+  await picked.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await checkpoint(shot, 'boards-task-doc-chip', { axe: false }); // pre-existing axe debt, 09-ui-backlog 02.12
+  await win.keyboard.press('Escape');
+  await win.getByTestId('task-description-discard').click();
+  await expect(editor).toHaveCount(0);
 
   // Board #107: reading and editing the description look the same — one text with a heading, paragraphs,
   // a list, a link and an emoji is shot in both modes and the blocks must sit on the same pixels.
@@ -7038,6 +7099,10 @@ function seedProjects(mock: MockServer): void {
   for (const k of ['CAL-3', 'CAL-5', 'CAL-7']) put(k, calls?.id ?? '');
   for (const k of ['CAL-1', 'CAL-4']) put(k, boards?.id ?? '');
   put('CAL-8', old?.id ?? '');
+  // CBF-293: two wiki pages of the workspace are «Звонки 2.0»'s documents (the screen's band).
+  const pageId = (title: string): string => [...mock.wiki.pages.values()].find((p) => p.title === title && !p.trashedAt)?.id ?? '';
+  mock.boards.addProjectDocument(dev.board.id, calls?.id ?? '', IDS.users.anna, pageId('Справочник команды'));
+  mock.boards.addProjectDocument(dev.board.id, calls?.id ?? '', IDS.users.anna, pageId('Встречи'));
 }
 
 /** ADR-0175 + ADR-0184: the «Проекты» page (the fourth board view), the ⋯ dialog, the project screen, the column group. */
@@ -7150,7 +7215,10 @@ test('boards-projects', async ({ open, win, mock, shot }) => {
     await win.mouse.down();
     for (let i = 1; i <= 8; i++) await win.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2 + ((db.y + 4 - sb.y - sb.height / 2) * i) / 8);
     await win.mouse.up();
-    expect((await reorder).postDataJSON()).toMatchObject({ projectIds: expect.any(Array) });
+    // CBF-296: the PUT carries the whole «Проекты» group as items (projects and folders).
+    const body = (await reorder).postDataJSON() as { items?: Array<{ projectId?: string }> };
+    expect(body.items?.map((x) => x.projectId)).toEqual(expect.any(Array));
+    expect(body.items).toHaveLength(3);
     await expect(pins.first()).toContainText('Звонки 2.0');
     await expect(pins.nth(1)).toContainText('Доски задач');
   }
@@ -7174,6 +7242,131 @@ test('boards-projects', async ({ open, win, mock, shot }) => {
   await expect(pins).toHaveCount(3);
   await win.mouse.move(0, 0);
   await checkpoint(shot, 'boards-projects-screen', { axe: false }); // axe: label-content-name-mismatch on the title-bar buttons, as boards-projects-kanban
+  // CBF-293: the documents band — the two attached pages of the screen above; the picker with the
+  // wiki search and the «Создать документ» row, an attach, a drag (PUT order), a detach (DELETE).
+  const docs = win.getByTestId('project-docs');
+  await expect(docs).toHaveAttribute('data-count', '2');
+  await expect(docs.getByTestId('project-docs-row')).toHaveCount(2);
+  await expect(docs.getByTestId('project-docs-row').first()).toContainText('Справочник команды');
+  await win.getByTestId('project-docs-add').click();
+  const picker = win.getByTestId('project-docs-picker');
+  await expect(picker).toBeVisible();
+  await picker.getByRole('combobox').fill('глоссарий');
+  await expect(picker.getByTestId('picker-option')).toHaveCount(2); // «Глоссарий» + «Создать документ «глоссарий»»
+  await win.mouse.move(0, 0);
+  await checkpoint(shot, 'boards-projects-docs-picker', { axe: false });
+  const attach = win.waitForRequest((r) => r.method() === 'POST' && /\/api\/boards\/[^/]+\/projects\/[^/]+\/documents$/.test(r.url()));
+  await picker.getByTestId('picker-option').first().click();
+  expect((await attach).postDataJSON()).toMatchObject({ wikiPageId: expect.any(String) });
+  await expect(docs.getByTestId('project-docs-row')).toHaveCount(3);
+  // Three rows read without «Показать все»; a fourth document (attached from the picker) makes
+  // the summary cap its rows and grow the «Показать все» row.
+  await expect(win.getByTestId('project-docs-show-all')).toHaveCount(0);
+  await win.getByTestId('project-docs-add').click();
+  await win.getByTestId('project-docs-picker').getByRole('combobox').fill('процессы');
+  const attach2 = win.waitForRequest((r) => r.method() === 'POST' && /\/api\/boards\/[^/]+\/projects\/[^/]+\/documents$/.test(r.url()));
+  await win.getByTestId('project-docs-picker').getByTestId('picker-option').first().click();
+  await attach2;
+  await expect(docs).toHaveAttribute('data-count', '4');
+  await expect(docs.getByTestId('project-docs-row')).toHaveCount(3); // the cap: the first rows only
+  await expect(win.getByTestId('project-docs-show-all')).toBeVisible();
+  await win.mouse.move(0, 0);
+  await checkpoint(shot, 'boards-projects-docs-summary', { axe: false });
+  // «Показать все» opens the full documents list in place of the board's content: every row,
+  // the title filter, the order drag (the band's rows don't drag).
+  await win.getByTestId('project-docs-show-all').click();
+  const list = win.getByTestId('project-docs-list-screen');
+  await expect(list).toBeVisible();
+  await expect(list.getByTestId('project-docs-row')).toHaveCount(4);
+  await win.mouse.move(0, 0);
+  await checkpoint(shot, 'boards-projects-docs-list', { axe: false });
+  // The drag up: «Глоссарий» above «Справочник команды» — PUT with the whole visible order.
+  {
+    const src = list.getByTestId('project-docs-row').filter({ hasText: 'Глоссарий' });
+    const dst = list.getByTestId('project-docs-row').first();
+    const sb = await src.boundingBox();
+    const db = await dst.boundingBox();
+    if (!sb || !db) throw new Error('no doc rows to drag');
+    const order = win.waitForRequest((r) => r.method() === 'PUT' && /\/documents\/order$/.test(r.url()));
+    await src.hover();
+    await win.mouse.down();
+    for (let i = 1; i <= 8; i++) await win.mouse.move(sb.x + sb.width / 2, sb.y + 6 + ((db.y + 3 - sb.y - 6) * i) / 8);
+    await win.mouse.up();
+    const ids = (await order).postDataJSON() as { wikiPageIds: string[] };
+    expect(ids.wikiPageIds).toHaveLength(4);
+    expect(ids.wikiPageIds[0]).toBe(await src.getAttribute('data-doc-row'));
+    await expect(list.getByTestId('project-docs-row').first()).toContainText('Глоссарий');
+  }
+  // The drag down: «Справочник» onto the lower half of the last row — after it; then «Глоссарий»
+  // onto the lower half of «Встречи» — one position down and back.
+  {
+    const src = list.getByTestId('project-docs-row').filter({ hasText: 'Справочник' });
+    const dst = list.getByTestId('project-docs-row').filter({ hasText: 'Процессы' });
+    const sb = await src.boundingBox();
+    const db = await dst.boundingBox();
+    if (!sb || !db) throw new Error('no doc rows to drag down');
+    const order = win.waitForRequest((r) => r.method() === 'PUT' && /\/documents\/order$/.test(r.url()));
+    await src.hover();
+    await win.mouse.down();
+    for (let i = 1; i <= 8; i++) await win.mouse.move(sb.x + sb.width / 2, sb.y + 6 + ((db.y + db.height - 4 - sb.y - 6) * i) / 8);
+    await win.mouse.up();
+    const ids = (await order).postDataJSON() as { wikiPageIds: string[] };
+    expect(ids.wikiPageIds[ids.wikiPageIds.length - 1]).toBe(await src.getAttribute('data-doc-row'));
+    await expect(list.getByTestId('project-docs-row').last()).toContainText('Справочник');
+    const one = win.waitForRequest((r) => r.method() === 'PUT' && /\/documents\/order$/.test(r.url()));
+    const src2 = list.getByTestId('project-docs-row').filter({ hasText: 'Глоссарий' });
+    const dst2 = list.getByTestId('project-docs-row').filter({ hasText: 'Встречи' });
+    const s2 = await src2.boundingBox();
+    const d2 = await dst2.boundingBox();
+    if (!s2 || !d2) throw new Error('no doc rows to drag one down');
+    await src2.hover();
+    await win.mouse.down();
+    for (let i = 1; i <= 8; i++) await win.mouse.move(s2.x + s2.width / 2, s2.y + 6 + ((d2.y + d2.height - 4 - s2.y - 6) * i) / 8);
+    await win.mouse.up();
+    const ids2 = (await one).postDataJSON() as { wikiPageIds: string[] };
+    expect(ids2.wikiPageIds[1]).toBe(await src2.getAttribute('data-doc-row'));
+    await expect(list.getByTestId('project-docs-row').first()).toContainText('Встречи');
+  }
+  // The local title filter narrows the list and clears back to all four.
+  await win.getByTestId('project-docs-filter').fill('глоссарий');
+  await expect(list.getByTestId('project-docs-row')).toHaveCount(1);
+  await win.getByTestId('project-docs-filter').fill('');
+  await expect(list.getByTestId('project-docs-row')).toHaveCount(4);
+  // Esc returns to the project screen (from the filter field it blurs the field and closes the
+  // list at once); the summary keeps the live order.
+  await win.keyboard.press('Escape');
+  await expect(win.getByTestId('project-docs-list-screen')).toHaveCount(0);
+  await expect(docs).toHaveAttribute('data-count', '4');
+  await expect(docs.getByTestId('project-docs-row')).toHaveCount(3);
+  // ⋯ → «Удалить из списка» on a summary row: the row leaves, the page itself stays in the wiki.
+  const gone = docs.getByTestId('project-docs-row').filter({ hasText: 'Глоссарий' });
+  await gone.hover();
+  const detach = win.waitForRequest((r) => r.method() === 'DELETE' && /\/documents\/[^/]+$/.test(r.url()));
+  await gone.getByTestId('project-docs-more').click();
+  await win.getByTestId('project-docs-remove').click();
+  await detach;
+  await expect(docs).toHaveAttribute('data-count', '3');
+  await expect(docs.getByTestId('project-docs-row')).toHaveCount(3);
+  // The head folds the band away and unfolds it back (three rows after the detach).
+  await win.getByTestId('project-docs-toggle').click();
+  await expect(docs.getByTestId('project-docs-row')).toHaveCount(0);
+  await expect(win.getByTestId('project-docs-show-all')).toHaveCount(0);
+  await win.getByTestId('project-docs-toggle').click();
+  await expect(docs.getByTestId('project-docs-row')).toHaveCount(3);
+  // An empty band on «Доски задач» (nothing attached): the hint alone; back to «Звонки 2.0» — the
+  // list is on screen again (the following pin checks expect its row).
+  await win.getByTestId('project-back').click();
+  await expect(page.getByTestId('project-page-row')).toHaveCount(3);
+  await page.getByTestId('project-page-row').filter({ hasText: 'Доски задач' }).getByTestId('project-page-open').click();
+  await expect(win.getByTestId('project-bar')).toBeVisible();
+  await expect(win.getByTestId('project-docs')).toHaveAttribute('data-count', '0');
+  await expect(win.getByTestId('project-docs-empty')).toBeVisible();
+  await win.mouse.move(0, 0);
+  await checkpoint(shot, 'boards-projects-docs-empty', { axe: false });
+  await win.getByTestId('project-back').click();
+  await page.getByTestId('project-page-row').filter({ hasText: 'Звонки 2.0' }).getByTestId('project-page-open').click();
+  await expect(win.getByTestId('project-bar')).toBeVisible();
+  await expect(win.getByTestId('project-docs-row')).toHaveCount(3);
   // The kept pin of a collapsed «Проекты» follows the viewer (round 3 fix): with the project
   // open its row stays under the collapsed header; switching the board clears it at once —
   // not after a manual expand→collapse, the owner's repro.

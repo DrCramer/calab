@@ -103,7 +103,7 @@ jobs:
           setup_only: true
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache-dependency-path: apps/server/go.sum
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: go
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: false   # own key below: the shared setup-go key holds no -race build cache
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -188,7 +188,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache-dependency-path: apps/server/go.sum
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
@@ -236,7 +236,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: go
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: false   # setup-go's shared key is saved by whichever job ends first (no -race/integration builds)
       # Own cache per shard: modules + the -race/integration build cache of exactly what this shard compiles
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -265,6 +265,17 @@ jobs:
         if: matrix.shard == 'rest'   # only internal/blob uses S3
         timeout-minutes: 3   # pull + start take ~3 s; a hung registry must not hold the required job
         run: internal/blob/testdata/garage.sh >> "$GITHUB_ENV"
+      # Vector index of the archive (ADR-0186 §3): the same pinned image as compose.dev.yml — the
+      # oldest Qdrant the client is meant to run against, so a newer API cannot slip in untested;
+      # the vector tests of internal/conversations fail without it in CI (CI=true), they never skip
+      - name: start Qdrant
+        if: matrix.shard == 'rest'   # only internal/conversations talks to Qdrant
+        timeout-minutes: 3
+        run: |
+          docker run -d --name qdrant -p 6333:6333 -e QDRANT__TELEMETRY_DISABLED=true \
+            qdrant/qdrant:v1.17.0@sha256:f1c7272cdac52b38c1a0e89313922d940ba50afd90d593a1605dbbc214e66ffb
+          for _ in $(seq 1 60); do curl -sf http://localhost:6333/readyz >/dev/null && { echo "TEST_QDRANT_URL=http://localhost:6333" >> "$GITHUB_ENV"; exit 0; }; sleep 1; done
+          docker logs qdrant; exit 1
       - name: go test (${{ matrix.shard }})
         env:
           SHARD: ${{ matrix.shard }}
@@ -322,6 +333,9 @@ jobs:
       - run: pnpm -F @calaba/mobile export:check:ios
       - run: pnpm -r typecheck
       - run: pnpm -r test
+      # Release tooling (stdlib python): the release-notes gate of release.yml/images.yml and the announcement
+      - name: tools unit tests
+        run: python3 -m unittest tools/release_announce_test.py
       # Bot SDK (ADR-0031): lint and the node bundle the examples run from
       - run: pnpm -F @calaba/bot-sdk lint
       - run: pnpm -F @calaba/bot-sdk build

@@ -2207,9 +2207,13 @@ func (x *BoardProject) GetUpdatedAt() *timestamppb.Timestamp {
 // (board_project_favorites), with its place in the person's own order of the workspace. The
 // name, status and the rest come from Board.projects of the snapshot.
 type BoardProjectFavorite struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	Position      int32                  `protobuf:"varint,2,opt,name=position,proto3" json:"position,omitempty"` // ascending; compare within one workspace only
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// Ascending; compare within one workspace only. At the group root: the place among the root's
+	// items (root pins and BoardProjectFolder.position share one order); in a folder: the place there.
+	Position int32 `protobuf:"varint,2,opt,name=position,proto3" json:"position,omitempty"`
+	// ADR-0184 addendum: the person's folder holding the pin; "" = the group root.
+	FolderId      string `protobuf:"bytes,3,opt,name=folder_id,json=folderId,proto3" json:"folder_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2258,6 +2262,165 @@ func (x *BoardProjectFavorite) GetPosition() int32 {
 	return 0
 }
 
+func (x *BoardProjectFavorite) GetFolderId() string {
+	if x != nil {
+		return x.FolderId
+	}
+	return ""
+}
+
+// ADR-0184 addendum: a person's own folder in the «Проекты» group of the boards column of a
+// workspace (board_project_folders); nobody else ever sees it. Its projects are the pins with
+// BoardProjectFavorite.folder_id = id.
+type BoardProjectFolder struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	WorkspaceId string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Name        string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"` // 1..100 characters
+	// The place among the group root's items: folders and root pins share one order, smaller first.
+	Position      int32 `protobuf:"varint,4,opt,name=position,proto3" json:"position,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BoardProjectFolder) Reset() {
+	*x = BoardProjectFolder{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BoardProjectFolder) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BoardProjectFolder) ProtoMessage() {}
+
+func (x *BoardProjectFolder) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BoardProjectFolder.ProtoReflect.Descriptor instead.
+func (*BoardProjectFolder) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *BoardProjectFolder) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *BoardProjectFolder) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *BoardProjectFolder) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *BoardProjectFolder) GetPosition() int32 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+// CBF-293: a wiki page attached to a project as its document (board_project_documents), with the
+// page's metadata so the client does not load the page itself. Only members with WIKI_VIEW on
+// the page ever get the row: the server filters row by row (REST answers and the event alike);
+// no right, no row - not even its title.
+type BoardProjectDocument struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WikiPageId    string                 `protobuf:"bytes,1,opt,name=wiki_page_id,json=wikiPageId,proto3" json:"wiki_page_id,omitempty"`
+	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`                          // the page's title; "" = «Без названия»
+	Icon          string                 `protobuf:"bytes,3,opt,name=icon,proto3" json:"icon,omitempty"`                            // the page's emoji; "" = none
+	Position      int32                  `protobuf:"varint,4,opt,name=position,proto3" json:"position,omitempty"`                   // order in the project's list, ascending
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"` // the page's own (its last change)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BoardProjectDocument) Reset() {
+	*x = BoardProjectDocument{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BoardProjectDocument) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BoardProjectDocument) ProtoMessage() {}
+
+func (x *BoardProjectDocument) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BoardProjectDocument.ProtoReflect.Descriptor instead.
+func (*BoardProjectDocument) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *BoardProjectDocument) GetWikiPageId() string {
+	if x != nil {
+		return x.WikiPageId
+	}
+	return ""
+}
+
+func (x *BoardProjectDocument) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *BoardProjectDocument) GetIcon() string {
+	if x != nil {
+		return x.Icon
+	}
+	return ""
+}
+
+func (x *BoardProjectDocument) GetPosition() int32 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+func (x *BoardProjectDocument) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
 // A saved view (ADR-0042 §3): shared ones are seen by everyone who sees the board and edited
 // with MANAGE_BOARD; personal ones only by their author.
 type BoardView struct {
@@ -2282,7 +2445,7 @@ type BoardView struct {
 
 func (x *BoardView) Reset() {
 	*x = BoardView{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[11]
+	mi := &file_calaba_v1_boards_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2294,7 +2457,7 @@ func (x *BoardView) String() string {
 func (*BoardView) ProtoMessage() {}
 
 func (x *BoardView) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[11]
+	mi := &file_calaba_v1_boards_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2307,7 +2470,7 @@ func (x *BoardView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardView.ProtoReflect.Descriptor instead.
 func (*BoardView) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{11}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *BoardView) GetId() string {
@@ -2489,7 +2652,7 @@ type Board struct {
 
 func (x *Board) Reset() {
 	*x = Board{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[12]
+	mi := &file_calaba_v1_boards_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2501,7 +2664,7 @@ func (x *Board) String() string {
 func (*Board) ProtoMessage() {}
 
 func (x *Board) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[12]
+	mi := &file_calaba_v1_boards_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2514,7 +2677,7 @@ func (x *Board) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Board.ProtoReflect.Descriptor instead.
 func (*Board) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{12}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Board) GetId() string {
@@ -2826,7 +2989,7 @@ type BoardPlacement struct {
 
 func (x *BoardPlacement) Reset() {
 	*x = BoardPlacement{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[13]
+	mi := &file_calaba_v1_boards_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2838,7 +3001,7 @@ func (x *BoardPlacement) String() string {
 func (*BoardPlacement) ProtoMessage() {}
 
 func (x *BoardPlacement) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[13]
+	mi := &file_calaba_v1_boards_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2851,7 +3014,7 @@ func (x *BoardPlacement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardPlacement.ProtoReflect.Descriptor instead.
 func (*BoardPlacement) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{13}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *BoardPlacement) GetBoardId() string {
@@ -2901,7 +3064,7 @@ type BoardFavoriteFolder struct {
 
 func (x *BoardFavoriteFolder) Reset() {
 	*x = BoardFavoriteFolder{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[14]
+	mi := &file_calaba_v1_boards_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2913,7 +3076,7 @@ func (x *BoardFavoriteFolder) String() string {
 func (*BoardFavoriteFolder) ProtoMessage() {}
 
 func (x *BoardFavoriteFolder) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[14]
+	mi := &file_calaba_v1_boards_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2926,7 +3089,7 @@ func (x *BoardFavoriteFolder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardFavoriteFolder.ProtoReflect.Descriptor instead.
 func (*BoardFavoriteFolder) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{14}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *BoardFavoriteFolder) GetId() string {
@@ -2977,7 +3140,7 @@ type TaskAssignee struct {
 
 func (x *TaskAssignee) Reset() {
 	*x = TaskAssignee{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[15]
+	mi := &file_calaba_v1_boards_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2989,7 +3152,7 @@ func (x *TaskAssignee) String() string {
 func (*TaskAssignee) ProtoMessage() {}
 
 func (x *TaskAssignee) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[15]
+	mi := &file_calaba_v1_boards_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3002,7 +3165,7 @@ func (x *TaskAssignee) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskAssignee.ProtoReflect.Descriptor instead.
 func (*TaskAssignee) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{15}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TaskAssignee) GetUserId() string {
@@ -3054,7 +3217,7 @@ type TaskAssigneeInput struct {
 
 func (x *TaskAssigneeInput) Reset() {
 	*x = TaskAssigneeInput{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[16]
+	mi := &file_calaba_v1_boards_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3066,7 +3229,7 @@ func (x *TaskAssigneeInput) String() string {
 func (*TaskAssigneeInput) ProtoMessage() {}
 
 func (x *TaskAssigneeInput) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[16]
+	mi := &file_calaba_v1_boards_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3079,7 +3242,7 @@ func (x *TaskAssigneeInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskAssigneeInput.ProtoReflect.Descriptor instead.
 func (*TaskAssigneeInput) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{16}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TaskAssigneeInput) GetUserId() string {
@@ -3126,7 +3289,7 @@ type TaskApprover struct {
 
 func (x *TaskApprover) Reset() {
 	*x = TaskApprover{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[17]
+	mi := &file_calaba_v1_boards_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3138,7 +3301,7 @@ func (x *TaskApprover) String() string {
 func (*TaskApprover) ProtoMessage() {}
 
 func (x *TaskApprover) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[17]
+	mi := &file_calaba_v1_boards_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3151,7 +3314,7 @@ func (x *TaskApprover) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskApprover.ProtoReflect.Descriptor instead.
 func (*TaskApprover) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{17}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TaskApprover) GetUserId() string {
@@ -3221,7 +3384,7 @@ type TaskRelation struct {
 
 func (x *TaskRelation) Reset() {
 	*x = TaskRelation{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[18]
+	mi := &file_calaba_v1_boards_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3233,7 +3396,7 @@ func (x *TaskRelation) String() string {
 func (*TaskRelation) ProtoMessage() {}
 
 func (x *TaskRelation) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[18]
+	mi := &file_calaba_v1_boards_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3246,7 +3409,7 @@ func (x *TaskRelation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskRelation.ProtoReflect.Descriptor instead.
 func (*TaskRelation) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{18}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TaskRelation) GetTaskId() string {
@@ -3353,7 +3516,7 @@ type Task struct {
 
 func (x *Task) Reset() {
 	*x = Task{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[19]
+	mi := &file_calaba_v1_boards_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3365,7 +3528,7 @@ func (x *Task) String() string {
 func (*Task) ProtoMessage() {}
 
 func (x *Task) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[19]
+	mi := &file_calaba_v1_boards_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3378,7 +3541,7 @@ func (x *Task) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Task.ProtoReflect.Descriptor instead.
 func (*Task) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{19}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Task) GetId() string {
@@ -3783,7 +3946,7 @@ type TaskActivity struct {
 
 func (x *TaskActivity) Reset() {
 	*x = TaskActivity{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[20]
+	mi := &file_calaba_v1_boards_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3795,7 +3958,7 @@ func (x *TaskActivity) String() string {
 func (*TaskActivity) ProtoMessage() {}
 
 func (x *TaskActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[20]
+	mi := &file_calaba_v1_boards_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3808,7 +3971,7 @@ func (x *TaskActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskActivity.ProtoReflect.Descriptor instead.
 func (*TaskActivity) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{20}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *TaskActivity) GetId() string {
@@ -3902,7 +4065,7 @@ type TaskActivityItem struct {
 
 func (x *TaskActivityItem) Reset() {
 	*x = TaskActivityItem{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[21]
+	mi := &file_calaba_v1_boards_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3914,7 +4077,7 @@ func (x *TaskActivityItem) String() string {
 func (*TaskActivityItem) ProtoMessage() {}
 
 func (x *TaskActivityItem) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[21]
+	mi := &file_calaba_v1_boards_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3927,7 +4090,7 @@ func (x *TaskActivityItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskActivityItem.ProtoReflect.Descriptor instead.
 func (*TaskActivityItem) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{21}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *TaskActivityItem) GetItem() isTaskActivityItem_Item {
@@ -3985,7 +4148,7 @@ type TaskCondition struct {
 
 func (x *TaskCondition) Reset() {
 	*x = TaskCondition{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[22]
+	mi := &file_calaba_v1_boards_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3997,7 +4160,7 @@ func (x *TaskCondition) String() string {
 func (*TaskCondition) ProtoMessage() {}
 
 func (x *TaskCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[22]
+	mi := &file_calaba_v1_boards_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4010,7 +4173,7 @@ func (x *TaskCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskCondition.ProtoReflect.Descriptor instead.
 func (*TaskCondition) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{22}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *TaskCondition) GetField() TaskField {
@@ -4066,7 +4229,7 @@ type TaskFilter struct {
 
 func (x *TaskFilter) Reset() {
 	*x = TaskFilter{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[23]
+	mi := &file_calaba_v1_boards_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4078,7 +4241,7 @@ func (x *TaskFilter) String() string {
 func (*TaskFilter) ProtoMessage() {}
 
 func (x *TaskFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[23]
+	mi := &file_calaba_v1_boards_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4091,7 +4254,7 @@ func (x *TaskFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskFilter.ProtoReflect.Descriptor instead.
 func (*TaskFilter) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{23}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *TaskFilter) GetConditions() []*TaskCondition {
@@ -4118,13 +4281,15 @@ type ListBoardsResponse struct {
 	// ADR-0184: the caller's own pinned projects of the workspace (not with ?archived=1): only
 	// projects of boards they see; the client drops the ones no longer in Board.projects.
 	BoardProjectFavorites []*BoardProjectFavorite `protobuf:"bytes,3,rep,name=board_project_favorites,json=boardProjectFavorites,proto3" json:"board_project_favorites,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// ADR-0184 addendum: the caller's own folders of the «Проекты» group (not with ?archived=1).
+	BoardProjectFolders []*BoardProjectFolder `protobuf:"bytes,4,rep,name=board_project_folders,json=boardProjectFolders,proto3" json:"board_project_folders,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ListBoardsResponse) Reset() {
 	*x = ListBoardsResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[24]
+	mi := &file_calaba_v1_boards_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4136,7 +4301,7 @@ func (x *ListBoardsResponse) String() string {
 func (*ListBoardsResponse) ProtoMessage() {}
 
 func (x *ListBoardsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[24]
+	mi := &file_calaba_v1_boards_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4149,7 +4314,7 @@ func (x *ListBoardsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBoardsResponse.ProtoReflect.Descriptor instead.
 func (*ListBoardsResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{24}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListBoardsResponse) GetBoards() []*Board {
@@ -4169,6 +4334,13 @@ func (x *ListBoardsResponse) GetFavoriteFolders() []*BoardFavoriteFolder {
 func (x *ListBoardsResponse) GetBoardProjectFavorites() []*BoardProjectFavorite {
 	if x != nil {
 		return x.BoardProjectFavorites
+	}
+	return nil
+}
+
+func (x *ListBoardsResponse) GetBoardProjectFolders() []*BoardProjectFolder {
+	if x != nil {
+		return x.BoardProjectFolders
 	}
 	return nil
 }
@@ -4196,7 +4368,7 @@ type CreateBoardRequest struct {
 
 func (x *CreateBoardRequest) Reset() {
 	*x = CreateBoardRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[25]
+	mi := &file_calaba_v1_boards_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4208,7 +4380,7 @@ func (x *CreateBoardRequest) String() string {
 func (*CreateBoardRequest) ProtoMessage() {}
 
 func (x *CreateBoardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[25]
+	mi := &file_calaba_v1_boards_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4221,7 +4393,7 @@ func (x *CreateBoardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBoardRequest.ProtoReflect.Descriptor instead.
 func (*CreateBoardRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{25}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CreateBoardRequest) GetName() string {
@@ -4298,7 +4470,7 @@ type BoardResponse struct {
 
 func (x *BoardResponse) Reset() {
 	*x = BoardResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[26]
+	mi := &file_calaba_v1_boards_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4310,7 +4482,7 @@ func (x *BoardResponse) String() string {
 func (*BoardResponse) ProtoMessage() {}
 
 func (x *BoardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[26]
+	mi := &file_calaba_v1_boards_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4323,7 +4495,7 @@ func (x *BoardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardResponse.ProtoReflect.Descriptor instead.
 func (*BoardResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{26}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *BoardResponse) GetBoard() *Board {
@@ -4374,7 +4546,7 @@ type UpdateBoardRequest struct {
 
 func (x *UpdateBoardRequest) Reset() {
 	*x = UpdateBoardRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[27]
+	mi := &file_calaba_v1_boards_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4386,7 +4558,7 @@ func (x *UpdateBoardRequest) String() string {
 func (*UpdateBoardRequest) ProtoMessage() {}
 
 func (x *UpdateBoardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[27]
+	mi := &file_calaba_v1_boards_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4399,7 +4571,7 @@ func (x *UpdateBoardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBoardRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBoardRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{27}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *UpdateBoardRequest) GetName() string {
@@ -4548,7 +4720,7 @@ type SetBoardPositionRequest struct {
 
 func (x *SetBoardPositionRequest) Reset() {
 	*x = SetBoardPositionRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[28]
+	mi := &file_calaba_v1_boards_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4560,7 +4732,7 @@ func (x *SetBoardPositionRequest) String() string {
 func (*SetBoardPositionRequest) ProtoMessage() {}
 
 func (x *SetBoardPositionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[28]
+	mi := &file_calaba_v1_boards_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4573,7 +4745,7 @@ func (x *SetBoardPositionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardPositionRequest.ProtoReflect.Descriptor instead.
 func (*SetBoardPositionRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{28}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SetBoardPositionRequest) GetPosition() int32 {
@@ -4602,7 +4774,7 @@ type SetBoardPermissionsRequest struct {
 
 func (x *SetBoardPermissionsRequest) Reset() {
 	*x = SetBoardPermissionsRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[29]
+	mi := &file_calaba_v1_boards_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4614,7 +4786,7 @@ func (x *SetBoardPermissionsRequest) String() string {
 func (*SetBoardPermissionsRequest) ProtoMessage() {}
 
 func (x *SetBoardPermissionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[29]
+	mi := &file_calaba_v1_boards_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4627,7 +4799,7 @@ func (x *SetBoardPermissionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardPermissionsRequest.ProtoReflect.Descriptor instead.
 func (*SetBoardPermissionsRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{29}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SetBoardPermissionsRequest) GetOverrides() []*RoomPermissionOverride {
@@ -4638,8 +4810,9 @@ func (x *SetBoardPermissionsRequest) GetOverrides() []*RoomPermissionOverride {
 }
 
 // GET /api/tasks/{id}/mention-access?user_ids=a,b,c (any viewer of the task, ≤ 200 ids) -
-// who of the given members sees the board and who would only get this card if @mentioned
-// (ADR-0076 section 5). Members in neither list cannot be called (guests, bots without access).
+// who of the given members may open this task (see_ids: the board's viewers and the card's own
+// task-scoped assignees, approvers, watchers, create-only author) and who would only get this
+// card if @mentioned (ADR-0076 section 5). Members in neither list cannot be called (guests, bots without access).
 type TaskMentionAccessResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SeeIds        []string               `protobuf:"bytes,1,rep,name=see_ids,json=seeIds,proto3" json:"see_ids,omitempty"`
@@ -4650,7 +4823,7 @@ type TaskMentionAccessResponse struct {
 
 func (x *TaskMentionAccessResponse) Reset() {
 	*x = TaskMentionAccessResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[30]
+	mi := &file_calaba_v1_boards_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4662,7 +4835,7 @@ func (x *TaskMentionAccessResponse) String() string {
 func (*TaskMentionAccessResponse) ProtoMessage() {}
 
 func (x *TaskMentionAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[30]
+	mi := &file_calaba_v1_boards_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4675,7 +4848,7 @@ func (x *TaskMentionAccessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskMentionAccessResponse.ProtoReflect.Descriptor instead.
 func (*TaskMentionAccessResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{30}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *TaskMentionAccessResponse) GetSeeIds() []string {
@@ -4705,7 +4878,7 @@ type BoardPermissionsResponse struct {
 
 func (x *BoardPermissionsResponse) Reset() {
 	*x = BoardPermissionsResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[31]
+	mi := &file_calaba_v1_boards_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4717,7 +4890,7 @@ func (x *BoardPermissionsResponse) String() string {
 func (*BoardPermissionsResponse) ProtoMessage() {}
 
 func (x *BoardPermissionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[31]
+	mi := &file_calaba_v1_boards_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4730,7 +4903,7 @@ func (x *BoardPermissionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardPermissionsResponse.ProtoReflect.Descriptor instead.
 func (*BoardPermissionsResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{31}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *BoardPermissionsResponse) GetOverrides() []*RoomPermissionOverride {
@@ -4769,7 +4942,7 @@ type CreateBoardStatusRequest struct {
 
 func (x *CreateBoardStatusRequest) Reset() {
 	*x = CreateBoardStatusRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[32]
+	mi := &file_calaba_v1_boards_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4781,7 +4954,7 @@ func (x *CreateBoardStatusRequest) String() string {
 func (*CreateBoardStatusRequest) ProtoMessage() {}
 
 func (x *CreateBoardStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[32]
+	mi := &file_calaba_v1_boards_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4794,7 +4967,7 @@ func (x *CreateBoardStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBoardStatusRequest.ProtoReflect.Descriptor instead.
 func (*CreateBoardStatusRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{32}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CreateBoardStatusRequest) GetName() string {
@@ -4856,7 +5029,7 @@ type UpdateBoardStatusRequest struct {
 
 func (x *UpdateBoardStatusRequest) Reset() {
 	*x = UpdateBoardStatusRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[33]
+	mi := &file_calaba_v1_boards_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4868,7 +5041,7 @@ func (x *UpdateBoardStatusRequest) String() string {
 func (*UpdateBoardStatusRequest) ProtoMessage() {}
 
 func (x *UpdateBoardStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[33]
+	mi := &file_calaba_v1_boards_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4881,7 +5054,7 @@ func (x *UpdateBoardStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBoardStatusRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBoardStatusRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{33}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *UpdateBoardStatusRequest) GetName() string {
@@ -4939,7 +5112,7 @@ type CreateBoardLabelRequest struct {
 
 func (x *CreateBoardLabelRequest) Reset() {
 	*x = CreateBoardLabelRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[34]
+	mi := &file_calaba_v1_boards_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4951,7 +5124,7 @@ func (x *CreateBoardLabelRequest) String() string {
 func (*CreateBoardLabelRequest) ProtoMessage() {}
 
 func (x *CreateBoardLabelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[34]
+	mi := &file_calaba_v1_boards_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4964,7 +5137,7 @@ func (x *CreateBoardLabelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBoardLabelRequest.ProtoReflect.Descriptor instead.
 func (*CreateBoardLabelRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{34}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *CreateBoardLabelRequest) GetName() string {
@@ -4999,7 +5172,7 @@ type UpdateBoardLabelRequest struct {
 
 func (x *UpdateBoardLabelRequest) Reset() {
 	*x = UpdateBoardLabelRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[35]
+	mi := &file_calaba_v1_boards_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5011,7 +5184,7 @@ func (x *UpdateBoardLabelRequest) String() string {
 func (*UpdateBoardLabelRequest) ProtoMessage() {}
 
 func (x *UpdateBoardLabelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[35]
+	mi := &file_calaba_v1_boards_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5024,7 +5197,7 @@ func (x *UpdateBoardLabelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBoardLabelRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBoardLabelRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{35}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *UpdateBoardLabelRequest) GetName() string {
@@ -5060,7 +5233,7 @@ type CreateBoardMilestoneRequest struct {
 
 func (x *CreateBoardMilestoneRequest) Reset() {
 	*x = CreateBoardMilestoneRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[36]
+	mi := &file_calaba_v1_boards_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5072,7 +5245,7 @@ func (x *CreateBoardMilestoneRequest) String() string {
 func (*CreateBoardMilestoneRequest) ProtoMessage() {}
 
 func (x *CreateBoardMilestoneRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[36]
+	mi := &file_calaba_v1_boards_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5085,7 +5258,7 @@ func (x *CreateBoardMilestoneRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBoardMilestoneRequest.ProtoReflect.Descriptor instead.
 func (*CreateBoardMilestoneRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{36}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *CreateBoardMilestoneRequest) GetName() string {
@@ -5120,7 +5293,7 @@ type UpdateBoardMilestoneRequest struct {
 
 func (x *UpdateBoardMilestoneRequest) Reset() {
 	*x = UpdateBoardMilestoneRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[37]
+	mi := &file_calaba_v1_boards_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5132,7 +5305,7 @@ func (x *UpdateBoardMilestoneRequest) String() string {
 func (*UpdateBoardMilestoneRequest) ProtoMessage() {}
 
 func (x *UpdateBoardMilestoneRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[37]
+	mi := &file_calaba_v1_boards_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5145,7 +5318,7 @@ func (x *UpdateBoardMilestoneRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBoardMilestoneRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBoardMilestoneRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{37}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *UpdateBoardMilestoneRequest) GetName() string {
@@ -5180,7 +5353,7 @@ type ListBoardProjectsResponse struct {
 
 func (x *ListBoardProjectsResponse) Reset() {
 	*x = ListBoardProjectsResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[38]
+	mi := &file_calaba_v1_boards_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5192,7 +5365,7 @@ func (x *ListBoardProjectsResponse) String() string {
 func (*ListBoardProjectsResponse) ProtoMessage() {}
 
 func (x *ListBoardProjectsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[38]
+	mi := &file_calaba_v1_boards_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5205,7 +5378,7 @@ func (x *ListBoardProjectsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBoardProjectsResponse.ProtoReflect.Descriptor instead.
 func (*ListBoardProjectsResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{38}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListBoardProjectsResponse) GetProjects() []*BoardProject {
@@ -5234,7 +5407,7 @@ type CreateBoardProjectRequest struct {
 
 func (x *CreateBoardProjectRequest) Reset() {
 	*x = CreateBoardProjectRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[39]
+	mi := &file_calaba_v1_boards_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5246,7 +5419,7 @@ func (x *CreateBoardProjectRequest) String() string {
 func (*CreateBoardProjectRequest) ProtoMessage() {}
 
 func (x *CreateBoardProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[39]
+	mi := &file_calaba_v1_boards_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5259,7 +5432,7 @@ func (x *CreateBoardProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBoardProjectRequest.ProtoReflect.Descriptor instead.
 func (*CreateBoardProjectRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{39}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *CreateBoardProjectRequest) GetName() string {
@@ -5328,7 +5501,7 @@ type UpdateBoardProjectRequest struct {
 
 func (x *UpdateBoardProjectRequest) Reset() {
 	*x = UpdateBoardProjectRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[40]
+	mi := &file_calaba_v1_boards_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5340,7 +5513,7 @@ func (x *UpdateBoardProjectRequest) String() string {
 func (*UpdateBoardProjectRequest) ProtoMessage() {}
 
 func (x *UpdateBoardProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[40]
+	mi := &file_calaba_v1_boards_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5353,7 +5526,7 @@ func (x *UpdateBoardProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBoardProjectRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBoardProjectRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{40}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *UpdateBoardProjectRequest) GetName() string {
@@ -5423,7 +5596,7 @@ type ConvertTaskToProjectRequest struct {
 
 func (x *ConvertTaskToProjectRequest) Reset() {
 	*x = ConvertTaskToProjectRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[41]
+	mi := &file_calaba_v1_boards_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5435,7 +5608,7 @@ func (x *ConvertTaskToProjectRequest) String() string {
 func (*ConvertTaskToProjectRequest) ProtoMessage() {}
 
 func (x *ConvertTaskToProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[41]
+	mi := &file_calaba_v1_boards_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5448,7 +5621,7 @@ func (x *ConvertTaskToProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertTaskToProjectRequest.ProtoReflect.Descriptor instead.
 func (*ConvertTaskToProjectRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{41}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ConvertTaskToProjectRequest) GetStatus() BoardProjectStatus {
@@ -5476,7 +5649,7 @@ type ConvertTaskToProjectResponse struct {
 
 func (x *ConvertTaskToProjectResponse) Reset() {
 	*x = ConvertTaskToProjectResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[42]
+	mi := &file_calaba_v1_boards_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5488,7 +5661,7 @@ func (x *ConvertTaskToProjectResponse) String() string {
 func (*ConvertTaskToProjectResponse) ProtoMessage() {}
 
 func (x *ConvertTaskToProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[42]
+	mi := &file_calaba_v1_boards_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5501,7 +5674,7 @@ func (x *ConvertTaskToProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertTaskToProjectResponse.ProtoReflect.Descriptor instead.
 func (*ConvertTaskToProjectResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{42}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ConvertTaskToProjectResponse) GetProject() *BoardProject {
@@ -5525,6 +5698,203 @@ func (x *ConvertTaskToProjectResponse) GetBoard() *Board {
 	return nil
 }
 
+// GET /api/boards/{id}/projects/{project_id}/documents: the documents of the project by
+// position, only the rows of pages the caller sees.
+type ListBoardProjectDocumentsResponse struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Documents     []*BoardProjectDocument `protobuf:"bytes,1,rep,name=documents,proto3" json:"documents,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListBoardProjectDocumentsResponse) Reset() {
+	*x = ListBoardProjectDocumentsResponse{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListBoardProjectDocumentsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListBoardProjectDocumentsResponse) ProtoMessage() {}
+
+func (x *ListBoardProjectDocumentsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListBoardProjectDocumentsResponse.ProtoReflect.Descriptor instead.
+func (*ListBoardProjectDocumentsResponse) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ListBoardProjectDocumentsResponse) GetDocuments() []*BoardProjectDocument {
+	if x != nil {
+		return x.Documents
+	}
+	return nil
+}
+
+// POST /api/boards/{id}/projects/{project_id}/documents → 201 BoardProjectDocumentsResponse
+// (200 when the page was attached already). wiki_page_id: a live page (not in the trash) of the
+// board's workspace (422 otherwise) the caller has WIKI_VIEW on (403 otherwise). ≤ 200 per
+// project (409 CONFLICT, reason BOARD_PROJECT_DOCUMENT_LIMIT).
+type AddBoardProjectDocumentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WikiPageId    string                 `protobuf:"bytes,1,opt,name=wiki_page_id,json=wikiPageId,proto3" json:"wiki_page_id,omitempty"`
+	Position      *int32                 `protobuf:"varint,2,opt,name=position,proto3,oneof" json:"position,omitempty"` // unset = last
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddBoardProjectDocumentRequest) Reset() {
+	*x = AddBoardProjectDocumentRequest{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddBoardProjectDocumentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddBoardProjectDocumentRequest) ProtoMessage() {}
+
+func (x *AddBoardProjectDocumentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddBoardProjectDocumentRequest.ProtoReflect.Descriptor instead.
+func (*AddBoardProjectDocumentRequest) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *AddBoardProjectDocumentRequest) GetWikiPageId() string {
+	if x != nil {
+		return x.WikiPageId
+	}
+	return ""
+}
+
+func (x *AddBoardProjectDocumentRequest) GetPosition() int32 {
+	if x != nil && x.Position != nil {
+		return *x.Position
+	}
+	return 0
+}
+
+// PUT /api/boards/{id}/projects/{project_id}/documents/order → BoardProjectDocumentsResponse:
+// the listed documents stand in this order, the unmentioned ones follow in their previous order
+// (an editor may reorder the rows they see while pages they do not see stay put). 422
+// wiki_page_ids on a page that is not a document of this project or listed twice; 403 on a
+// listed page the caller has no WIKI_VIEW on.
+type SetBoardProjectDocumentsOrderRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WikiPageIds   []string               `protobuf:"bytes,1,rep,name=wiki_page_ids,json=wikiPageIds,proto3" json:"wiki_page_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetBoardProjectDocumentsOrderRequest) Reset() {
+	*x = SetBoardProjectDocumentsOrderRequest{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetBoardProjectDocumentsOrderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetBoardProjectDocumentsOrderRequest) ProtoMessage() {}
+
+func (x *SetBoardProjectDocumentsOrderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetBoardProjectDocumentsOrderRequest.ProtoReflect.Descriptor instead.
+func (*SetBoardProjectDocumentsOrderRequest) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *SetBoardProjectDocumentsOrderRequest) GetWikiPageIds() []string {
+	if x != nil {
+		return x.WikiPageIds
+	}
+	return nil
+}
+
+// Answer of the document routes that change the list: the project's whole list after the change,
+// the caller's rows only.
+type BoardProjectDocumentsResponse struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Documents     []*BoardProjectDocument `protobuf:"bytes,1,rep,name=documents,proto3" json:"documents,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BoardProjectDocumentsResponse) Reset() {
+	*x = BoardProjectDocumentsResponse{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BoardProjectDocumentsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BoardProjectDocumentsResponse) ProtoMessage() {}
+
+func (x *BoardProjectDocumentsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BoardProjectDocumentsResponse.ProtoReflect.Descriptor instead.
+func (*BoardProjectDocumentsResponse) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *BoardProjectDocumentsResponse) GetDocuments() []*BoardProjectDocument {
+	if x != nil {
+		return x.Documents
+	}
+	return nil
+}
+
 // GET /api/boards/{id}/tasks?filter=<TaskFilter JSON>&archived=1&updated_after=<RFC 3339>&
 // cursor=&limit= — ≤ 500 per page (default 500), by status then position; next_cursor empty =
 // the last page. Archived tasks only with archived=1 (then only them) or an ARCHIVED condition.
@@ -5539,7 +5909,7 @@ type ListTasksResponse struct {
 
 func (x *ListTasksResponse) Reset() {
 	*x = ListTasksResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[43]
+	mi := &file_calaba_v1_boards_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5551,7 +5921,7 @@ func (x *ListTasksResponse) String() string {
 func (*ListTasksResponse) ProtoMessage() {}
 
 func (x *ListTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[43]
+	mi := &file_calaba_v1_boards_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5564,7 +5934,7 @@ func (x *ListTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTasksResponse.ProtoReflect.Descriptor instead.
 func (*ListTasksResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{43}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ListTasksResponse) GetTasks() []*Task {
@@ -5615,7 +5985,7 @@ type CreateTaskRequest struct {
 
 func (x *CreateTaskRequest) Reset() {
 	*x = CreateTaskRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[44]
+	mi := &file_calaba_v1_boards_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5627,7 +5997,7 @@ func (x *CreateTaskRequest) String() string {
 func (*CreateTaskRequest) ProtoMessage() {}
 
 func (x *CreateTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[44]
+	mi := &file_calaba_v1_boards_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5640,7 +6010,7 @@ func (x *CreateTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTaskRequest.ProtoReflect.Descriptor instead.
 func (*CreateTaskRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{44}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CreateTaskRequest) GetTitle() string {
@@ -5797,7 +6167,7 @@ type CreateSmartTaskRequest struct {
 
 func (x *CreateSmartTaskRequest) Reset() {
 	*x = CreateSmartTaskRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[45]
+	mi := &file_calaba_v1_boards_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5809,7 +6179,7 @@ func (x *CreateSmartTaskRequest) String() string {
 func (*CreateSmartTaskRequest) ProtoMessage() {}
 
 func (x *CreateSmartTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[45]
+	mi := &file_calaba_v1_boards_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5822,7 +6192,7 @@ func (x *CreateSmartTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSmartTaskRequest.ProtoReflect.Descriptor instead.
 func (*CreateSmartTaskRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{45}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *CreateSmartTaskRequest) GetText() string {
@@ -5862,7 +6232,7 @@ type CreateSmartTaskResponse struct {
 
 func (x *CreateSmartTaskResponse) Reset() {
 	*x = CreateSmartTaskResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[46]
+	mi := &file_calaba_v1_boards_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5874,7 +6244,7 @@ func (x *CreateSmartTaskResponse) String() string {
 func (*CreateSmartTaskResponse) ProtoMessage() {}
 
 func (x *CreateSmartTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[46]
+	mi := &file_calaba_v1_boards_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5887,7 +6257,7 @@ func (x *CreateSmartTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSmartTaskResponse.ProtoReflect.Descriptor instead.
 func (*CreateSmartTaskResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{46}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CreateSmartTaskResponse) GetTask() *Task {
@@ -5936,7 +6306,7 @@ type SmartTaskRefusal struct {
 
 func (x *SmartTaskRefusal) Reset() {
 	*x = SmartTaskRefusal{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[47]
+	mi := &file_calaba_v1_boards_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5948,7 +6318,7 @@ func (x *SmartTaskRefusal) String() string {
 func (*SmartTaskRefusal) ProtoMessage() {}
 
 func (x *SmartTaskRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[47]
+	mi := &file_calaba_v1_boards_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5961,7 +6331,7 @@ func (x *SmartTaskRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SmartTaskRefusal.ProtoReflect.Descriptor instead.
 func (*SmartTaskRefusal) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{47}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *SmartTaskRefusal) GetReason() string {
@@ -5998,7 +6368,7 @@ type TaskResponse struct {
 
 func (x *TaskResponse) Reset() {
 	*x = TaskResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[48]
+	mi := &file_calaba_v1_boards_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6010,7 +6380,7 @@ func (x *TaskResponse) String() string {
 func (*TaskResponse) ProtoMessage() {}
 
 func (x *TaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[48]
+	mi := &file_calaba_v1_boards_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6023,7 +6393,7 @@ func (x *TaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskResponse.ProtoReflect.Descriptor instead.
 func (*TaskResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{48}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *TaskResponse) GetTask() *Task {
@@ -6093,7 +6463,7 @@ type LockedTask struct {
 
 func (x *LockedTask) Reset() {
 	*x = LockedTask{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[49]
+	mi := &file_calaba_v1_boards_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6105,7 +6475,7 @@ func (x *LockedTask) String() string {
 func (*LockedTask) ProtoMessage() {}
 
 func (x *LockedTask) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[49]
+	mi := &file_calaba_v1_boards_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6118,7 +6488,7 @@ func (x *LockedTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LockedTask.ProtoReflect.Descriptor instead.
 func (*LockedTask) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{49}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *LockedTask) GetId() string {
@@ -6212,7 +6582,7 @@ type UpdateTaskRequest struct {
 
 func (x *UpdateTaskRequest) Reset() {
 	*x = UpdateTaskRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[50]
+	mi := &file_calaba_v1_boards_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6224,7 +6594,7 @@ func (x *UpdateTaskRequest) String() string {
 func (*UpdateTaskRequest) ProtoMessage() {}
 
 func (x *UpdateTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[50]
+	mi := &file_calaba_v1_boards_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6237,7 +6607,7 @@ func (x *UpdateTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTaskRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTaskRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{50}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *UpdateTaskRequest) GetTitle() string {
@@ -6384,7 +6754,7 @@ type SetAssigneesRequest struct {
 
 func (x *SetAssigneesRequest) Reset() {
 	*x = SetAssigneesRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[51]
+	mi := &file_calaba_v1_boards_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6396,7 +6766,7 @@ func (x *SetAssigneesRequest) String() string {
 func (*SetAssigneesRequest) ProtoMessage() {}
 
 func (x *SetAssigneesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[51]
+	mi := &file_calaba_v1_boards_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6409,7 +6779,7 @@ func (x *SetAssigneesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAssigneesRequest.ProtoReflect.Descriptor instead.
 func (*SetAssigneesRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{51}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *SetAssigneesRequest) GetAssignees() []*TaskAssigneeInput {
@@ -6437,7 +6807,7 @@ type SetTaskApproversRequest struct {
 
 func (x *SetTaskApproversRequest) Reset() {
 	*x = SetTaskApproversRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[52]
+	mi := &file_calaba_v1_boards_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6449,7 +6819,7 @@ func (x *SetTaskApproversRequest) String() string {
 func (*SetTaskApproversRequest) ProtoMessage() {}
 
 func (x *SetTaskApproversRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[52]
+	mi := &file_calaba_v1_boards_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6462,7 +6832,7 @@ func (x *SetTaskApproversRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetTaskApproversRequest.ProtoReflect.Descriptor instead.
 func (*SetTaskApproversRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{52}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *SetTaskApproversRequest) GetUserIds() []string {
@@ -6500,7 +6870,7 @@ type TaskApprovalRequest struct {
 
 func (x *TaskApprovalRequest) Reset() {
 	*x = TaskApprovalRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[53]
+	mi := &file_calaba_v1_boards_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6512,7 +6882,7 @@ func (x *TaskApprovalRequest) String() string {
 func (*TaskApprovalRequest) ProtoMessage() {}
 
 func (x *TaskApprovalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[53]
+	mi := &file_calaba_v1_boards_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6525,7 +6895,7 @@ func (x *TaskApprovalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskApprovalRequest.ProtoReflect.Descriptor instead.
 func (*TaskApprovalRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{53}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *TaskApprovalRequest) GetDecision() TaskApprovalDecision {
@@ -6561,7 +6931,7 @@ type SetTaskRelationRequest struct {
 
 func (x *SetTaskRelationRequest) Reset() {
 	*x = SetTaskRelationRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[54]
+	mi := &file_calaba_v1_boards_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6573,7 +6943,7 @@ func (x *SetTaskRelationRequest) String() string {
 func (*SetTaskRelationRequest) ProtoMessage() {}
 
 func (x *SetTaskRelationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[54]
+	mi := &file_calaba_v1_boards_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6586,7 +6956,7 @@ func (x *SetTaskRelationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetTaskRelationRequest.ProtoReflect.Descriptor instead.
 func (*SetTaskRelationRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{54}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *SetTaskRelationRequest) GetRelatedId() string {
@@ -6622,7 +6992,7 @@ type SetTaskWatcherRequest struct {
 
 func (x *SetTaskWatcherRequest) Reset() {
 	*x = SetTaskWatcherRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[55]
+	mi := &file_calaba_v1_boards_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6634,7 +7004,7 @@ func (x *SetTaskWatcherRequest) String() string {
 func (*SetTaskWatcherRequest) ProtoMessage() {}
 
 func (x *SetTaskWatcherRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[55]
+	mi := &file_calaba_v1_boards_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6647,7 +7017,7 @@ func (x *SetTaskWatcherRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetTaskWatcherRequest.ProtoReflect.Descriptor instead.
 func (*SetTaskWatcherRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{55}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *SetTaskWatcherRequest) GetUserId() string {
@@ -6668,7 +7038,7 @@ type SetTaskSubscriptionRequest struct {
 
 func (x *SetTaskSubscriptionRequest) Reset() {
 	*x = SetTaskSubscriptionRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[56]
+	mi := &file_calaba_v1_boards_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6680,7 +7050,7 @@ func (x *SetTaskSubscriptionRequest) String() string {
 func (*SetTaskSubscriptionRequest) ProtoMessage() {}
 
 func (x *SetTaskSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[56]
+	mi := &file_calaba_v1_boards_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6693,7 +7063,7 @@ func (x *SetTaskSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetTaskSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*SetTaskSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{56}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *SetTaskSubscriptionRequest) GetMuted() bool {
@@ -6718,7 +7088,7 @@ type TaskActivityPage struct {
 
 func (x *TaskActivityPage) Reset() {
 	*x = TaskActivityPage{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[57]
+	mi := &file_calaba_v1_boards_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6730,7 +7100,7 @@ func (x *TaskActivityPage) String() string {
 func (*TaskActivityPage) ProtoMessage() {}
 
 func (x *TaskActivityPage) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[57]
+	mi := &file_calaba_v1_boards_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6743,7 +7113,7 @@ func (x *TaskActivityPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskActivityPage.ProtoReflect.Descriptor instead.
 func (*TaskActivityPage) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{57}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *TaskActivityPage) GetItems() []*TaskActivityItem {
@@ -6774,7 +7144,7 @@ type TaskStatusSpansResponse struct {
 
 func (x *TaskStatusSpansResponse) Reset() {
 	*x = TaskStatusSpansResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[58]
+	mi := &file_calaba_v1_boards_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6786,7 +7156,7 @@ func (x *TaskStatusSpansResponse) String() string {
 func (*TaskStatusSpansResponse) ProtoMessage() {}
 
 func (x *TaskStatusSpansResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[58]
+	mi := &file_calaba_v1_boards_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6799,7 +7169,7 @@ func (x *TaskStatusSpansResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskStatusSpansResponse.ProtoReflect.Descriptor instead.
 func (*TaskStatusSpansResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{58}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *TaskStatusSpansResponse) GetSpans() []*TaskStatusSpan {
@@ -6823,7 +7193,7 @@ type TaskStatusSpan struct {
 
 func (x *TaskStatusSpan) Reset() {
 	*x = TaskStatusSpan{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[59]
+	mi := &file_calaba_v1_boards_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6835,7 +7205,7 @@ func (x *TaskStatusSpan) String() string {
 func (*TaskStatusSpan) ProtoMessage() {}
 
 func (x *TaskStatusSpan) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[59]
+	mi := &file_calaba_v1_boards_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6848,7 +7218,7 @@ func (x *TaskStatusSpan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskStatusSpan.ProtoReflect.Descriptor instead.
 func (*TaskStatusSpan) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{59}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *TaskStatusSpan) GetBoardId() string {
@@ -6892,7 +7262,7 @@ type BoardActivityResponse struct {
 
 func (x *BoardActivityResponse) Reset() {
 	*x = BoardActivityResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[60]
+	mi := &file_calaba_v1_boards_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6904,7 +7274,7 @@ func (x *BoardActivityResponse) String() string {
 func (*BoardActivityResponse) ProtoMessage() {}
 
 func (x *BoardActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[60]
+	mi := &file_calaba_v1_boards_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6917,7 +7287,7 @@ func (x *BoardActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardActivityResponse.ProtoReflect.Descriptor instead.
 func (*BoardActivityResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{60}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *BoardActivityResponse) GetActivities() []*TaskActivity {
@@ -6946,7 +7316,7 @@ type MyTasksResponse struct {
 
 func (x *MyTasksResponse) Reset() {
 	*x = MyTasksResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[61]
+	mi := &file_calaba_v1_boards_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6958,7 +7328,7 @@ func (x *MyTasksResponse) String() string {
 func (*MyTasksResponse) ProtoMessage() {}
 
 func (x *MyTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[61]
+	mi := &file_calaba_v1_boards_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6971,7 +7341,7 @@ func (x *MyTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MyTasksResponse.ProtoReflect.Descriptor instead.
 func (*MyTasksResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{61}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *MyTasksResponse) GetTasks() []*Task {
@@ -7011,7 +7381,7 @@ type SearchTasksResponse struct {
 
 func (x *SearchTasksResponse) Reset() {
 	*x = SearchTasksResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[62]
+	mi := &file_calaba_v1_boards_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7023,7 +7393,7 @@ func (x *SearchTasksResponse) String() string {
 func (*SearchTasksResponse) ProtoMessage() {}
 
 func (x *SearchTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[62]
+	mi := &file_calaba_v1_boards_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7036,7 +7406,7 @@ func (x *SearchTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchTasksResponse.ProtoReflect.Descriptor instead.
 func (*SearchTasksResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{62}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *SearchTasksResponse) GetTasks() []*Task {
@@ -7078,7 +7448,7 @@ type TaskSearchSnippet struct {
 
 func (x *TaskSearchSnippet) Reset() {
 	*x = TaskSearchSnippet{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[63]
+	mi := &file_calaba_v1_boards_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7090,7 +7460,7 @@ func (x *TaskSearchSnippet) String() string {
 func (*TaskSearchSnippet) ProtoMessage() {}
 
 func (x *TaskSearchSnippet) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[63]
+	mi := &file_calaba_v1_boards_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7103,7 +7473,7 @@ func (x *TaskSearchSnippet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskSearchSnippet.ProtoReflect.Descriptor instead.
 func (*TaskSearchSnippet) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{63}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *TaskSearchSnippet) GetTaskId() string {
@@ -7140,7 +7510,7 @@ type TaskSearchQuery struct {
 
 func (x *TaskSearchQuery) Reset() {
 	*x = TaskSearchQuery{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[64]
+	mi := &file_calaba_v1_boards_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7152,7 +7522,7 @@ func (x *TaskSearchQuery) String() string {
 func (*TaskSearchQuery) ProtoMessage() {}
 
 func (x *TaskSearchQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[64]
+	mi := &file_calaba_v1_boards_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7165,7 +7535,7 @@ func (x *TaskSearchQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskSearchQuery.ProtoReflect.Descriptor instead.
 func (*TaskSearchQuery) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{64}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *TaskSearchQuery) GetQ() string {
@@ -7209,7 +7579,7 @@ type SavedTaskSearch struct {
 
 func (x *SavedTaskSearch) Reset() {
 	*x = SavedTaskSearch{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[65]
+	mi := &file_calaba_v1_boards_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7221,7 +7591,7 @@ func (x *SavedTaskSearch) String() string {
 func (*SavedTaskSearch) ProtoMessage() {}
 
 func (x *SavedTaskSearch) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[65]
+	mi := &file_calaba_v1_boards_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7234,7 +7604,7 @@ func (x *SavedTaskSearch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SavedTaskSearch.ProtoReflect.Descriptor instead.
 func (*SavedTaskSearch) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{65}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *SavedTaskSearch) GetId() string {
@@ -7275,7 +7645,7 @@ type ListSavedTaskSearchesResponse struct {
 
 func (x *ListSavedTaskSearchesResponse) Reset() {
 	*x = ListSavedTaskSearchesResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[66]
+	mi := &file_calaba_v1_boards_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7287,7 +7657,7 @@ func (x *ListSavedTaskSearchesResponse) String() string {
 func (*ListSavedTaskSearchesResponse) ProtoMessage() {}
 
 func (x *ListSavedTaskSearchesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[66]
+	mi := &file_calaba_v1_boards_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7300,7 +7670,7 @@ func (x *ListSavedTaskSearchesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSavedTaskSearchesResponse.ProtoReflect.Descriptor instead.
 func (*ListSavedTaskSearchesResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{66}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ListSavedTaskSearchesResponse) GetSearches() []*SavedTaskSearch {
@@ -7322,7 +7692,7 @@ type CreateSavedTaskSearchRequest struct {
 
 func (x *CreateSavedTaskSearchRequest) Reset() {
 	*x = CreateSavedTaskSearchRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[67]
+	mi := &file_calaba_v1_boards_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7334,7 +7704,7 @@ func (x *CreateSavedTaskSearchRequest) String() string {
 func (*CreateSavedTaskSearchRequest) ProtoMessage() {}
 
 func (x *CreateSavedTaskSearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[67]
+	mi := &file_calaba_v1_boards_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7347,7 +7717,7 @@ func (x *CreateSavedTaskSearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSavedTaskSearchRequest.ProtoReflect.Descriptor instead.
 func (*CreateSavedTaskSearchRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{67}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *CreateSavedTaskSearchRequest) GetName() string {
@@ -7376,7 +7746,7 @@ type UpdateSavedTaskSearchRequest struct {
 
 func (x *UpdateSavedTaskSearchRequest) Reset() {
 	*x = UpdateSavedTaskSearchRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[68]
+	mi := &file_calaba_v1_boards_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7388,7 +7758,7 @@ func (x *UpdateSavedTaskSearchRequest) String() string {
 func (*UpdateSavedTaskSearchRequest) ProtoMessage() {}
 
 func (x *UpdateSavedTaskSearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[68]
+	mi := &file_calaba_v1_boards_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7401,7 +7771,7 @@ func (x *UpdateSavedTaskSearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSavedTaskSearchRequest.ProtoReflect.Descriptor instead.
 func (*UpdateSavedTaskSearchRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{68}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *UpdateSavedTaskSearchRequest) GetName() string {
@@ -7434,7 +7804,7 @@ type SavedTaskSearchResponse struct {
 
 func (x *SavedTaskSearchResponse) Reset() {
 	*x = SavedTaskSearchResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[69]
+	mi := &file_calaba_v1_boards_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7446,7 +7816,7 @@ func (x *SavedTaskSearchResponse) String() string {
 func (*SavedTaskSearchResponse) ProtoMessage() {}
 
 func (x *SavedTaskSearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[69]
+	mi := &file_calaba_v1_boards_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7459,7 +7829,7 @@ func (x *SavedTaskSearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SavedTaskSearchResponse.ProtoReflect.Descriptor instead.
 func (*SavedTaskSearchResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{69}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *SavedTaskSearchResponse) GetSearch() *SavedTaskSearch {
@@ -7479,7 +7849,7 @@ type ListBoardViewsResponse struct {
 
 func (x *ListBoardViewsResponse) Reset() {
 	*x = ListBoardViewsResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[70]
+	mi := &file_calaba_v1_boards_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7491,7 +7861,7 @@ func (x *ListBoardViewsResponse) String() string {
 func (*ListBoardViewsResponse) ProtoMessage() {}
 
 func (x *ListBoardViewsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[70]
+	mi := &file_calaba_v1_boards_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7504,7 +7874,7 @@ func (x *ListBoardViewsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBoardViewsResponse.ProtoReflect.Descriptor instead.
 func (*ListBoardViewsResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{70}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ListBoardViewsResponse) GetViews() []*BoardView {
@@ -7531,7 +7901,7 @@ type CreateBoardViewRequest struct {
 
 func (x *CreateBoardViewRequest) Reset() {
 	*x = CreateBoardViewRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[71]
+	mi := &file_calaba_v1_boards_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7543,7 +7913,7 @@ func (x *CreateBoardViewRequest) String() string {
 func (*CreateBoardViewRequest) ProtoMessage() {}
 
 func (x *CreateBoardViewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[71]
+	mi := &file_calaba_v1_boards_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7556,7 +7926,7 @@ func (x *CreateBoardViewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBoardViewRequest.ProtoReflect.Descriptor instead.
 func (*CreateBoardViewRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{71}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *CreateBoardViewRequest) GetName() string {
@@ -7625,7 +7995,7 @@ type UpdateBoardViewRequest struct {
 
 func (x *UpdateBoardViewRequest) Reset() {
 	*x = UpdateBoardViewRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[72]
+	mi := &file_calaba_v1_boards_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7637,7 +8007,7 @@ func (x *UpdateBoardViewRequest) String() string {
 func (*UpdateBoardViewRequest) ProtoMessage() {}
 
 func (x *UpdateBoardViewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[72]
+	mi := &file_calaba_v1_boards_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7650,7 +8020,7 @@ func (x *UpdateBoardViewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBoardViewRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBoardViewRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{72}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *UpdateBoardViewRequest) GetName() string {
@@ -7711,7 +8081,7 @@ type BoardViewResponse struct {
 
 func (x *BoardViewResponse) Reset() {
 	*x = BoardViewResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[73]
+	mi := &file_calaba_v1_boards_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7723,7 +8093,7 @@ func (x *BoardViewResponse) String() string {
 func (*BoardViewResponse) ProtoMessage() {}
 
 func (x *BoardViewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[73]
+	mi := &file_calaba_v1_boards_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7736,7 +8106,7 @@ func (x *BoardViewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardViewResponse.ProtoReflect.Descriptor instead.
 func (*BoardViewResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{73}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *BoardViewResponse) GetView() *BoardView {
@@ -7757,7 +8127,7 @@ type ListBoardCategoriesResponse struct {
 
 func (x *ListBoardCategoriesResponse) Reset() {
 	*x = ListBoardCategoriesResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[74]
+	mi := &file_calaba_v1_boards_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7769,7 +8139,7 @@ func (x *ListBoardCategoriesResponse) String() string {
 func (*ListBoardCategoriesResponse) ProtoMessage() {}
 
 func (x *ListBoardCategoriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[74]
+	mi := &file_calaba_v1_boards_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7782,7 +8152,7 @@ func (x *ListBoardCategoriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBoardCategoriesResponse.ProtoReflect.Descriptor instead.
 func (*ListBoardCategoriesResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{74}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *ListBoardCategoriesResponse) GetCategories() []*BoardCategory {
@@ -7804,7 +8174,7 @@ type CreateBoardCategoryRequest struct {
 
 func (x *CreateBoardCategoryRequest) Reset() {
 	*x = CreateBoardCategoryRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[75]
+	mi := &file_calaba_v1_boards_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7816,7 +8186,7 @@ func (x *CreateBoardCategoryRequest) String() string {
 func (*CreateBoardCategoryRequest) ProtoMessage() {}
 
 func (x *CreateBoardCategoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[75]
+	mi := &file_calaba_v1_boards_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7829,7 +8199,7 @@ func (x *CreateBoardCategoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBoardCategoryRequest.ProtoReflect.Descriptor instead.
 func (*CreateBoardCategoryRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{75}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *CreateBoardCategoryRequest) GetName() string {
@@ -7858,7 +8228,7 @@ type UpdateBoardCategoryRequest struct {
 
 func (x *UpdateBoardCategoryRequest) Reset() {
 	*x = UpdateBoardCategoryRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[76]
+	mi := &file_calaba_v1_boards_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7870,7 +8240,7 @@ func (x *UpdateBoardCategoryRequest) String() string {
 func (*UpdateBoardCategoryRequest) ProtoMessage() {}
 
 func (x *UpdateBoardCategoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[76]
+	mi := &file_calaba_v1_boards_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7883,7 +8253,7 @@ func (x *UpdateBoardCategoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBoardCategoryRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBoardCategoryRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{76}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *UpdateBoardCategoryRequest) GetName() string {
@@ -7909,7 +8279,7 @@ type BoardCategoryResponse struct {
 
 func (x *BoardCategoryResponse) Reset() {
 	*x = BoardCategoryResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[77]
+	mi := &file_calaba_v1_boards_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7921,7 +8291,7 @@ func (x *BoardCategoryResponse) String() string {
 func (*BoardCategoryResponse) ProtoMessage() {}
 
 func (x *BoardCategoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[77]
+	mi := &file_calaba_v1_boards_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7934,7 +8304,7 @@ func (x *BoardCategoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardCategoryResponse.ProtoReflect.Descriptor instead.
 func (*BoardCategoryResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{77}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *BoardCategoryResponse) GetCategory() *BoardCategory {
@@ -7958,7 +8328,7 @@ type SetBoardOrderRequest struct {
 
 func (x *SetBoardOrderRequest) Reset() {
 	*x = SetBoardOrderRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[78]
+	mi := &file_calaba_v1_boards_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7970,7 +8340,7 @@ func (x *SetBoardOrderRequest) String() string {
 func (*SetBoardOrderRequest) ProtoMessage() {}
 
 func (x *SetBoardOrderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[78]
+	mi := &file_calaba_v1_boards_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7983,7 +8353,7 @@ func (x *SetBoardOrderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardOrderRequest.ProtoReflect.Descriptor instead.
 func (*SetBoardOrderRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{78}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *SetBoardOrderRequest) GetBoards() []*SetBoardOrderRequest_BoardPosition {
@@ -8011,7 +8381,7 @@ type SetBoardOrderResponse struct {
 
 func (x *SetBoardOrderResponse) Reset() {
 	*x = SetBoardOrderResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[79]
+	mi := &file_calaba_v1_boards_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8023,7 +8393,7 @@ func (x *SetBoardOrderResponse) String() string {
 func (*SetBoardOrderResponse) ProtoMessage() {}
 
 func (x *SetBoardOrderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[79]
+	mi := &file_calaba_v1_boards_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8036,7 +8406,7 @@ func (x *SetBoardOrderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardOrderResponse.ProtoReflect.Descriptor instead.
 func (*SetBoardOrderResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{79}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *SetBoardOrderResponse) GetBoards() []*Board {
@@ -8065,7 +8435,7 @@ type CreateTaskChecklistRequest struct {
 
 func (x *CreateTaskChecklistRequest) Reset() {
 	*x = CreateTaskChecklistRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[80]
+	mi := &file_calaba_v1_boards_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8077,7 +8447,7 @@ func (x *CreateTaskChecklistRequest) String() string {
 func (*CreateTaskChecklistRequest) ProtoMessage() {}
 
 func (x *CreateTaskChecklistRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[80]
+	mi := &file_calaba_v1_boards_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8090,7 +8460,7 @@ func (x *CreateTaskChecklistRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTaskChecklistRequest.ProtoReflect.Descriptor instead.
 func (*CreateTaskChecklistRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{80}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *CreateTaskChecklistRequest) GetTitle() string {
@@ -8119,7 +8489,7 @@ type UpdateTaskChecklistRequest struct {
 
 func (x *UpdateTaskChecklistRequest) Reset() {
 	*x = UpdateTaskChecklistRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[81]
+	mi := &file_calaba_v1_boards_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8131,7 +8501,7 @@ func (x *UpdateTaskChecklistRequest) String() string {
 func (*UpdateTaskChecklistRequest) ProtoMessage() {}
 
 func (x *UpdateTaskChecklistRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[81]
+	mi := &file_calaba_v1_boards_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8144,7 +8514,7 @@ func (x *UpdateTaskChecklistRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTaskChecklistRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTaskChecklistRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{81}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *UpdateTaskChecklistRequest) GetTitle() string {
@@ -8173,7 +8543,7 @@ type CreateTaskChecklistItemRequest struct {
 
 func (x *CreateTaskChecklistItemRequest) Reset() {
 	*x = CreateTaskChecklistItemRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[82]
+	mi := &file_calaba_v1_boards_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8185,7 +8555,7 @@ func (x *CreateTaskChecklistItemRequest) String() string {
 func (*CreateTaskChecklistItemRequest) ProtoMessage() {}
 
 func (x *CreateTaskChecklistItemRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[82]
+	mi := &file_calaba_v1_boards_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8198,7 +8568,7 @@ func (x *CreateTaskChecklistItemRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTaskChecklistItemRequest.ProtoReflect.Descriptor instead.
 func (*CreateTaskChecklistItemRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{82}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *CreateTaskChecklistItemRequest) GetText() string {
@@ -8230,7 +8600,7 @@ type UpdateTaskChecklistItemRequest struct {
 
 func (x *UpdateTaskChecklistItemRequest) Reset() {
 	*x = UpdateTaskChecklistItemRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[83]
+	mi := &file_calaba_v1_boards_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8242,7 +8612,7 @@ func (x *UpdateTaskChecklistItemRequest) String() string {
 func (*UpdateTaskChecklistItemRequest) ProtoMessage() {}
 
 func (x *UpdateTaskChecklistItemRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[83]
+	mi := &file_calaba_v1_boards_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8255,7 +8625,7 @@ func (x *UpdateTaskChecklistItemRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTaskChecklistItemRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTaskChecklistItemRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{83}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *UpdateTaskChecklistItemRequest) GetText() string {
@@ -8298,7 +8668,7 @@ type TaskChecklistResponse struct {
 
 func (x *TaskChecklistResponse) Reset() {
 	*x = TaskChecklistResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[84]
+	mi := &file_calaba_v1_boards_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8310,7 +8680,7 @@ func (x *TaskChecklistResponse) String() string {
 func (*TaskChecklistResponse) ProtoMessage() {}
 
 func (x *TaskChecklistResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[84]
+	mi := &file_calaba_v1_boards_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8323,7 +8693,7 @@ func (x *TaskChecklistResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskChecklistResponse.ProtoReflect.Descriptor instead.
 func (*TaskChecklistResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{84}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *TaskChecklistResponse) GetChecklist() *TaskChecklist {
@@ -8363,7 +8733,7 @@ type ConvertChecklistItemResponse struct {
 
 func (x *ConvertChecklistItemResponse) Reset() {
 	*x = ConvertChecklistItemResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[85]
+	mi := &file_calaba_v1_boards_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8375,7 +8745,7 @@ func (x *ConvertChecklistItemResponse) String() string {
 func (*ConvertChecklistItemResponse) ProtoMessage() {}
 
 func (x *ConvertChecklistItemResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[85]
+	mi := &file_calaba_v1_boards_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8388,7 +8758,7 @@ func (x *ConvertChecklistItemResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConvertChecklistItemResponse.ProtoReflect.Descriptor instead.
 func (*ConvertChecklistItemResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{85}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *ConvertChecklistItemResponse) GetTask() *Task {
@@ -8432,7 +8802,7 @@ type CreateTaskMilestoneRequest struct {
 
 func (x *CreateTaskMilestoneRequest) Reset() {
 	*x = CreateTaskMilestoneRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[86]
+	mi := &file_calaba_v1_boards_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8444,7 +8814,7 @@ func (x *CreateTaskMilestoneRequest) String() string {
 func (*CreateTaskMilestoneRequest) ProtoMessage() {}
 
 func (x *CreateTaskMilestoneRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[86]
+	mi := &file_calaba_v1_boards_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8457,7 +8827,7 @@ func (x *CreateTaskMilestoneRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTaskMilestoneRequest.ProtoReflect.Descriptor instead.
 func (*CreateTaskMilestoneRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{86}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *CreateTaskMilestoneRequest) GetName() string {
@@ -8497,7 +8867,7 @@ type UpdateTaskMilestoneRequest struct {
 
 func (x *UpdateTaskMilestoneRequest) Reset() {
 	*x = UpdateTaskMilestoneRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[87]
+	mi := &file_calaba_v1_boards_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8509,7 +8879,7 @@ func (x *UpdateTaskMilestoneRequest) String() string {
 func (*UpdateTaskMilestoneRequest) ProtoMessage() {}
 
 func (x *UpdateTaskMilestoneRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[87]
+	mi := &file_calaba_v1_boards_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8522,7 +8892,7 @@ func (x *UpdateTaskMilestoneRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTaskMilestoneRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTaskMilestoneRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{87}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *UpdateTaskMilestoneRequest) GetName() string {
@@ -8564,7 +8934,7 @@ type TaskMilestoneResponse struct {
 
 func (x *TaskMilestoneResponse) Reset() {
 	*x = TaskMilestoneResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[88]
+	mi := &file_calaba_v1_boards_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8576,7 +8946,7 @@ func (x *TaskMilestoneResponse) String() string {
 func (*TaskMilestoneResponse) ProtoMessage() {}
 
 func (x *TaskMilestoneResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[88]
+	mi := &file_calaba_v1_boards_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8589,7 +8959,7 @@ func (x *TaskMilestoneResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskMilestoneResponse.ProtoReflect.Descriptor instead.
 func (*TaskMilestoneResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{88}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *TaskMilestoneResponse) GetMilestone() *TaskMilestone {
@@ -8628,7 +8998,7 @@ type BoardWebhook struct {
 
 func (x *BoardWebhook) Reset() {
 	*x = BoardWebhook{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[89]
+	mi := &file_calaba_v1_boards_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8640,7 +9010,7 @@ func (x *BoardWebhook) String() string {
 func (*BoardWebhook) ProtoMessage() {}
 
 func (x *BoardWebhook) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[89]
+	mi := &file_calaba_v1_boards_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8653,7 +9023,7 @@ func (x *BoardWebhook) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhook.ProtoReflect.Descriptor instead.
 func (*BoardWebhook) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{89}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *BoardWebhook) GetBoardId() string {
@@ -8759,7 +9129,7 @@ type SetBoardWebhookRequest struct {
 
 func (x *SetBoardWebhookRequest) Reset() {
 	*x = SetBoardWebhookRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[90]
+	mi := &file_calaba_v1_boards_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8771,7 +9141,7 @@ func (x *SetBoardWebhookRequest) String() string {
 func (*SetBoardWebhookRequest) ProtoMessage() {}
 
 func (x *SetBoardWebhookRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[90]
+	mi := &file_calaba_v1_boards_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8784,7 +9154,7 @@ func (x *SetBoardWebhookRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardWebhookRequest.ProtoReflect.Descriptor instead.
 func (*SetBoardWebhookRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{90}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *SetBoardWebhookRequest) GetUrl() string {
@@ -8813,7 +9183,7 @@ type BoardWebhookResponse struct {
 
 func (x *BoardWebhookResponse) Reset() {
 	*x = BoardWebhookResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[91]
+	mi := &file_calaba_v1_boards_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8825,7 +9195,7 @@ func (x *BoardWebhookResponse) String() string {
 func (*BoardWebhookResponse) ProtoMessage() {}
 
 func (x *BoardWebhookResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[91]
+	mi := &file_calaba_v1_boards_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8838,7 +9208,7 @@ func (x *BoardWebhookResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhookResponse.ProtoReflect.Descriptor instead.
 func (*BoardWebhookResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{91}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *BoardWebhookResponse) GetWebhook() *BoardWebhook {
@@ -8868,7 +9238,7 @@ type BoardWebhookPingResponse struct {
 
 func (x *BoardWebhookPingResponse) Reset() {
 	*x = BoardWebhookPingResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[92]
+	mi := &file_calaba_v1_boards_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8880,7 +9250,7 @@ func (x *BoardWebhookPingResponse) String() string {
 func (*BoardWebhookPingResponse) ProtoMessage() {}
 
 func (x *BoardWebhookPingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[92]
+	mi := &file_calaba_v1_boards_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8893,7 +9263,7 @@ func (x *BoardWebhookPingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhookPingResponse.ProtoReflect.Descriptor instead.
 func (*BoardWebhookPingResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{92}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *BoardWebhookPingResponse) GetOk() bool {
@@ -8951,7 +9321,7 @@ type BoardWebhookEvent struct {
 
 func (x *BoardWebhookEvent) Reset() {
 	*x = BoardWebhookEvent{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[93]
+	mi := &file_calaba_v1_boards_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8963,7 +9333,7 @@ func (x *BoardWebhookEvent) String() string {
 func (*BoardWebhookEvent) ProtoMessage() {}
 
 func (x *BoardWebhookEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[93]
+	mi := &file_calaba_v1_boards_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8976,7 +9346,7 @@ func (x *BoardWebhookEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhookEvent.ProtoReflect.Descriptor instead.
 func (*BoardWebhookEvent) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{93}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *BoardWebhookEvent) GetId() string {
@@ -9079,7 +9449,7 @@ type BoardCreate struct {
 
 func (x *BoardCreate) Reset() {
 	*x = BoardCreate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[94]
+	mi := &file_calaba_v1_boards_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9091,7 +9461,7 @@ func (x *BoardCreate) String() string {
 func (*BoardCreate) ProtoMessage() {}
 
 func (x *BoardCreate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[94]
+	mi := &file_calaba_v1_boards_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9104,7 +9474,7 @@ func (x *BoardCreate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardCreate.ProtoReflect.Descriptor instead.
 func (*BoardCreate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{94}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *BoardCreate) GetBoard() *Board {
@@ -9126,7 +9496,7 @@ type BoardUpdate struct {
 
 func (x *BoardUpdate) Reset() {
 	*x = BoardUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[95]
+	mi := &file_calaba_v1_boards_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9138,7 +9508,7 @@ func (x *BoardUpdate) String() string {
 func (*BoardUpdate) ProtoMessage() {}
 
 func (x *BoardUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[95]
+	mi := &file_calaba_v1_boards_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9151,7 +9521,7 @@ func (x *BoardUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardUpdate.ProtoReflect.Descriptor instead.
 func (*BoardUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{95}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *BoardUpdate) GetBoard() *Board {
@@ -9172,7 +9542,7 @@ type BoardDelete struct {
 
 func (x *BoardDelete) Reset() {
 	*x = BoardDelete{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[96]
+	mi := &file_calaba_v1_boards_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9184,7 +9554,7 @@ func (x *BoardDelete) String() string {
 func (*BoardDelete) ProtoMessage() {}
 
 func (x *BoardDelete) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[96]
+	mi := &file_calaba_v1_boards_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9197,7 +9567,7 @@ func (x *BoardDelete) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardDelete.ProtoReflect.Descriptor instead.
 func (*BoardDelete) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{96}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *BoardDelete) GetWorkspaceId() string {
@@ -9242,7 +9612,7 @@ type BoardFavoriteUpdate struct {
 
 func (x *BoardFavoriteUpdate) Reset() {
 	*x = BoardFavoriteUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[97]
+	mi := &file_calaba_v1_boards_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9254,7 +9624,7 @@ func (x *BoardFavoriteUpdate) String() string {
 func (*BoardFavoriteUpdate) ProtoMessage() {}
 
 func (x *BoardFavoriteUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[97]
+	mi := &file_calaba_v1_boards_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9267,7 +9637,7 @@ func (x *BoardFavoriteUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardFavoriteUpdate.ProtoReflect.Descriptor instead.
 func (*BoardFavoriteUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{97}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *BoardFavoriteUpdate) GetWorkspaceId() string {
@@ -9317,7 +9687,7 @@ type BoardFavoriteLayout struct {
 
 func (x *BoardFavoriteLayout) Reset() {
 	*x = BoardFavoriteLayout{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[98]
+	mi := &file_calaba_v1_boards_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9329,7 +9699,7 @@ func (x *BoardFavoriteLayout) String() string {
 func (*BoardFavoriteLayout) ProtoMessage() {}
 
 func (x *BoardFavoriteLayout) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[98]
+	mi := &file_calaba_v1_boards_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9342,7 +9712,7 @@ func (x *BoardFavoriteLayout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardFavoriteLayout.ProtoReflect.Descriptor instead.
 func (*BoardFavoriteLayout) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{98}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *BoardFavoriteLayout) GetFolders() []*BoardFavoriteFolder {
@@ -9375,7 +9745,7 @@ type SetBoardFavoritesRequest struct {
 
 func (x *SetBoardFavoritesRequest) Reset() {
 	*x = SetBoardFavoritesRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[99]
+	mi := &file_calaba_v1_boards_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9387,7 +9757,7 @@ func (x *SetBoardFavoritesRequest) String() string {
 func (*SetBoardFavoritesRequest) ProtoMessage() {}
 
 func (x *SetBoardFavoritesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[99]
+	mi := &file_calaba_v1_boards_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9400,7 +9770,7 @@ func (x *SetBoardFavoritesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardFavoritesRequest.ProtoReflect.Descriptor instead.
 func (*SetBoardFavoritesRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *SetBoardFavoritesRequest) GetItems() []*SetBoardFavoritesRequest_Item {
@@ -9431,7 +9801,7 @@ type CreateBoardFavoriteFolderRequest struct {
 
 func (x *CreateBoardFavoriteFolderRequest) Reset() {
 	*x = CreateBoardFavoriteFolderRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[100]
+	mi := &file_calaba_v1_boards_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9443,7 +9813,7 @@ func (x *CreateBoardFavoriteFolderRequest) String() string {
 func (*CreateBoardFavoriteFolderRequest) ProtoMessage() {}
 
 func (x *CreateBoardFavoriteFolderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[100]
+	mi := &file_calaba_v1_boards_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9456,7 +9826,7 @@ func (x *CreateBoardFavoriteFolderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBoardFavoriteFolderRequest.ProtoReflect.Descriptor instead.
 func (*CreateBoardFavoriteFolderRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{100}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *CreateBoardFavoriteFolderRequest) GetName() string {
@@ -9497,7 +9867,7 @@ type SetBoardPlacementsRequest struct {
 
 func (x *SetBoardPlacementsRequest) Reset() {
 	*x = SetBoardPlacementsRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[101]
+	mi := &file_calaba_v1_boards_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9509,7 +9879,7 @@ func (x *SetBoardPlacementsRequest) String() string {
 func (*SetBoardPlacementsRequest) ProtoMessage() {}
 
 func (x *SetBoardPlacementsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[101]
+	mi := &file_calaba_v1_boards_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9522,7 +9892,7 @@ func (x *SetBoardPlacementsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardPlacementsRequest.ProtoReflect.Descriptor instead.
 func (*SetBoardPlacementsRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{101}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *SetBoardPlacementsRequest) GetBoards() []*BoardPlacement {
@@ -9558,7 +9928,7 @@ type BoardPlacementUpdate struct {
 
 func (x *BoardPlacementUpdate) Reset() {
 	*x = BoardPlacementUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[102]
+	mi := &file_calaba_v1_boards_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9570,7 +9940,7 @@ func (x *BoardPlacementUpdate) String() string {
 func (*BoardPlacementUpdate) ProtoMessage() {}
 
 func (x *BoardPlacementUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[102]
+	mi := &file_calaba_v1_boards_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9583,7 +9953,7 @@ func (x *BoardPlacementUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardPlacementUpdate.ProtoReflect.Descriptor instead.
 func (*BoardPlacementUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{102}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *BoardPlacementUpdate) GetWorkspaceId() string {
@@ -9609,7 +9979,7 @@ type UpdateBoardFavoriteFolderRequest struct {
 
 func (x *UpdateBoardFavoriteFolderRequest) Reset() {
 	*x = UpdateBoardFavoriteFolderRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[103]
+	mi := &file_calaba_v1_boards_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9621,7 +9991,7 @@ func (x *UpdateBoardFavoriteFolderRequest) String() string {
 func (*UpdateBoardFavoriteFolderRequest) ProtoMessage() {}
 
 func (x *UpdateBoardFavoriteFolderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[103]
+	mi := &file_calaba_v1_boards_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9634,7 +10004,7 @@ func (x *UpdateBoardFavoriteFolderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateBoardFavoriteFolderRequest.ProtoReflect.Descriptor instead.
 func (*UpdateBoardFavoriteFolderRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{103}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *UpdateBoardFavoriteFolderRequest) GetName() string {
@@ -9653,7 +10023,7 @@ type BoardFavoriteFolderResponse struct {
 
 func (x *BoardFavoriteFolderResponse) Reset() {
 	*x = BoardFavoriteFolderResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[104]
+	mi := &file_calaba_v1_boards_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9665,7 +10035,7 @@ func (x *BoardFavoriteFolderResponse) String() string {
 func (*BoardFavoriteFolderResponse) ProtoMessage() {}
 
 func (x *BoardFavoriteFolderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[104]
+	mi := &file_calaba_v1_boards_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9678,7 +10048,7 @@ func (x *BoardFavoriteFolderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardFavoriteFolderResponse.ProtoReflect.Descriptor instead.
 func (*BoardFavoriteFolderResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{104}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *BoardFavoriteFolderResponse) GetFolder() *BoardFavoriteFolder {
@@ -9703,7 +10073,7 @@ type BoardHiddenUpdate struct {
 
 func (x *BoardHiddenUpdate) Reset() {
 	*x = BoardHiddenUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[105]
+	mi := &file_calaba_v1_boards_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9715,7 +10085,7 @@ func (x *BoardHiddenUpdate) String() string {
 func (*BoardHiddenUpdate) ProtoMessage() {}
 
 func (x *BoardHiddenUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[105]
+	mi := &file_calaba_v1_boards_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9728,7 +10098,7 @@ func (x *BoardHiddenUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardHiddenUpdate.ProtoReflect.Descriptor instead.
 func (*BoardHiddenUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{105}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *BoardHiddenUpdate) GetWorkspaceId() string {
@@ -9757,16 +10127,22 @@ func (x *BoardHiddenUpdate) GetHidden() bool {
 // stand in this order, a not yet pinned one is pinned there; my other pins of the workspace keep
 // theirs and follow the listed ones. 422 on a project I cannot see, of another workspace, or
 // listed twice. 204; my sessions get one BOARD_PROJECT_FAVORITE_UPDATE with the whole list.
+// With folders (the addendum): `items` — the group root's items in this order, each a project or
+// a folder of mine in this workspace with its projects in order (an item is never both; 422 on a
+// folder not mine). My other pins and folders keep their folder and follow the listed ones.
+// `project_ids` (clients before folders) is read only while `items` is empty: it orders the
+// root pins; a listed project now in a folder stays there, a new one is pinned at the root.
 type SetBoardProjectFavoritesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectIds    []string               `protobuf:"bytes,1,rep,name=project_ids,json=projectIds,proto3" json:"project_ids,omitempty"`
+	state         protoimpl.MessageState                  `protogen:"open.v1"`
+	ProjectIds    []string                                `protobuf:"bytes,1,rep,name=project_ids,json=projectIds,proto3" json:"project_ids,omitempty"`
+	Items         []*SetBoardProjectFavoritesRequest_Item `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetBoardProjectFavoritesRequest) Reset() {
 	*x = SetBoardProjectFavoritesRequest{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[106]
+	mi := &file_calaba_v1_boards_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9778,7 +10154,7 @@ func (x *SetBoardProjectFavoritesRequest) String() string {
 func (*SetBoardProjectFavoritesRequest) ProtoMessage() {}
 
 func (x *SetBoardProjectFavoritesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[106]
+	mi := &file_calaba_v1_boards_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9791,7 +10167,7 @@ func (x *SetBoardProjectFavoritesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardProjectFavoritesRequest.ProtoReflect.Descriptor instead.
 func (*SetBoardProjectFavoritesRequest) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{106}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *SetBoardProjectFavoritesRequest) GetProjectIds() []string {
@@ -9801,19 +10177,28 @@ func (x *SetBoardProjectFavoritesRequest) GetProjectIds() []string {
 	return nil
 }
 
+func (x *SetBoardProjectFavoritesRequest) GetItems() []*SetBoardProjectFavoritesRequest_Item {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 // ADR-0184: all my pinned projects of a workspace after a change (only projects of boards I
 // see), my order. To my own sessions only, on the user channel; nobody else ever sees it.
 type BoardProjectFavoriteUpdate struct {
-	state         protoimpl.MessageState  `protogen:"open.v1"`
-	WorkspaceId   string                  `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	Favorites     []*BoardProjectFavorite `protobuf:"bytes,2,rep,name=favorites,proto3" json:"favorites,omitempty"`
+	state       protoimpl.MessageState  `protogen:"open.v1"`
+	WorkspaceId string                  `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Favorites   []*BoardProjectFavorite `protobuf:"bytes,2,rep,name=favorites,proto3" json:"favorites,omitempty"`
+	// ADR-0184 addendum: all my folders of the group in the workspace (places as in `favorites`).
+	Folders       []*BoardProjectFolder `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BoardProjectFavoriteUpdate) Reset() {
 	*x = BoardProjectFavoriteUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[107]
+	mi := &file_calaba_v1_boards_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9825,7 +10210,7 @@ func (x *BoardProjectFavoriteUpdate) String() string {
 func (*BoardProjectFavoriteUpdate) ProtoMessage() {}
 
 func (x *BoardProjectFavoriteUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[107]
+	mi := &file_calaba_v1_boards_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9838,7 +10223,7 @@ func (x *BoardProjectFavoriteUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardProjectFavoriteUpdate.ProtoReflect.Descriptor instead.
 func (*BoardProjectFavoriteUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{107}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *BoardProjectFavoriteUpdate) GetWorkspaceId() string {
@@ -9855,6 +10240,244 @@ func (x *BoardProjectFavoriteUpdate) GetFavorites() []*BoardProjectFavorite {
 	return nil
 }
 
+func (x *BoardProjectFavoriteUpdate) GetFolders() []*BoardProjectFolder {
+	if x != nil {
+		return x.Folders
+	}
+	return nil
+}
+
+// ADR-0184 addendum: POST /api/workspaces/{id}/boards/project-folders → 201
+// BoardProjectFolderResponse: a new folder of mine at the end of the root of the «Проекты» group
+// (≤ 50 per workspace: 409 CONFLICT, reason "BOARD_FAVORITE_FOLDER_LIMIT"). project_id set: that
+// project (of a live board of the workspace I see, else 422) is pinned into the folder in the same
+// request. PATCH /api/workspaces/{id}/boards/project-folders/{fid} renames it
+// (UpdateBoardProjectFolderRequest → BoardProjectFolderResponse); DELETE removes it (204): its
+// projects stay pinned at the end of the root. Not mine or another workspace: 404. People only
+// (guests and bots 403). Each sends BOARD_PROJECT_FAVORITE_UPDATE with the whole group to my sessions.
+type CreateBoardProjectFolderRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	ProjectId     string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateBoardProjectFolderRequest) Reset() {
+	*x = CreateBoardProjectFolderRequest{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[114]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateBoardProjectFolderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateBoardProjectFolderRequest) ProtoMessage() {}
+
+func (x *CreateBoardProjectFolderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[114]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateBoardProjectFolderRequest.ProtoReflect.Descriptor instead.
+func (*CreateBoardProjectFolderRequest) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{114}
+}
+
+func (x *CreateBoardProjectFolderRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateBoardProjectFolderRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type UpdateBoardProjectFolderRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateBoardProjectFolderRequest) Reset() {
+	*x = UpdateBoardProjectFolderRequest{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[115]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateBoardProjectFolderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateBoardProjectFolderRequest) ProtoMessage() {}
+
+func (x *UpdateBoardProjectFolderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[115]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateBoardProjectFolderRequest.ProtoReflect.Descriptor instead.
+func (*UpdateBoardProjectFolderRequest) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{115}
+}
+
+func (x *UpdateBoardProjectFolderRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type BoardProjectFolderResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Folder        *BoardProjectFolder    `protobuf:"bytes,1,opt,name=folder,proto3" json:"folder,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BoardProjectFolderResponse) Reset() {
+	*x = BoardProjectFolderResponse{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[116]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BoardProjectFolderResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BoardProjectFolderResponse) ProtoMessage() {}
+
+func (x *BoardProjectFolderResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[116]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BoardProjectFolderResponse.ProtoReflect.Descriptor instead.
+func (*BoardProjectFolderResponse) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{116}
+}
+
+func (x *BoardProjectFolderResponse) GetFolder() *BoardProjectFolder {
+	if x != nil {
+		return x.Folder
+	}
+	return nil
+}
+
+// CBF-293: the documents of a project changed (a page attached, detached or the order moved):
+// the whole list after the change, by position. To whoever sees the board, like BOARD_UPDATE;
+// each recipient gets only the rows of the pages they see (WIKI_VIEW), which the gateway
+// computes from access and strips. Not in READY: the list loads with the project
+// (GET …/documents).
+type BoardProjectDocumentsUpdate struct {
+	state       protoimpl.MessageState  `protogen:"open.v1"`
+	WorkspaceId string                  `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	BoardId     string                  `protobuf:"bytes,2,opt,name=board_id,json=boardId,proto3" json:"board_id,omitempty"`
+	ProjectId   string                  `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Documents   []*BoardProjectDocument `protobuf:"bytes,4,rep,name=documents,proto3" json:"documents,omitempty"`
+	// Server-internal routing, always empty for clients: the access chain of each row, in the
+	// documents' order.
+	Access        []*WikiAccessLevels `protobuf:"bytes,5,rep,name=access,proto3" json:"access,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BoardProjectDocumentsUpdate) Reset() {
+	*x = BoardProjectDocumentsUpdate{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[117]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BoardProjectDocumentsUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BoardProjectDocumentsUpdate) ProtoMessage() {}
+
+func (x *BoardProjectDocumentsUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[117]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BoardProjectDocumentsUpdate.ProtoReflect.Descriptor instead.
+func (*BoardProjectDocumentsUpdate) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{117}
+}
+
+func (x *BoardProjectDocumentsUpdate) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *BoardProjectDocumentsUpdate) GetBoardId() string {
+	if x != nil {
+		return x.BoardId
+	}
+	return ""
+}
+
+func (x *BoardProjectDocumentsUpdate) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *BoardProjectDocumentsUpdate) GetDocuments() []*BoardProjectDocument {
+	if x != nil {
+		return x.Documents
+	}
+	return nil
+}
+
+func (x *BoardProjectDocumentsUpdate) GetAccess() []*WikiAccessLevels {
+	if x != nil {
+		return x.Access
+	}
+	return nil
+}
+
 type TaskCreate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
@@ -9864,7 +10487,7 @@ type TaskCreate struct {
 
 func (x *TaskCreate) Reset() {
 	*x = TaskCreate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[108]
+	mi := &file_calaba_v1_boards_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9876,7 +10499,7 @@ func (x *TaskCreate) String() string {
 func (*TaskCreate) ProtoMessage() {}
 
 func (x *TaskCreate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[108]
+	mi := &file_calaba_v1_boards_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9889,7 +10512,7 @@ func (x *TaskCreate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskCreate.ProtoReflect.Descriptor instead.
 func (*TaskCreate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{108}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *TaskCreate) GetTask() *Task {
@@ -9912,7 +10535,7 @@ type TaskUpdate struct {
 
 func (x *TaskUpdate) Reset() {
 	*x = TaskUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[109]
+	mi := &file_calaba_v1_boards_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9924,7 +10547,7 @@ func (x *TaskUpdate) String() string {
 func (*TaskUpdate) ProtoMessage() {}
 
 func (x *TaskUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[109]
+	mi := &file_calaba_v1_boards_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9937,7 +10560,7 @@ func (x *TaskUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskUpdate.ProtoReflect.Descriptor instead.
 func (*TaskUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{109}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *TaskUpdate) GetTask() *Task {
@@ -9975,7 +10598,7 @@ type TaskNoticeRelay struct {
 
 func (x *TaskNoticeRelay) Reset() {
 	*x = TaskNoticeRelay{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[110]
+	mi := &file_calaba_v1_boards_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9987,7 +10610,7 @@ func (x *TaskNoticeRelay) String() string {
 func (*TaskNoticeRelay) ProtoMessage() {}
 
 func (x *TaskNoticeRelay) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[110]
+	mi := &file_calaba_v1_boards_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10000,7 +10623,7 @@ func (x *TaskNoticeRelay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskNoticeRelay.ProtoReflect.Descriptor instead.
 func (*TaskNoticeRelay) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{110}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *TaskNoticeRelay) GetWorkspaceId() string {
@@ -10078,7 +10701,7 @@ type TaskNotice struct {
 
 func (x *TaskNotice) Reset() {
 	*x = TaskNotice{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[111]
+	mi := &file_calaba_v1_boards_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10090,7 +10713,7 @@ func (x *TaskNotice) String() string {
 func (*TaskNotice) ProtoMessage() {}
 
 func (x *TaskNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[111]
+	mi := &file_calaba_v1_boards_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10103,7 +10726,7 @@ func (x *TaskNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskNotice.ProtoReflect.Descriptor instead.
 func (*TaskNotice) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{111}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *TaskNotice) GetKind() TaskNoticeKind {
@@ -10206,7 +10829,7 @@ type TaskNoticeEntry struct {
 
 func (x *TaskNoticeEntry) Reset() {
 	*x = TaskNoticeEntry{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[112]
+	mi := &file_calaba_v1_boards_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10218,7 +10841,7 @@ func (x *TaskNoticeEntry) String() string {
 func (*TaskNoticeEntry) ProtoMessage() {}
 
 func (x *TaskNoticeEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[112]
+	mi := &file_calaba_v1_boards_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10231,7 +10854,7 @@ func (x *TaskNoticeEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskNoticeEntry.ProtoReflect.Descriptor instead.
 func (*TaskNoticeEntry) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{112}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *TaskNoticeEntry) GetId() string {
@@ -10337,7 +10960,7 @@ type ListTaskNoticesResponse struct {
 
 func (x *ListTaskNoticesResponse) Reset() {
 	*x = ListTaskNoticesResponse{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[113]
+	mi := &file_calaba_v1_boards_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10349,7 +10972,7 @@ func (x *ListTaskNoticesResponse) String() string {
 func (*ListTaskNoticesResponse) ProtoMessage() {}
 
 func (x *ListTaskNoticesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[113]
+	mi := &file_calaba_v1_boards_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10362,7 +10985,7 @@ func (x *ListTaskNoticesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTaskNoticesResponse.ProtoReflect.Descriptor instead.
 func (*ListTaskNoticesResponse) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{113}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *ListTaskNoticesResponse) GetEntries() []*TaskNoticeEntry {
@@ -10404,7 +11027,7 @@ type InboxDismiss struct {
 
 func (x *InboxDismiss) Reset() {
 	*x = InboxDismiss{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[114]
+	mi := &file_calaba_v1_boards_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10416,7 +11039,7 @@ func (x *InboxDismiss) String() string {
 func (*InboxDismiss) ProtoMessage() {}
 
 func (x *InboxDismiss) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[114]
+	mi := &file_calaba_v1_boards_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10429,7 +11052,7 @@ func (x *InboxDismiss) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboxDismiss.ProtoReflect.Descriptor instead.
 func (*InboxDismiss) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{114}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *InboxDismiss) GetMessageIds() []string {
@@ -10468,7 +11091,7 @@ type InboxRead struct {
 
 func (x *InboxRead) Reset() {
 	*x = InboxRead{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[115]
+	mi := &file_calaba_v1_boards_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10480,7 +11103,7 @@ func (x *InboxRead) String() string {
 func (*InboxRead) ProtoMessage() {}
 
 func (x *InboxRead) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[115]
+	mi := &file_calaba_v1_boards_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10493,7 +11116,7 @@ func (x *InboxRead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboxRead.ProtoReflect.Descriptor instead.
 func (*InboxRead) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{115}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *InboxRead) GetTaskIds() []string {
@@ -10523,7 +11146,7 @@ type TaskDelete struct {
 
 func (x *TaskDelete) Reset() {
 	*x = TaskDelete{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[116]
+	mi := &file_calaba_v1_boards_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10535,7 +11158,7 @@ func (x *TaskDelete) String() string {
 func (*TaskDelete) ProtoMessage() {}
 
 func (x *TaskDelete) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[116]
+	mi := &file_calaba_v1_boards_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10548,7 +11171,7 @@ func (x *TaskDelete) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskDelete.ProtoReflect.Descriptor instead.
 func (*TaskDelete) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{116}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *TaskDelete) GetWorkspaceId() string {
@@ -10598,7 +11221,7 @@ type TaskActivityAppend struct {
 
 func (x *TaskActivityAppend) Reset() {
 	*x = TaskActivityAppend{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[117]
+	mi := &file_calaba_v1_boards_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10610,7 +11233,7 @@ func (x *TaskActivityAppend) String() string {
 func (*TaskActivityAppend) ProtoMessage() {}
 
 func (x *TaskActivityAppend) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[117]
+	mi := &file_calaba_v1_boards_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10623,7 +11246,7 @@ func (x *TaskActivityAppend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskActivityAppend.ProtoReflect.Descriptor instead.
 func (*TaskActivityAppend) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{117}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *TaskActivityAppend) GetWorkspaceId() string {
@@ -10671,7 +11294,7 @@ type BoardCategoryCreate struct {
 
 func (x *BoardCategoryCreate) Reset() {
 	*x = BoardCategoryCreate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[118]
+	mi := &file_calaba_v1_boards_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10683,7 +11306,7 @@ func (x *BoardCategoryCreate) String() string {
 func (*BoardCategoryCreate) ProtoMessage() {}
 
 func (x *BoardCategoryCreate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[118]
+	mi := &file_calaba_v1_boards_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10696,7 +11319,7 @@ func (x *BoardCategoryCreate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardCategoryCreate.ProtoReflect.Descriptor instead.
 func (*BoardCategoryCreate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{118}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *BoardCategoryCreate) GetCategory() *BoardCategory {
@@ -10715,7 +11338,7 @@ type BoardCategoryUpdate struct {
 
 func (x *BoardCategoryUpdate) Reset() {
 	*x = BoardCategoryUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[119]
+	mi := &file_calaba_v1_boards_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10727,7 +11350,7 @@ func (x *BoardCategoryUpdate) String() string {
 func (*BoardCategoryUpdate) ProtoMessage() {}
 
 func (x *BoardCategoryUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[119]
+	mi := &file_calaba_v1_boards_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10740,7 +11363,7 @@ func (x *BoardCategoryUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardCategoryUpdate.ProtoReflect.Descriptor instead.
 func (*BoardCategoryUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{119}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *BoardCategoryUpdate) GetCategory() *BoardCategory {
@@ -10761,7 +11384,7 @@ type BoardCategoryDelete struct {
 
 func (x *BoardCategoryDelete) Reset() {
 	*x = BoardCategoryDelete{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[120]
+	mi := &file_calaba_v1_boards_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10773,7 +11396,7 @@ func (x *BoardCategoryDelete) String() string {
 func (*BoardCategoryDelete) ProtoMessage() {}
 
 func (x *BoardCategoryDelete) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[120]
+	mi := &file_calaba_v1_boards_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10786,7 +11409,7 @@ func (x *BoardCategoryDelete) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardCategoryDelete.ProtoReflect.Descriptor instead.
 func (*BoardCategoryDelete) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{120}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *BoardCategoryDelete) GetWorkspaceId() string {
@@ -10819,7 +11442,7 @@ type TaskChecklistUpdate struct {
 
 func (x *TaskChecklistUpdate) Reset() {
 	*x = TaskChecklistUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[121]
+	mi := &file_calaba_v1_boards_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10831,7 +11454,7 @@ func (x *TaskChecklistUpdate) String() string {
 func (*TaskChecklistUpdate) ProtoMessage() {}
 
 func (x *TaskChecklistUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[121]
+	mi := &file_calaba_v1_boards_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10844,7 +11467,7 @@ func (x *TaskChecklistUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskChecklistUpdate.ProtoReflect.Descriptor instead.
 func (*TaskChecklistUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{121}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *TaskChecklistUpdate) GetWorkspaceId() string {
@@ -10904,7 +11527,7 @@ type TaskChecklistDelete struct {
 
 func (x *TaskChecklistDelete) Reset() {
 	*x = TaskChecklistDelete{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[122]
+	mi := &file_calaba_v1_boards_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10916,7 +11539,7 @@ func (x *TaskChecklistDelete) String() string {
 func (*TaskChecklistDelete) ProtoMessage() {}
 
 func (x *TaskChecklistDelete) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[122]
+	mi := &file_calaba_v1_boards_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10929,7 +11552,7 @@ func (x *TaskChecklistDelete) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskChecklistDelete.ProtoReflect.Descriptor instead.
 func (*TaskChecklistDelete) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{122}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *TaskChecklistDelete) GetWorkspaceId() string {
@@ -10988,7 +11611,7 @@ type TaskRelease struct {
 
 func (x *TaskRelease) Reset() {
 	*x = TaskRelease{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[123]
+	mi := &file_calaba_v1_boards_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11000,7 +11623,7 @@ func (x *TaskRelease) String() string {
 func (*TaskRelease) ProtoMessage() {}
 
 func (x *TaskRelease) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[123]
+	mi := &file_calaba_v1_boards_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11013,7 +11636,7 @@ func (x *TaskRelease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskRelease.ProtoReflect.Descriptor instead.
 func (*TaskRelease) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{123}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *TaskRelease) GetReleaseId() string {
@@ -11055,26 +11678,30 @@ func (x *TaskRelease) GetCreatedAt() *timestamppb.Timestamp {
 // key (FNG-12). Unique per (task, kind, provider, repo, ref); ≤ 50 per task (old commits go
 // first). Links are written only by the board's Git webhook.
 type TaskGitLink struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	Kind          TaskGitLinkKind        `protobuf:"varint,3,opt,name=kind,proto3,enum=calaba.v1.TaskGitLinkKind" json:"kind,omitempty"`
-	Provider      GitProvider            `protobuf:"varint,4,opt,name=provider,proto3,enum=calaba.v1.GitProvider" json:"provider,omitempty"`
-	Repo          string                 `protobuf:"bytes,5,opt,name=repo,proto3" json:"repo,omitempty"` // owner/name (GitLab: the project path)
-	Ref           string                 `protobuf:"bytes,6,opt,name=ref,proto3" json:"ref,omitempty"`
-	Title         string                 `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"` // ≤ 200 characters: the PR title, the first line of a commit, the branch
-	Url           string                 `protobuf:"bytes,8,opt,name=url,proto3" json:"url,omitempty"`     // ≤ 2048 characters, opened in the browser
-	State         TaskGitLinkState       `protobuf:"varint,9,opt,name=state,proto3,enum=calaba.v1.TaskGitLinkState" json:"state,omitempty"`
-	Author        string                 `protobuf:"bytes,10,opt,name=author,proto3" json:"author,omitempty"` // the provider's login, ≤ 100 characters
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	TaskId    string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Kind      TaskGitLinkKind        `protobuf:"varint,3,opt,name=kind,proto3,enum=calaba.v1.TaskGitLinkKind" json:"kind,omitempty"`
+	Provider  GitProvider            `protobuf:"varint,4,opt,name=provider,proto3,enum=calaba.v1.GitProvider" json:"provider,omitempty"`
+	Repo      string                 `protobuf:"bytes,5,opt,name=repo,proto3" json:"repo,omitempty"` // owner/name (GitLab: the project path)
+	Ref       string                 `protobuf:"bytes,6,opt,name=ref,proto3" json:"ref,omitempty"`
+	Title     string                 `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"` // ≤ 200 characters: the PR title, the first line of a commit, the branch
+	Url       string                 `protobuf:"bytes,8,opt,name=url,proto3" json:"url,omitempty"`     // ≤ 2048 characters, opened in the browser
+	State     TaskGitLinkState       `protobuf:"varint,9,opt,name=state,proto3,enum=calaba.v1.TaskGitLinkState" json:"state,omitempty"`
+	Author    string                 `protobuf:"bytes,10,opt,name=author,proto3" json:"author,omitempty"` // the provider's login, ≤ 100 characters
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	Draft     bool                   `protobuf:"varint,13,opt,name=draft,proto3" json:"draft,omitempty"` // a pull / merge request marked as a draft (kind PR only)
+	// The size of a pull request as the host's last pull_request delivery stated it (GitHub,
+	// Gitea); unset when no delivery carried it (GitLab, older rows). No provider API calls.
+	Diff          *TaskGitLinkDiff `protobuf:"bytes,14,opt,name=diff,proto3" json:"diff,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TaskGitLink) Reset() {
 	*x = TaskGitLink{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[124]
+	mi := &file_calaba_v1_boards_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11086,7 +11713,7 @@ func (x *TaskGitLink) String() string {
 func (*TaskGitLink) ProtoMessage() {}
 
 func (x *TaskGitLink) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[124]
+	mi := &file_calaba_v1_boards_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11099,7 +11726,7 @@ func (x *TaskGitLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskGitLink.ProtoReflect.Descriptor instead.
 func (*TaskGitLink) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{124}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *TaskGitLink) GetId() string {
@@ -11186,6 +11813,81 @@ func (x *TaskGitLink) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *TaskGitLink) GetDraft() bool {
+	if x != nil {
+		return x.Draft
+	}
+	return false
+}
+
+func (x *TaskGitLink) GetDiff() *TaskGitLinkDiff {
+	if x != nil {
+		return x.Diff
+	}
+	return nil
+}
+
+// TaskGitLink.diff: files changed and lines added / removed by a pull request.
+type TaskGitLinkDiff struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Files         int32                  `protobuf:"varint,1,opt,name=files,proto3" json:"files,omitempty"`
+	Additions     int32                  `protobuf:"varint,2,opt,name=additions,proto3" json:"additions,omitempty"`
+	Deletions     int32                  `protobuf:"varint,3,opt,name=deletions,proto3" json:"deletions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TaskGitLinkDiff) Reset() {
+	*x = TaskGitLinkDiff{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[135]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskGitLinkDiff) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskGitLinkDiff) ProtoMessage() {}
+
+func (x *TaskGitLinkDiff) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[135]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskGitLinkDiff.ProtoReflect.Descriptor instead.
+func (*TaskGitLinkDiff) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{135}
+}
+
+func (x *TaskGitLinkDiff) GetFiles() int32 {
+	if x != nil {
+		return x.Files
+	}
+	return 0
+}
+
+func (x *TaskGitLinkDiff) GetAdditions() int32 {
+	if x != nil {
+		return x.Additions
+	}
+	return 0
+}
+
+func (x *TaskGitLinkDiff) GetDeletions() int32 {
+	if x != nil {
+		return x.Deletions
+	}
+	return 0
+}
+
 // TASK_GIT_LINKS_UPDATE (ADR-0060): the Git links of a task changed; to the board's viewers and
 // to the task's invitees (ADR-0059). links = every link of the task (≤ 50), count = their
 // number (Task.git_links_count). TASK_UPDATE follows with the new counter.
@@ -11202,7 +11904,7 @@ type TaskGitLinksUpdate struct {
 
 func (x *TaskGitLinksUpdate) Reset() {
 	*x = TaskGitLinksUpdate{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[125]
+	mi := &file_calaba_v1_boards_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11214,7 +11916,7 @@ func (x *TaskGitLinksUpdate) String() string {
 func (*TaskGitLinksUpdate) ProtoMessage() {}
 
 func (x *TaskGitLinksUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[125]
+	mi := &file_calaba_v1_boards_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11227,7 +11929,7 @@ func (x *TaskGitLinksUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskGitLinksUpdate.ProtoReflect.Descriptor instead.
 func (*TaskGitLinksUpdate) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{125}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *TaskGitLinksUpdate) GetWorkspaceId() string {
@@ -11276,7 +11978,7 @@ type SetBoardOrderRequest_BoardPosition struct {
 
 func (x *SetBoardOrderRequest_BoardPosition) Reset() {
 	*x = SetBoardOrderRequest_BoardPosition{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[126]
+	mi := &file_calaba_v1_boards_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11288,7 +11990,7 @@ func (x *SetBoardOrderRequest_BoardPosition) String() string {
 func (*SetBoardOrderRequest_BoardPosition) ProtoMessage() {}
 
 func (x *SetBoardOrderRequest_BoardPosition) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[126]
+	mi := &file_calaba_v1_boards_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11301,7 +12003,7 @@ func (x *SetBoardOrderRequest_BoardPosition) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use SetBoardOrderRequest_BoardPosition.ProtoReflect.Descriptor instead.
 func (*SetBoardOrderRequest_BoardPosition) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{78, 0}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{84, 0}
 }
 
 func (x *SetBoardOrderRequest_BoardPosition) GetBoardId() string {
@@ -11335,7 +12037,7 @@ type SetBoardOrderRequest_CategoryPosition struct {
 
 func (x *SetBoardOrderRequest_CategoryPosition) Reset() {
 	*x = SetBoardOrderRequest_CategoryPosition{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[127]
+	mi := &file_calaba_v1_boards_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11347,7 +12049,7 @@ func (x *SetBoardOrderRequest_CategoryPosition) String() string {
 func (*SetBoardOrderRequest_CategoryPosition) ProtoMessage() {}
 
 func (x *SetBoardOrderRequest_CategoryPosition) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[127]
+	mi := &file_calaba_v1_boards_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11360,7 +12062,7 @@ func (x *SetBoardOrderRequest_CategoryPosition) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use SetBoardOrderRequest_CategoryPosition.ProtoReflect.Descriptor instead.
 func (*SetBoardOrderRequest_CategoryPosition) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{78, 1}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{84, 1}
 }
 
 func (x *SetBoardOrderRequest_CategoryPosition) GetCategoryId() string {
@@ -11389,7 +12091,7 @@ type BoardWebhookEvent_BoardRef struct {
 
 func (x *BoardWebhookEvent_BoardRef) Reset() {
 	*x = BoardWebhookEvent_BoardRef{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[128]
+	mi := &file_calaba_v1_boards_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11401,7 +12103,7 @@ func (x *BoardWebhookEvent_BoardRef) String() string {
 func (*BoardWebhookEvent_BoardRef) ProtoMessage() {}
 
 func (x *BoardWebhookEvent_BoardRef) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[128]
+	mi := &file_calaba_v1_boards_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11414,7 +12116,7 @@ func (x *BoardWebhookEvent_BoardRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhookEvent_BoardRef.ProtoReflect.Descriptor instead.
 func (*BoardWebhookEvent_BoardRef) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{93, 0}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99, 0}
 }
 
 func (x *BoardWebhookEvent_BoardRef) GetId() string {
@@ -11451,7 +12153,7 @@ type BoardWebhookEvent_Actor struct {
 
 func (x *BoardWebhookEvent_Actor) Reset() {
 	*x = BoardWebhookEvent_Actor{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[129]
+	mi := &file_calaba_v1_boards_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11463,7 +12165,7 @@ func (x *BoardWebhookEvent_Actor) String() string {
 func (*BoardWebhookEvent_Actor) ProtoMessage() {}
 
 func (x *BoardWebhookEvent_Actor) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[129]
+	mi := &file_calaba_v1_boards_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11476,7 +12178,7 @@ func (x *BoardWebhookEvent_Actor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhookEvent_Actor.ProtoReflect.Descriptor instead.
 func (*BoardWebhookEvent_Actor) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{93, 1}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99, 1}
 }
 
 func (x *BoardWebhookEvent_Actor) GetId() string {
@@ -11512,7 +12214,7 @@ type BoardWebhookEvent_Change struct {
 
 func (x *BoardWebhookEvent_Change) Reset() {
 	*x = BoardWebhookEvent_Change{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[130]
+	mi := &file_calaba_v1_boards_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11524,7 +12226,7 @@ func (x *BoardWebhookEvent_Change) String() string {
 func (*BoardWebhookEvent_Change) ProtoMessage() {}
 
 func (x *BoardWebhookEvent_Change) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[130]
+	mi := &file_calaba_v1_boards_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11537,7 +12239,7 @@ func (x *BoardWebhookEvent_Change) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhookEvent_Change.ProtoReflect.Descriptor instead.
 func (*BoardWebhookEvent_Change) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{93, 2}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99, 2}
 }
 
 func (x *BoardWebhookEvent_Change) GetField() string {
@@ -11572,7 +12274,7 @@ type BoardWebhookEvent_CommentAttachment struct {
 
 func (x *BoardWebhookEvent_CommentAttachment) Reset() {
 	*x = BoardWebhookEvent_CommentAttachment{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[131]
+	mi := &file_calaba_v1_boards_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11584,7 +12286,7 @@ func (x *BoardWebhookEvent_CommentAttachment) String() string {
 func (*BoardWebhookEvent_CommentAttachment) ProtoMessage() {}
 
 func (x *BoardWebhookEvent_CommentAttachment) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[131]
+	mi := &file_calaba_v1_boards_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11597,7 +12299,7 @@ func (x *BoardWebhookEvent_CommentAttachment) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use BoardWebhookEvent_CommentAttachment.ProtoReflect.Descriptor instead.
 func (*BoardWebhookEvent_CommentAttachment) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{93, 3}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99, 3}
 }
 
 func (x *BoardWebhookEvent_CommentAttachment) GetName() string {
@@ -11636,7 +12338,7 @@ type BoardWebhookEvent_Comment struct {
 
 func (x *BoardWebhookEvent_Comment) Reset() {
 	*x = BoardWebhookEvent_Comment{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[132]
+	mi := &file_calaba_v1_boards_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11648,7 +12350,7 @@ func (x *BoardWebhookEvent_Comment) String() string {
 func (*BoardWebhookEvent_Comment) ProtoMessage() {}
 
 func (x *BoardWebhookEvent_Comment) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[132]
+	mi := &file_calaba_v1_boards_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11661,7 +12363,7 @@ func (x *BoardWebhookEvent_Comment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhookEvent_Comment.ProtoReflect.Descriptor instead.
 func (*BoardWebhookEvent_Comment) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{93, 4}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99, 4}
 }
 
 func (x *BoardWebhookEvent_Comment) GetId() string {
@@ -11717,7 +12419,7 @@ type BoardWebhookEvent_Rule struct {
 
 func (x *BoardWebhookEvent_Rule) Reset() {
 	*x = BoardWebhookEvent_Rule{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[133]
+	mi := &file_calaba_v1_boards_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11729,7 +12431,7 @@ func (x *BoardWebhookEvent_Rule) String() string {
 func (*BoardWebhookEvent_Rule) ProtoMessage() {}
 
 func (x *BoardWebhookEvent_Rule) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[133]
+	mi := &file_calaba_v1_boards_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11742,7 +12444,7 @@ func (x *BoardWebhookEvent_Rule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardWebhookEvent_Rule.ProtoReflect.Descriptor instead.
 func (*BoardWebhookEvent_Rule) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{93, 5}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99, 5}
 }
 
 func (x *BoardWebhookEvent_Rule) GetId() string {
@@ -11770,7 +12472,7 @@ type BoardFavoriteLayout_Placement struct {
 
 func (x *BoardFavoriteLayout_Placement) Reset() {
 	*x = BoardFavoriteLayout_Placement{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[134]
+	mi := &file_calaba_v1_boards_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11782,7 +12484,7 @@ func (x *BoardFavoriteLayout_Placement) String() string {
 func (*BoardFavoriteLayout_Placement) ProtoMessage() {}
 
 func (x *BoardFavoriteLayout_Placement) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[134]
+	mi := &file_calaba_v1_boards_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11795,7 +12497,7 @@ func (x *BoardFavoriteLayout_Placement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardFavoriteLayout_Placement.ProtoReflect.Descriptor instead.
 func (*BoardFavoriteLayout_Placement) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{98, 0}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{104, 0}
 }
 
 func (x *BoardFavoriteLayout_Placement) GetBoardId() string {
@@ -11830,7 +12532,7 @@ type SetBoardFavoritesRequest_Item struct {
 
 func (x *SetBoardFavoritesRequest_Item) Reset() {
 	*x = SetBoardFavoritesRequest_Item{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[135]
+	mi := &file_calaba_v1_boards_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11842,7 +12544,7 @@ func (x *SetBoardFavoritesRequest_Item) String() string {
 func (*SetBoardFavoritesRequest_Item) ProtoMessage() {}
 
 func (x *SetBoardFavoritesRequest_Item) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[135]
+	mi := &file_calaba_v1_boards_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11855,7 +12557,7 @@ func (x *SetBoardFavoritesRequest_Item) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetBoardFavoritesRequest_Item.ProtoReflect.Descriptor instead.
 func (*SetBoardFavoritesRequest_Item) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{99, 0}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{105, 0}
 }
 
 func (x *SetBoardFavoritesRequest_Item) GetBoardId() string {
@@ -11889,7 +12591,7 @@ type SetBoardPlacementsRequest_FolderPosition struct {
 
 func (x *SetBoardPlacementsRequest_FolderPosition) Reset() {
 	*x = SetBoardPlacementsRequest_FolderPosition{}
-	mi := &file_calaba_v1_boards_proto_msgTypes[136]
+	mi := &file_calaba_v1_boards_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11901,7 +12603,7 @@ func (x *SetBoardPlacementsRequest_FolderPosition) String() string {
 func (*SetBoardPlacementsRequest_FolderPosition) ProtoMessage() {}
 
 func (x *SetBoardPlacementsRequest_FolderPosition) ProtoReflect() protoreflect.Message {
-	mi := &file_calaba_v1_boards_proto_msgTypes[136]
+	mi := &file_calaba_v1_boards_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11914,7 +12616,7 @@ func (x *SetBoardPlacementsRequest_FolderPosition) ProtoReflect() protoreflect.M
 
 // Deprecated: Use SetBoardPlacementsRequest_FolderPosition.ProtoReflect.Descriptor instead.
 func (*SetBoardPlacementsRequest_FolderPosition) Descriptor() ([]byte, []int) {
-	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{101, 0}
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{107, 0}
 }
 
 func (x *SetBoardPlacementsRequest_FolderPosition) GetFolderId() string {
@@ -11931,11 +12633,71 @@ func (x *SetBoardPlacementsRequest_FolderPosition) GetPosition() int32 {
 	return 0
 }
 
+type SetBoardProjectFavoritesRequest_Item struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	FolderId      string                 `protobuf:"bytes,2,opt,name=folder_id,json=folderId,proto3" json:"folder_id,omitempty"`
+	ProjectIds    []string               `protobuf:"bytes,3,rep,name=project_ids,json=projectIds,proto3" json:"project_ids,omitempty"` // the folder's projects, in order
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetBoardProjectFavoritesRequest_Item) Reset() {
+	*x = SetBoardProjectFavoritesRequest_Item{}
+	mi := &file_calaba_v1_boards_proto_msgTypes[148]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetBoardProjectFavoritesRequest_Item) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetBoardProjectFavoritesRequest_Item) ProtoMessage() {}
+
+func (x *SetBoardProjectFavoritesRequest_Item) ProtoReflect() protoreflect.Message {
+	mi := &file_calaba_v1_boards_proto_msgTypes[148]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetBoardProjectFavoritesRequest_Item.ProtoReflect.Descriptor instead.
+func (*SetBoardProjectFavoritesRequest_Item) Descriptor() ([]byte, []int) {
+	return file_calaba_v1_boards_proto_rawDescGZIP(), []int{112, 0}
+}
+
+func (x *SetBoardProjectFavoritesRequest_Item) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SetBoardProjectFavoritesRequest_Item) GetFolderId() string {
+	if x != nil {
+		return x.FolderId
+	}
+	return ""
+}
+
+func (x *SetBoardProjectFavoritesRequest_Item) GetProjectIds() []string {
+	if x != nil {
+		return x.ProjectIds
+	}
+	return nil
+}
+
 var File_calaba_v1_boards_proto protoreflect.FileDescriptor
 
 const file_calaba_v1_boards_proto_rawDesc = "" +
 	"\n" +
-	"\x16calaba/v1/boards.proto\x12\tcalaba.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14calaba/v1/file.proto\x1a\x17calaba/v1/message.proto\x1a\x14calaba/v1/room.proto\"r\n" +
+	"\x16calaba/v1/boards.proto\x12\tcalaba.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14calaba/v1/file.proto\x1a\x17calaba/v1/message.proto\x1a\x14calaba/v1/room.proto\x1a\x14calaba/v1/wiki.proto\"r\n" +
 	"\rBoardCategory\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x12\n" +
@@ -12028,11 +12790,25 @@ const file_calaba_v1_boards_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"Q\n" +
+	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"n\n" +
 	"\x14BoardProjectFavorite\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1a\n" +
-	"\bposition\x18\x02 \x01(\x05R\bposition\"\xa9\x02\n" +
+	"\bposition\x18\x02 \x01(\x05R\bposition\x12\x1b\n" +
+	"\tfolder_id\x18\x03 \x01(\tR\bfolderId\"w\n" +
+	"\x12BoardProjectFolder\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
+	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1a\n" +
+	"\bposition\x18\x04 \x01(\x05R\bposition\"\xb9\x01\n" +
+	"\x14BoardProjectDocument\x12 \n" +
+	"\fwiki_page_id\x18\x01 \x01(\tR\n" +
+	"wikiPageId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
+	"\x04icon\x18\x03 \x01(\tR\x04icon\x12\x1a\n" +
+	"\bposition\x18\x04 \x01(\x05R\bposition\x129\n" +
+	"\n" +
+	"updated_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xa9\x02\n" +
 	"\tBoardView\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
@@ -12240,11 +13016,12 @@ const file_calaba_v1_boards_proto_rawDesc = "" +
 	"\n" +
 	"conditions\x18\x01 \x03(\v2\x18.calaba.v1.TaskConditionR\n" +
 	"conditions\x12\x10\n" +
-	"\x03any\x18\x02 \x01(\bR\x03any\"\xe2\x01\n" +
+	"\x03any\x18\x02 \x01(\bR\x03any\"\xb5\x02\n" +
 	"\x12ListBoardsResponse\x12(\n" +
 	"\x06boards\x18\x01 \x03(\v2\x10.calaba.v1.BoardR\x06boards\x12I\n" +
 	"\x10favorite_folders\x18\x02 \x03(\v2\x1e.calaba.v1.BoardFavoriteFolderR\x0ffavoriteFolders\x12W\n" +
-	"\x17board_project_favorites\x18\x03 \x03(\v2\x1f.calaba.v1.BoardProjectFavoriteR\x15boardProjectFavorites\"\xa3\x02\n" +
+	"\x17board_project_favorites\x18\x03 \x03(\v2\x1f.calaba.v1.BoardProjectFavoriteR\x15boardProjectFavorites\x12Q\n" +
+	"\x15board_project_folders\x18\x04 \x03(\v2\x1d.calaba.v1.BoardProjectFolderR\x13boardProjectFolders\"\xa3\x02\n" +
 	"\x12CreateBoardRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
@@ -12400,7 +13177,18 @@ const file_calaba_v1_boards_proto_rawDesc = "" +
 	"\x1cConvertTaskToProjectResponse\x121\n" +
 	"\aproject\x18\x01 \x01(\v2\x17.calaba.v1.BoardProjectR\aproject\x12\x14\n" +
 	"\x05moved\x18\x02 \x01(\rR\x05moved\x12&\n" +
-	"\x05board\x18\x03 \x01(\v2\x10.calaba.v1.BoardR\x05board\"[\n" +
+	"\x05board\x18\x03 \x01(\v2\x10.calaba.v1.BoardR\x05board\"b\n" +
+	"!ListBoardProjectDocumentsResponse\x12=\n" +
+	"\tdocuments\x18\x01 \x03(\v2\x1f.calaba.v1.BoardProjectDocumentR\tdocuments\"p\n" +
+	"\x1eAddBoardProjectDocumentRequest\x12 \n" +
+	"\fwiki_page_id\x18\x01 \x01(\tR\n" +
+	"wikiPageId\x12\x1f\n" +
+	"\bposition\x18\x02 \x01(\x05H\x00R\bposition\x88\x01\x01B\v\n" +
+	"\t_position\"J\n" +
+	"$SetBoardProjectDocumentsOrderRequest\x12\"\n" +
+	"\rwiki_page_ids\x18\x01 \x03(\tR\vwikiPageIds\"^\n" +
+	"\x1dBoardProjectDocumentsResponse\x12=\n" +
+	"\tdocuments\x18\x01 \x03(\v2\x1f.calaba.v1.BoardProjectDocumentR\tdocuments\"[\n" +
 	"\x11ListTasksResponse\x12%\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x0f.calaba.v1.TaskR\x05tasks\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
@@ -12802,13 +13590,36 @@ const file_calaba_v1_boards_proto_rawDesc = "" +
 	"\x11BoardHiddenUpdate\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x19\n" +
 	"\bboard_id\x18\x02 \x01(\tR\aboardId\x12\x16\n" +
-	"\x06hidden\x18\x03 \x01(\bR\x06hidden\"B\n" +
+	"\x06hidden\x18\x03 \x01(\bR\x06hidden\"\xee\x01\n" +
 	"\x1fSetBoardProjectFavoritesRequest\x12\x1f\n" +
 	"\vproject_ids\x18\x01 \x03(\tR\n" +
-	"projectIds\"~\n" +
+	"projectIds\x12E\n" +
+	"\x05items\x18\x02 \x03(\v2/.calaba.v1.SetBoardProjectFavoritesRequest.ItemR\x05items\x1ac\n" +
+	"\x04Item\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1b\n" +
+	"\tfolder_id\x18\x02 \x01(\tR\bfolderId\x12\x1f\n" +
+	"\vproject_ids\x18\x03 \x03(\tR\n" +
+	"projectIds\"\xb7\x01\n" +
 	"\x1aBoardProjectFavoriteUpdate\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12=\n" +
-	"\tfavorites\x18\x02 \x03(\v2\x1f.calaba.v1.BoardProjectFavoriteR\tfavorites\"1\n" +
+	"\tfavorites\x18\x02 \x03(\v2\x1f.calaba.v1.BoardProjectFavoriteR\tfavorites\x127\n" +
+	"\afolders\x18\x03 \x03(\v2\x1d.calaba.v1.BoardProjectFolderR\afolders\"T\n" +
+	"\x1fCreateBoardProjectFolderRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\"5\n" +
+	"\x1fUpdateBoardProjectFolderRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"S\n" +
+	"\x1aBoardProjectFolderResponse\x125\n" +
+	"\x06folder\x18\x01 \x01(\v2\x1d.calaba.v1.BoardProjectFolderR\x06folder\"\xee\x01\n" +
+	"\x1bBoardProjectDocumentsUpdate\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x19\n" +
+	"\bboard_id\x18\x02 \x01(\tR\aboardId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x03 \x01(\tR\tprojectId\x12=\n" +
+	"\tdocuments\x18\x04 \x03(\v2\x1f.calaba.v1.BoardProjectDocumentR\tdocuments\x123\n" +
+	"\x06access\x18\x05 \x03(\v2\x1b.calaba.v1.WikiAccessLevelsR\x06access\"1\n" +
 	"\n" +
 	"TaskCreate\x12#\n" +
 	"\x04task\x18\x01 \x01(\v2\x0f.calaba.v1.TaskR\x04task\"`\n" +
@@ -12913,7 +13724,7 @@ const file_calaba_v1_boards_proto_rawDesc = "" +
 	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x10\n" +
 	"\x03url\x18\x04 \x01(\tR\x03url\x129\n" +
 	"\n" +
-	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xa9\x03\n" +
+	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xef\x03\n" +
 	"\vTaskGitLink\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12.\n" +
@@ -12929,7 +13740,13 @@ const file_calaba_v1_boards_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xaf\x01\n" +
+	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x14\n" +
+	"\x05draft\x18\r \x01(\bR\x05draft\x12.\n" +
+	"\x04diff\x18\x0e \x01(\v2\x1a.calaba.v1.TaskGitLinkDiffR\x04diff\"c\n" +
+	"\x0fTaskGitLinkDiff\x12\x14\n" +
+	"\x05files\x18\x01 \x01(\x05R\x05files\x12\x1c\n" +
+	"\tadditions\x18\x02 \x01(\x05R\tadditions\x12\x1c\n" +
+	"\tdeletions\x18\x03 \x01(\x05R\tdeletions\"\xaf\x01\n" +
 	"\x12TaskGitLinksUpdate\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x19\n" +
 	"\bboard_id\x18\x02 \x01(\tR\aboardId\x12\x17\n" +
@@ -13119,7 +13936,7 @@ func file_calaba_v1_boards_proto_rawDescGZIP() []byte {
 }
 
 var file_calaba_v1_boards_proto_enumTypes = make([]protoimpl.EnumInfo, 19)
-var file_calaba_v1_boards_proto_msgTypes = make([]protoimpl.MessageInfo, 137)
+var file_calaba_v1_boards_proto_msgTypes = make([]protoimpl.MessageInfo, 149)
 var file_calaba_v1_boards_proto_goTypes = []any{
 	(BoardStatusType)(0),                             // 0: calaba.v1.BoardStatusType
 	(TaskPriority)(0),                                // 1: calaba.v1.TaskPriority
@@ -13151,322 +13968,345 @@ var file_calaba_v1_boards_proto_goTypes = []any{
 	(*BoardProjectProgress)(nil),                     // 27: calaba.v1.BoardProjectProgress
 	(*BoardProject)(nil),                             // 28: calaba.v1.BoardProject
 	(*BoardProjectFavorite)(nil),                     // 29: calaba.v1.BoardProjectFavorite
-	(*BoardView)(nil),                                // 30: calaba.v1.BoardView
-	(*Board)(nil),                                    // 31: calaba.v1.Board
-	(*BoardPlacement)(nil),                           // 32: calaba.v1.BoardPlacement
-	(*BoardFavoriteFolder)(nil),                      // 33: calaba.v1.BoardFavoriteFolder
-	(*TaskAssignee)(nil),                             // 34: calaba.v1.TaskAssignee
-	(*TaskAssigneeInput)(nil),                        // 35: calaba.v1.TaskAssigneeInput
-	(*TaskApprover)(nil),                             // 36: calaba.v1.TaskApprover
-	(*TaskRelation)(nil),                             // 37: calaba.v1.TaskRelation
-	(*Task)(nil),                                     // 38: calaba.v1.Task
-	(*TaskActivity)(nil),                             // 39: calaba.v1.TaskActivity
-	(*TaskActivityItem)(nil),                         // 40: calaba.v1.TaskActivityItem
-	(*TaskCondition)(nil),                            // 41: calaba.v1.TaskCondition
-	(*TaskFilter)(nil),                               // 42: calaba.v1.TaskFilter
-	(*ListBoardsResponse)(nil),                       // 43: calaba.v1.ListBoardsResponse
-	(*CreateBoardRequest)(nil),                       // 44: calaba.v1.CreateBoardRequest
-	(*BoardResponse)(nil),                            // 45: calaba.v1.BoardResponse
-	(*UpdateBoardRequest)(nil),                       // 46: calaba.v1.UpdateBoardRequest
-	(*SetBoardPositionRequest)(nil),                  // 47: calaba.v1.SetBoardPositionRequest
-	(*SetBoardPermissionsRequest)(nil),               // 48: calaba.v1.SetBoardPermissionsRequest
-	(*TaskMentionAccessResponse)(nil),                // 49: calaba.v1.TaskMentionAccessResponse
-	(*BoardPermissionsResponse)(nil),                 // 50: calaba.v1.BoardPermissionsResponse
-	(*CreateBoardStatusRequest)(nil),                 // 51: calaba.v1.CreateBoardStatusRequest
-	(*UpdateBoardStatusRequest)(nil),                 // 52: calaba.v1.UpdateBoardStatusRequest
-	(*CreateBoardLabelRequest)(nil),                  // 53: calaba.v1.CreateBoardLabelRequest
-	(*UpdateBoardLabelRequest)(nil),                  // 54: calaba.v1.UpdateBoardLabelRequest
-	(*CreateBoardMilestoneRequest)(nil),              // 55: calaba.v1.CreateBoardMilestoneRequest
-	(*UpdateBoardMilestoneRequest)(nil),              // 56: calaba.v1.UpdateBoardMilestoneRequest
-	(*ListBoardProjectsResponse)(nil),                // 57: calaba.v1.ListBoardProjectsResponse
-	(*CreateBoardProjectRequest)(nil),                // 58: calaba.v1.CreateBoardProjectRequest
-	(*UpdateBoardProjectRequest)(nil),                // 59: calaba.v1.UpdateBoardProjectRequest
-	(*ConvertTaskToProjectRequest)(nil),              // 60: calaba.v1.ConvertTaskToProjectRequest
-	(*ConvertTaskToProjectResponse)(nil),             // 61: calaba.v1.ConvertTaskToProjectResponse
-	(*ListTasksResponse)(nil),                        // 62: calaba.v1.ListTasksResponse
-	(*CreateTaskRequest)(nil),                        // 63: calaba.v1.CreateTaskRequest
-	(*CreateSmartTaskRequest)(nil),                   // 64: calaba.v1.CreateSmartTaskRequest
-	(*CreateSmartTaskResponse)(nil),                  // 65: calaba.v1.CreateSmartTaskResponse
-	(*SmartTaskRefusal)(nil),                         // 66: calaba.v1.SmartTaskRefusal
-	(*TaskResponse)(nil),                             // 67: calaba.v1.TaskResponse
-	(*LockedTask)(nil),                               // 68: calaba.v1.LockedTask
-	(*UpdateTaskRequest)(nil),                        // 69: calaba.v1.UpdateTaskRequest
-	(*SetAssigneesRequest)(nil),                      // 70: calaba.v1.SetAssigneesRequest
-	(*SetTaskApproversRequest)(nil),                  // 71: calaba.v1.SetTaskApproversRequest
-	(*TaskApprovalRequest)(nil),                      // 72: calaba.v1.TaskApprovalRequest
-	(*SetTaskRelationRequest)(nil),                   // 73: calaba.v1.SetTaskRelationRequest
-	(*SetTaskWatcherRequest)(nil),                    // 74: calaba.v1.SetTaskWatcherRequest
-	(*SetTaskSubscriptionRequest)(nil),               // 75: calaba.v1.SetTaskSubscriptionRequest
-	(*TaskActivityPage)(nil),                         // 76: calaba.v1.TaskActivityPage
-	(*TaskStatusSpansResponse)(nil),                  // 77: calaba.v1.TaskStatusSpansResponse
-	(*TaskStatusSpan)(nil),                           // 78: calaba.v1.TaskStatusSpan
-	(*BoardActivityResponse)(nil),                    // 79: calaba.v1.BoardActivityResponse
-	(*MyTasksResponse)(nil),                          // 80: calaba.v1.MyTasksResponse
-	(*SearchTasksResponse)(nil),                      // 81: calaba.v1.SearchTasksResponse
-	(*TaskSearchSnippet)(nil),                        // 82: calaba.v1.TaskSearchSnippet
-	(*TaskSearchQuery)(nil),                          // 83: calaba.v1.TaskSearchQuery
-	(*SavedTaskSearch)(nil),                          // 84: calaba.v1.SavedTaskSearch
-	(*ListSavedTaskSearchesResponse)(nil),            // 85: calaba.v1.ListSavedTaskSearchesResponse
-	(*CreateSavedTaskSearchRequest)(nil),             // 86: calaba.v1.CreateSavedTaskSearchRequest
-	(*UpdateSavedTaskSearchRequest)(nil),             // 87: calaba.v1.UpdateSavedTaskSearchRequest
-	(*SavedTaskSearchResponse)(nil),                  // 88: calaba.v1.SavedTaskSearchResponse
-	(*ListBoardViewsResponse)(nil),                   // 89: calaba.v1.ListBoardViewsResponse
-	(*CreateBoardViewRequest)(nil),                   // 90: calaba.v1.CreateBoardViewRequest
-	(*UpdateBoardViewRequest)(nil),                   // 91: calaba.v1.UpdateBoardViewRequest
-	(*BoardViewResponse)(nil),                        // 92: calaba.v1.BoardViewResponse
-	(*ListBoardCategoriesResponse)(nil),              // 93: calaba.v1.ListBoardCategoriesResponse
-	(*CreateBoardCategoryRequest)(nil),               // 94: calaba.v1.CreateBoardCategoryRequest
-	(*UpdateBoardCategoryRequest)(nil),               // 95: calaba.v1.UpdateBoardCategoryRequest
-	(*BoardCategoryResponse)(nil),                    // 96: calaba.v1.BoardCategoryResponse
-	(*SetBoardOrderRequest)(nil),                     // 97: calaba.v1.SetBoardOrderRequest
-	(*SetBoardOrderResponse)(nil),                    // 98: calaba.v1.SetBoardOrderResponse
-	(*CreateTaskChecklistRequest)(nil),               // 99: calaba.v1.CreateTaskChecklistRequest
-	(*UpdateTaskChecklistRequest)(nil),               // 100: calaba.v1.UpdateTaskChecklistRequest
-	(*CreateTaskChecklistItemRequest)(nil),           // 101: calaba.v1.CreateTaskChecklistItemRequest
-	(*UpdateTaskChecklistItemRequest)(nil),           // 102: calaba.v1.UpdateTaskChecklistItemRequest
-	(*TaskChecklistResponse)(nil),                    // 103: calaba.v1.TaskChecklistResponse
-	(*ConvertChecklistItemResponse)(nil),             // 104: calaba.v1.ConvertChecklistItemResponse
-	(*CreateTaskMilestoneRequest)(nil),               // 105: calaba.v1.CreateTaskMilestoneRequest
-	(*UpdateTaskMilestoneRequest)(nil),               // 106: calaba.v1.UpdateTaskMilestoneRequest
-	(*TaskMilestoneResponse)(nil),                    // 107: calaba.v1.TaskMilestoneResponse
-	(*BoardWebhook)(nil),                             // 108: calaba.v1.BoardWebhook
-	(*SetBoardWebhookRequest)(nil),                   // 109: calaba.v1.SetBoardWebhookRequest
-	(*BoardWebhookResponse)(nil),                     // 110: calaba.v1.BoardWebhookResponse
-	(*BoardWebhookPingResponse)(nil),                 // 111: calaba.v1.BoardWebhookPingResponse
-	(*BoardWebhookEvent)(nil),                        // 112: calaba.v1.BoardWebhookEvent
-	(*BoardCreate)(nil),                              // 113: calaba.v1.BoardCreate
-	(*BoardUpdate)(nil),                              // 114: calaba.v1.BoardUpdate
-	(*BoardDelete)(nil),                              // 115: calaba.v1.BoardDelete
-	(*BoardFavoriteUpdate)(nil),                      // 116: calaba.v1.BoardFavoriteUpdate
-	(*BoardFavoriteLayout)(nil),                      // 117: calaba.v1.BoardFavoriteLayout
-	(*SetBoardFavoritesRequest)(nil),                 // 118: calaba.v1.SetBoardFavoritesRequest
-	(*CreateBoardFavoriteFolderRequest)(nil),         // 119: calaba.v1.CreateBoardFavoriteFolderRequest
-	(*SetBoardPlacementsRequest)(nil),                // 120: calaba.v1.SetBoardPlacementsRequest
-	(*BoardPlacementUpdate)(nil),                     // 121: calaba.v1.BoardPlacementUpdate
-	(*UpdateBoardFavoriteFolderRequest)(nil),         // 122: calaba.v1.UpdateBoardFavoriteFolderRequest
-	(*BoardFavoriteFolderResponse)(nil),              // 123: calaba.v1.BoardFavoriteFolderResponse
-	(*BoardHiddenUpdate)(nil),                        // 124: calaba.v1.BoardHiddenUpdate
-	(*SetBoardProjectFavoritesRequest)(nil),          // 125: calaba.v1.SetBoardProjectFavoritesRequest
-	(*BoardProjectFavoriteUpdate)(nil),               // 126: calaba.v1.BoardProjectFavoriteUpdate
-	(*TaskCreate)(nil),                               // 127: calaba.v1.TaskCreate
-	(*TaskUpdate)(nil),                               // 128: calaba.v1.TaskUpdate
-	(*TaskNoticeRelay)(nil),                          // 129: calaba.v1.TaskNoticeRelay
-	(*TaskNotice)(nil),                               // 130: calaba.v1.TaskNotice
-	(*TaskNoticeEntry)(nil),                          // 131: calaba.v1.TaskNoticeEntry
-	(*ListTaskNoticesResponse)(nil),                  // 132: calaba.v1.ListTaskNoticesResponse
-	(*InboxDismiss)(nil),                             // 133: calaba.v1.InboxDismiss
-	(*InboxRead)(nil),                                // 134: calaba.v1.InboxRead
-	(*TaskDelete)(nil),                               // 135: calaba.v1.TaskDelete
-	(*TaskActivityAppend)(nil),                       // 136: calaba.v1.TaskActivityAppend
-	(*BoardCategoryCreate)(nil),                      // 137: calaba.v1.BoardCategoryCreate
-	(*BoardCategoryUpdate)(nil),                      // 138: calaba.v1.BoardCategoryUpdate
-	(*BoardCategoryDelete)(nil),                      // 139: calaba.v1.BoardCategoryDelete
-	(*TaskChecklistUpdate)(nil),                      // 140: calaba.v1.TaskChecklistUpdate
-	(*TaskChecklistDelete)(nil),                      // 141: calaba.v1.TaskChecklistDelete
-	(*TaskRelease)(nil),                              // 142: calaba.v1.TaskRelease
-	(*TaskGitLink)(nil),                              // 143: calaba.v1.TaskGitLink
-	(*TaskGitLinksUpdate)(nil),                       // 144: calaba.v1.TaskGitLinksUpdate
-	(*SetBoardOrderRequest_BoardPosition)(nil),       // 145: calaba.v1.SetBoardOrderRequest.BoardPosition
-	(*SetBoardOrderRequest_CategoryPosition)(nil),    // 146: calaba.v1.SetBoardOrderRequest.CategoryPosition
-	(*BoardWebhookEvent_BoardRef)(nil),               // 147: calaba.v1.BoardWebhookEvent.BoardRef
-	(*BoardWebhookEvent_Actor)(nil),                  // 148: calaba.v1.BoardWebhookEvent.Actor
-	(*BoardWebhookEvent_Change)(nil),                 // 149: calaba.v1.BoardWebhookEvent.Change
-	(*BoardWebhookEvent_CommentAttachment)(nil),      // 150: calaba.v1.BoardWebhookEvent.CommentAttachment
-	(*BoardWebhookEvent_Comment)(nil),                // 151: calaba.v1.BoardWebhookEvent.Comment
-	(*BoardWebhookEvent_Rule)(nil),                   // 152: calaba.v1.BoardWebhookEvent.Rule
-	(*BoardFavoriteLayout_Placement)(nil),            // 153: calaba.v1.BoardFavoriteLayout.Placement
-	(*SetBoardFavoritesRequest_Item)(nil),            // 154: calaba.v1.SetBoardFavoritesRequest.Item
-	(*SetBoardPlacementsRequest_FolderPosition)(nil), // 155: calaba.v1.SetBoardPlacementsRequest.FolderPosition
-	(*timestamppb.Timestamp)(nil),                    // 156: google.protobuf.Timestamp
-	(*RoomPermissionOverride)(nil),                   // 157: calaba.v1.RoomPermissionOverride
-	(*FileMeta)(nil),                                 // 158: calaba.v1.FileMeta
-	(*structpb.Struct)(nil),                          // 159: google.protobuf.Struct
-	(*Message)(nil),                                  // 160: calaba.v1.Message
-	(*Room)(nil),                                     // 161: calaba.v1.Room
+	(*BoardProjectFolder)(nil),                       // 30: calaba.v1.BoardProjectFolder
+	(*BoardProjectDocument)(nil),                     // 31: calaba.v1.BoardProjectDocument
+	(*BoardView)(nil),                                // 32: calaba.v1.BoardView
+	(*Board)(nil),                                    // 33: calaba.v1.Board
+	(*BoardPlacement)(nil),                           // 34: calaba.v1.BoardPlacement
+	(*BoardFavoriteFolder)(nil),                      // 35: calaba.v1.BoardFavoriteFolder
+	(*TaskAssignee)(nil),                             // 36: calaba.v1.TaskAssignee
+	(*TaskAssigneeInput)(nil),                        // 37: calaba.v1.TaskAssigneeInput
+	(*TaskApprover)(nil),                             // 38: calaba.v1.TaskApprover
+	(*TaskRelation)(nil),                             // 39: calaba.v1.TaskRelation
+	(*Task)(nil),                                     // 40: calaba.v1.Task
+	(*TaskActivity)(nil),                             // 41: calaba.v1.TaskActivity
+	(*TaskActivityItem)(nil),                         // 42: calaba.v1.TaskActivityItem
+	(*TaskCondition)(nil),                            // 43: calaba.v1.TaskCondition
+	(*TaskFilter)(nil),                               // 44: calaba.v1.TaskFilter
+	(*ListBoardsResponse)(nil),                       // 45: calaba.v1.ListBoardsResponse
+	(*CreateBoardRequest)(nil),                       // 46: calaba.v1.CreateBoardRequest
+	(*BoardResponse)(nil),                            // 47: calaba.v1.BoardResponse
+	(*UpdateBoardRequest)(nil),                       // 48: calaba.v1.UpdateBoardRequest
+	(*SetBoardPositionRequest)(nil),                  // 49: calaba.v1.SetBoardPositionRequest
+	(*SetBoardPermissionsRequest)(nil),               // 50: calaba.v1.SetBoardPermissionsRequest
+	(*TaskMentionAccessResponse)(nil),                // 51: calaba.v1.TaskMentionAccessResponse
+	(*BoardPermissionsResponse)(nil),                 // 52: calaba.v1.BoardPermissionsResponse
+	(*CreateBoardStatusRequest)(nil),                 // 53: calaba.v1.CreateBoardStatusRequest
+	(*UpdateBoardStatusRequest)(nil),                 // 54: calaba.v1.UpdateBoardStatusRequest
+	(*CreateBoardLabelRequest)(nil),                  // 55: calaba.v1.CreateBoardLabelRequest
+	(*UpdateBoardLabelRequest)(nil),                  // 56: calaba.v1.UpdateBoardLabelRequest
+	(*CreateBoardMilestoneRequest)(nil),              // 57: calaba.v1.CreateBoardMilestoneRequest
+	(*UpdateBoardMilestoneRequest)(nil),              // 58: calaba.v1.UpdateBoardMilestoneRequest
+	(*ListBoardProjectsResponse)(nil),                // 59: calaba.v1.ListBoardProjectsResponse
+	(*CreateBoardProjectRequest)(nil),                // 60: calaba.v1.CreateBoardProjectRequest
+	(*UpdateBoardProjectRequest)(nil),                // 61: calaba.v1.UpdateBoardProjectRequest
+	(*ConvertTaskToProjectRequest)(nil),              // 62: calaba.v1.ConvertTaskToProjectRequest
+	(*ConvertTaskToProjectResponse)(nil),             // 63: calaba.v1.ConvertTaskToProjectResponse
+	(*ListBoardProjectDocumentsResponse)(nil),        // 64: calaba.v1.ListBoardProjectDocumentsResponse
+	(*AddBoardProjectDocumentRequest)(nil),           // 65: calaba.v1.AddBoardProjectDocumentRequest
+	(*SetBoardProjectDocumentsOrderRequest)(nil),     // 66: calaba.v1.SetBoardProjectDocumentsOrderRequest
+	(*BoardProjectDocumentsResponse)(nil),            // 67: calaba.v1.BoardProjectDocumentsResponse
+	(*ListTasksResponse)(nil),                        // 68: calaba.v1.ListTasksResponse
+	(*CreateTaskRequest)(nil),                        // 69: calaba.v1.CreateTaskRequest
+	(*CreateSmartTaskRequest)(nil),                   // 70: calaba.v1.CreateSmartTaskRequest
+	(*CreateSmartTaskResponse)(nil),                  // 71: calaba.v1.CreateSmartTaskResponse
+	(*SmartTaskRefusal)(nil),                         // 72: calaba.v1.SmartTaskRefusal
+	(*TaskResponse)(nil),                             // 73: calaba.v1.TaskResponse
+	(*LockedTask)(nil),                               // 74: calaba.v1.LockedTask
+	(*UpdateTaskRequest)(nil),                        // 75: calaba.v1.UpdateTaskRequest
+	(*SetAssigneesRequest)(nil),                      // 76: calaba.v1.SetAssigneesRequest
+	(*SetTaskApproversRequest)(nil),                  // 77: calaba.v1.SetTaskApproversRequest
+	(*TaskApprovalRequest)(nil),                      // 78: calaba.v1.TaskApprovalRequest
+	(*SetTaskRelationRequest)(nil),                   // 79: calaba.v1.SetTaskRelationRequest
+	(*SetTaskWatcherRequest)(nil),                    // 80: calaba.v1.SetTaskWatcherRequest
+	(*SetTaskSubscriptionRequest)(nil),               // 81: calaba.v1.SetTaskSubscriptionRequest
+	(*TaskActivityPage)(nil),                         // 82: calaba.v1.TaskActivityPage
+	(*TaskStatusSpansResponse)(nil),                  // 83: calaba.v1.TaskStatusSpansResponse
+	(*TaskStatusSpan)(nil),                           // 84: calaba.v1.TaskStatusSpan
+	(*BoardActivityResponse)(nil),                    // 85: calaba.v1.BoardActivityResponse
+	(*MyTasksResponse)(nil),                          // 86: calaba.v1.MyTasksResponse
+	(*SearchTasksResponse)(nil),                      // 87: calaba.v1.SearchTasksResponse
+	(*TaskSearchSnippet)(nil),                        // 88: calaba.v1.TaskSearchSnippet
+	(*TaskSearchQuery)(nil),                          // 89: calaba.v1.TaskSearchQuery
+	(*SavedTaskSearch)(nil),                          // 90: calaba.v1.SavedTaskSearch
+	(*ListSavedTaskSearchesResponse)(nil),            // 91: calaba.v1.ListSavedTaskSearchesResponse
+	(*CreateSavedTaskSearchRequest)(nil),             // 92: calaba.v1.CreateSavedTaskSearchRequest
+	(*UpdateSavedTaskSearchRequest)(nil),             // 93: calaba.v1.UpdateSavedTaskSearchRequest
+	(*SavedTaskSearchResponse)(nil),                  // 94: calaba.v1.SavedTaskSearchResponse
+	(*ListBoardViewsResponse)(nil),                   // 95: calaba.v1.ListBoardViewsResponse
+	(*CreateBoardViewRequest)(nil),                   // 96: calaba.v1.CreateBoardViewRequest
+	(*UpdateBoardViewRequest)(nil),                   // 97: calaba.v1.UpdateBoardViewRequest
+	(*BoardViewResponse)(nil),                        // 98: calaba.v1.BoardViewResponse
+	(*ListBoardCategoriesResponse)(nil),              // 99: calaba.v1.ListBoardCategoriesResponse
+	(*CreateBoardCategoryRequest)(nil),               // 100: calaba.v1.CreateBoardCategoryRequest
+	(*UpdateBoardCategoryRequest)(nil),               // 101: calaba.v1.UpdateBoardCategoryRequest
+	(*BoardCategoryResponse)(nil),                    // 102: calaba.v1.BoardCategoryResponse
+	(*SetBoardOrderRequest)(nil),                     // 103: calaba.v1.SetBoardOrderRequest
+	(*SetBoardOrderResponse)(nil),                    // 104: calaba.v1.SetBoardOrderResponse
+	(*CreateTaskChecklistRequest)(nil),               // 105: calaba.v1.CreateTaskChecklistRequest
+	(*UpdateTaskChecklistRequest)(nil),               // 106: calaba.v1.UpdateTaskChecklistRequest
+	(*CreateTaskChecklistItemRequest)(nil),           // 107: calaba.v1.CreateTaskChecklistItemRequest
+	(*UpdateTaskChecklistItemRequest)(nil),           // 108: calaba.v1.UpdateTaskChecklistItemRequest
+	(*TaskChecklistResponse)(nil),                    // 109: calaba.v1.TaskChecklistResponse
+	(*ConvertChecklistItemResponse)(nil),             // 110: calaba.v1.ConvertChecklistItemResponse
+	(*CreateTaskMilestoneRequest)(nil),               // 111: calaba.v1.CreateTaskMilestoneRequest
+	(*UpdateTaskMilestoneRequest)(nil),               // 112: calaba.v1.UpdateTaskMilestoneRequest
+	(*TaskMilestoneResponse)(nil),                    // 113: calaba.v1.TaskMilestoneResponse
+	(*BoardWebhook)(nil),                             // 114: calaba.v1.BoardWebhook
+	(*SetBoardWebhookRequest)(nil),                   // 115: calaba.v1.SetBoardWebhookRequest
+	(*BoardWebhookResponse)(nil),                     // 116: calaba.v1.BoardWebhookResponse
+	(*BoardWebhookPingResponse)(nil),                 // 117: calaba.v1.BoardWebhookPingResponse
+	(*BoardWebhookEvent)(nil),                        // 118: calaba.v1.BoardWebhookEvent
+	(*BoardCreate)(nil),                              // 119: calaba.v1.BoardCreate
+	(*BoardUpdate)(nil),                              // 120: calaba.v1.BoardUpdate
+	(*BoardDelete)(nil),                              // 121: calaba.v1.BoardDelete
+	(*BoardFavoriteUpdate)(nil),                      // 122: calaba.v1.BoardFavoriteUpdate
+	(*BoardFavoriteLayout)(nil),                      // 123: calaba.v1.BoardFavoriteLayout
+	(*SetBoardFavoritesRequest)(nil),                 // 124: calaba.v1.SetBoardFavoritesRequest
+	(*CreateBoardFavoriteFolderRequest)(nil),         // 125: calaba.v1.CreateBoardFavoriteFolderRequest
+	(*SetBoardPlacementsRequest)(nil),                // 126: calaba.v1.SetBoardPlacementsRequest
+	(*BoardPlacementUpdate)(nil),                     // 127: calaba.v1.BoardPlacementUpdate
+	(*UpdateBoardFavoriteFolderRequest)(nil),         // 128: calaba.v1.UpdateBoardFavoriteFolderRequest
+	(*BoardFavoriteFolderResponse)(nil),              // 129: calaba.v1.BoardFavoriteFolderResponse
+	(*BoardHiddenUpdate)(nil),                        // 130: calaba.v1.BoardHiddenUpdate
+	(*SetBoardProjectFavoritesRequest)(nil),          // 131: calaba.v1.SetBoardProjectFavoritesRequest
+	(*BoardProjectFavoriteUpdate)(nil),               // 132: calaba.v1.BoardProjectFavoriteUpdate
+	(*CreateBoardProjectFolderRequest)(nil),          // 133: calaba.v1.CreateBoardProjectFolderRequest
+	(*UpdateBoardProjectFolderRequest)(nil),          // 134: calaba.v1.UpdateBoardProjectFolderRequest
+	(*BoardProjectFolderResponse)(nil),               // 135: calaba.v1.BoardProjectFolderResponse
+	(*BoardProjectDocumentsUpdate)(nil),              // 136: calaba.v1.BoardProjectDocumentsUpdate
+	(*TaskCreate)(nil),                               // 137: calaba.v1.TaskCreate
+	(*TaskUpdate)(nil),                               // 138: calaba.v1.TaskUpdate
+	(*TaskNoticeRelay)(nil),                          // 139: calaba.v1.TaskNoticeRelay
+	(*TaskNotice)(nil),                               // 140: calaba.v1.TaskNotice
+	(*TaskNoticeEntry)(nil),                          // 141: calaba.v1.TaskNoticeEntry
+	(*ListTaskNoticesResponse)(nil),                  // 142: calaba.v1.ListTaskNoticesResponse
+	(*InboxDismiss)(nil),                             // 143: calaba.v1.InboxDismiss
+	(*InboxRead)(nil),                                // 144: calaba.v1.InboxRead
+	(*TaskDelete)(nil),                               // 145: calaba.v1.TaskDelete
+	(*TaskActivityAppend)(nil),                       // 146: calaba.v1.TaskActivityAppend
+	(*BoardCategoryCreate)(nil),                      // 147: calaba.v1.BoardCategoryCreate
+	(*BoardCategoryUpdate)(nil),                      // 148: calaba.v1.BoardCategoryUpdate
+	(*BoardCategoryDelete)(nil),                      // 149: calaba.v1.BoardCategoryDelete
+	(*TaskChecklistUpdate)(nil),                      // 150: calaba.v1.TaskChecklistUpdate
+	(*TaskChecklistDelete)(nil),                      // 151: calaba.v1.TaskChecklistDelete
+	(*TaskRelease)(nil),                              // 152: calaba.v1.TaskRelease
+	(*TaskGitLink)(nil),                              // 153: calaba.v1.TaskGitLink
+	(*TaskGitLinkDiff)(nil),                          // 154: calaba.v1.TaskGitLinkDiff
+	(*TaskGitLinksUpdate)(nil),                       // 155: calaba.v1.TaskGitLinksUpdate
+	(*SetBoardOrderRequest_BoardPosition)(nil),       // 156: calaba.v1.SetBoardOrderRequest.BoardPosition
+	(*SetBoardOrderRequest_CategoryPosition)(nil),    // 157: calaba.v1.SetBoardOrderRequest.CategoryPosition
+	(*BoardWebhookEvent_BoardRef)(nil),               // 158: calaba.v1.BoardWebhookEvent.BoardRef
+	(*BoardWebhookEvent_Actor)(nil),                  // 159: calaba.v1.BoardWebhookEvent.Actor
+	(*BoardWebhookEvent_Change)(nil),                 // 160: calaba.v1.BoardWebhookEvent.Change
+	(*BoardWebhookEvent_CommentAttachment)(nil),      // 161: calaba.v1.BoardWebhookEvent.CommentAttachment
+	(*BoardWebhookEvent_Comment)(nil),                // 162: calaba.v1.BoardWebhookEvent.Comment
+	(*BoardWebhookEvent_Rule)(nil),                   // 163: calaba.v1.BoardWebhookEvent.Rule
+	(*BoardFavoriteLayout_Placement)(nil),            // 164: calaba.v1.BoardFavoriteLayout.Placement
+	(*SetBoardFavoritesRequest_Item)(nil),            // 165: calaba.v1.SetBoardFavoritesRequest.Item
+	(*SetBoardPlacementsRequest_FolderPosition)(nil), // 166: calaba.v1.SetBoardPlacementsRequest.FolderPosition
+	(*SetBoardProjectFavoritesRequest_Item)(nil),     // 167: calaba.v1.SetBoardProjectFavoritesRequest.Item
+	(*timestamppb.Timestamp)(nil),                    // 168: google.protobuf.Timestamp
+	(*RoomPermissionOverride)(nil),                   // 169: calaba.v1.RoomPermissionOverride
+	(*FileMeta)(nil),                                 // 170: calaba.v1.FileMeta
+	(*structpb.Struct)(nil),                          // 171: google.protobuf.Struct
+	(*Message)(nil),                                  // 172: calaba.v1.Message
+	(*Room)(nil),                                     // 173: calaba.v1.Room
+	(*WikiAccessLevels)(nil),                         // 174: calaba.v1.WikiAccessLevels
 }
 var file_calaba_v1_boards_proto_depIdxs = []int32{
-	156, // 0: calaba.v1.TaskChecklistItem.done_at:type_name -> google.protobuf.Timestamp
-	156, // 1: calaba.v1.TaskChecklistItem.created_at:type_name -> google.protobuf.Timestamp
+	168, // 0: calaba.v1.TaskChecklistItem.done_at:type_name -> google.protobuf.Timestamp
+	168, // 1: calaba.v1.TaskChecklistItem.created_at:type_name -> google.protobuf.Timestamp
 	20,  // 2: calaba.v1.TaskChecklist.items:type_name -> calaba.v1.TaskChecklistItem
-	156, // 3: calaba.v1.TaskChecklist.created_at:type_name -> google.protobuf.Timestamp
-	156, // 4: calaba.v1.TaskMilestone.completed_at:type_name -> google.protobuf.Timestamp
-	156, // 5: calaba.v1.TaskMilestone.created_at:type_name -> google.protobuf.Timestamp
-	156, // 6: calaba.v1.TaskMilestone.updated_at:type_name -> google.protobuf.Timestamp
+	168, // 3: calaba.v1.TaskChecklist.created_at:type_name -> google.protobuf.Timestamp
+	168, // 4: calaba.v1.TaskMilestone.completed_at:type_name -> google.protobuf.Timestamp
+	168, // 5: calaba.v1.TaskMilestone.created_at:type_name -> google.protobuf.Timestamp
+	168, // 6: calaba.v1.TaskMilestone.updated_at:type_name -> google.protobuf.Timestamp
 	0,   // 7: calaba.v1.BoardStatus.type:type_name -> calaba.v1.BoardStatusType
 	7,   // 8: calaba.v1.BoardProject.status:type_name -> calaba.v1.BoardProjectStatus
 	27,  // 9: calaba.v1.BoardProject.progress:type_name -> calaba.v1.BoardProjectProgress
-	156, // 10: calaba.v1.BoardProject.created_at:type_name -> google.protobuf.Timestamp
-	156, // 11: calaba.v1.BoardProject.updated_at:type_name -> google.protobuf.Timestamp
-	2,   // 12: calaba.v1.BoardView.kind:type_name -> calaba.v1.BoardViewKind
-	42,  // 13: calaba.v1.BoardView.filter:type_name -> calaba.v1.TaskFilter
-	156, // 14: calaba.v1.Board.created_at:type_name -> google.protobuf.Timestamp
-	156, // 15: calaba.v1.Board.archived_at:type_name -> google.protobuf.Timestamp
-	24,  // 16: calaba.v1.Board.statuses:type_name -> calaba.v1.BoardStatus
-	25,  // 17: calaba.v1.Board.labels:type_name -> calaba.v1.BoardLabel
-	26,  // 18: calaba.v1.Board.milestones:type_name -> calaba.v1.BoardMilestone
-	30,  // 19: calaba.v1.Board.views:type_name -> calaba.v1.BoardView
-	157, // 20: calaba.v1.Board.permission_overrides:type_name -> calaba.v1.RoomPermissionOverride
-	5,   // 21: calaba.v1.Board.disabled_features:type_name -> calaba.v1.BoardFeature
-	6,   // 22: calaba.v1.Board.estimate_scale:type_name -> calaba.v1.EstimateScale
-	8,   // 23: calaba.v1.Board.approval_gate:type_name -> calaba.v1.ApprovalGate
-	28,  // 24: calaba.v1.Board.projects:type_name -> calaba.v1.BoardProject
-	32,  // 25: calaba.v1.Board.placement:type_name -> calaba.v1.BoardPlacement
-	156, // 26: calaba.v1.TaskAssignee.assigned_at:type_name -> google.protobuf.Timestamp
-	10,  // 27: calaba.v1.TaskApprover.state:type_name -> calaba.v1.ApproverState
-	156, // 28: calaba.v1.TaskApprover.decided_at:type_name -> google.protobuf.Timestamp
-	156, // 29: calaba.v1.TaskApprover.added_at:type_name -> google.protobuf.Timestamp
-	3,   // 30: calaba.v1.TaskRelation.kind:type_name -> calaba.v1.TaskRelationKind
-	1,   // 31: calaba.v1.Task.priority:type_name -> calaba.v1.TaskPriority
-	34,  // 32: calaba.v1.Task.assignees:type_name -> calaba.v1.TaskAssignee
-	37,  // 33: calaba.v1.Task.relations:type_name -> calaba.v1.TaskRelation
-	156, // 34: calaba.v1.Task.created_at:type_name -> google.protobuf.Timestamp
-	156, // 35: calaba.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
-	156, // 36: calaba.v1.Task.started_at:type_name -> google.protobuf.Timestamp
-	156, // 37: calaba.v1.Task.completed_at:type_name -> google.protobuf.Timestamp
-	156, // 38: calaba.v1.Task.archived_at:type_name -> google.protobuf.Timestamp
-	158, // 39: calaba.v1.Task.attachments:type_name -> calaba.v1.FileMeta
-	36,  // 40: calaba.v1.Task.approvers:type_name -> calaba.v1.TaskApprover
-	9,   // 41: calaba.v1.Task.approval_state:type_name -> calaba.v1.TaskApprovalState
-	21,  // 42: calaba.v1.Task.checklists:type_name -> calaba.v1.TaskChecklist
-	143, // 43: calaba.v1.Task.git_links:type_name -> calaba.v1.TaskGitLink
-	22,  // 44: calaba.v1.Task.milestones:type_name -> calaba.v1.TaskMilestone
-	23,  // 45: calaba.v1.Task.milestone_progress:type_name -> calaba.v1.TaskMilestoneProgress
-	142, // 46: calaba.v1.Task.releases:type_name -> calaba.v1.TaskRelease
-	159, // 47: calaba.v1.TaskActivity.before:type_name -> google.protobuf.Struct
-	159, // 48: calaba.v1.TaskActivity.after:type_name -> google.protobuf.Struct
-	156, // 49: calaba.v1.TaskActivity.created_at:type_name -> google.protobuf.Timestamp
-	160, // 50: calaba.v1.TaskActivityItem.message:type_name -> calaba.v1.Message
-	39,  // 51: calaba.v1.TaskActivityItem.activity:type_name -> calaba.v1.TaskActivity
-	11,  // 52: calaba.v1.TaskCondition.field:type_name -> calaba.v1.TaskField
-	12,  // 53: calaba.v1.TaskCondition.op:type_name -> calaba.v1.TaskOp
-	156, // 54: calaba.v1.TaskCondition.from:type_name -> google.protobuf.Timestamp
-	156, // 55: calaba.v1.TaskCondition.to:type_name -> google.protobuf.Timestamp
-	41,  // 56: calaba.v1.TaskFilter.conditions:type_name -> calaba.v1.TaskCondition
-	31,  // 57: calaba.v1.ListBoardsResponse.boards:type_name -> calaba.v1.Board
-	33,  // 58: calaba.v1.ListBoardsResponse.favorite_folders:type_name -> calaba.v1.BoardFavoriteFolder
-	29,  // 59: calaba.v1.ListBoardsResponse.board_project_favorites:type_name -> calaba.v1.BoardProjectFavorite
-	4,   // 60: calaba.v1.CreateBoardRequest.template:type_name -> calaba.v1.BoardTemplate
-	31,  // 61: calaba.v1.BoardResponse.board:type_name -> calaba.v1.Board
-	5,   // 62: calaba.v1.UpdateBoardRequest.disabled_features:type_name -> calaba.v1.BoardFeature
-	6,   // 63: calaba.v1.UpdateBoardRequest.estimate_scale:type_name -> calaba.v1.EstimateScale
-	8,   // 64: calaba.v1.UpdateBoardRequest.approval_gate:type_name -> calaba.v1.ApprovalGate
-	157, // 65: calaba.v1.SetBoardPermissionsRequest.overrides:type_name -> calaba.v1.RoomPermissionOverride
-	157, // 66: calaba.v1.BoardPermissionsResponse.overrides:type_name -> calaba.v1.RoomPermissionOverride
-	31,  // 67: calaba.v1.BoardPermissionsResponse.board:type_name -> calaba.v1.Board
-	0,   // 68: calaba.v1.CreateBoardStatusRequest.type:type_name -> calaba.v1.BoardStatusType
-	0,   // 69: calaba.v1.UpdateBoardStatusRequest.type:type_name -> calaba.v1.BoardStatusType
-	28,  // 70: calaba.v1.ListBoardProjectsResponse.projects:type_name -> calaba.v1.BoardProject
-	7,   // 71: calaba.v1.CreateBoardProjectRequest.status:type_name -> calaba.v1.BoardProjectStatus
-	7,   // 72: calaba.v1.UpdateBoardProjectRequest.status:type_name -> calaba.v1.BoardProjectStatus
-	7,   // 73: calaba.v1.ConvertTaskToProjectRequest.status:type_name -> calaba.v1.BoardProjectStatus
-	28,  // 74: calaba.v1.ConvertTaskToProjectResponse.project:type_name -> calaba.v1.BoardProject
-	31,  // 75: calaba.v1.ConvertTaskToProjectResponse.board:type_name -> calaba.v1.Board
-	38,  // 76: calaba.v1.ListTasksResponse.tasks:type_name -> calaba.v1.Task
-	1,   // 77: calaba.v1.CreateTaskRequest.priority:type_name -> calaba.v1.TaskPriority
-	35,  // 78: calaba.v1.CreateTaskRequest.assignees:type_name -> calaba.v1.TaskAssigneeInput
-	1,   // 79: calaba.v1.CreateSmartTaskRequest.priority:type_name -> calaba.v1.TaskPriority
-	38,  // 80: calaba.v1.CreateSmartTaskResponse.task:type_name -> calaba.v1.Task
-	66,  // 81: calaba.v1.CreateSmartTaskResponse.refusal:type_name -> calaba.v1.SmartTaskRefusal
-	38,  // 82: calaba.v1.TaskResponse.task:type_name -> calaba.v1.Task
-	38,  // 83: calaba.v1.TaskResponse.subtasks:type_name -> calaba.v1.Task
-	38,  // 84: calaba.v1.TaskResponse.related:type_name -> calaba.v1.Task
-	38,  // 85: calaba.v1.TaskResponse.parent:type_name -> calaba.v1.Task
-	31,  // 86: calaba.v1.TaskResponse.board:type_name -> calaba.v1.Board
-	161, // 87: calaba.v1.TaskResponse.room:type_name -> calaba.v1.Room
-	68,  // 88: calaba.v1.TaskResponse.locked_related:type_name -> calaba.v1.LockedTask
-	0,   // 89: calaba.v1.LockedTask.status_type:type_name -> calaba.v1.BoardStatusType
-	1,   // 90: calaba.v1.UpdateTaskRequest.priority:type_name -> calaba.v1.TaskPriority
-	35,  // 91: calaba.v1.SetAssigneesRequest.assignees:type_name -> calaba.v1.TaskAssigneeInput
-	13,  // 92: calaba.v1.TaskApprovalRequest.decision:type_name -> calaba.v1.TaskApprovalDecision
-	3,   // 93: calaba.v1.SetTaskRelationRequest.kind:type_name -> calaba.v1.TaskRelationKind
-	40,  // 94: calaba.v1.TaskActivityPage.items:type_name -> calaba.v1.TaskActivityItem
-	78,  // 95: calaba.v1.TaskStatusSpansResponse.spans:type_name -> calaba.v1.TaskStatusSpan
-	156, // 96: calaba.v1.TaskStatusSpan.from:type_name -> google.protobuf.Timestamp
-	156, // 97: calaba.v1.TaskStatusSpan.to:type_name -> google.protobuf.Timestamp
-	39,  // 98: calaba.v1.BoardActivityResponse.activities:type_name -> calaba.v1.TaskActivity
-	38,  // 99: calaba.v1.MyTasksResponse.tasks:type_name -> calaba.v1.Task
-	38,  // 100: calaba.v1.SearchTasksResponse.tasks:type_name -> calaba.v1.Task
-	38,  // 101: calaba.v1.SearchTasksResponse.key_task:type_name -> calaba.v1.Task
-	82,  // 102: calaba.v1.SearchTasksResponse.snippets:type_name -> calaba.v1.TaskSearchSnippet
-	42,  // 103: calaba.v1.TaskSearchQuery.filter:type_name -> calaba.v1.TaskFilter
-	83,  // 104: calaba.v1.SavedTaskSearch.query:type_name -> calaba.v1.TaskSearchQuery
-	84,  // 105: calaba.v1.ListSavedTaskSearchesResponse.searches:type_name -> calaba.v1.SavedTaskSearch
-	83,  // 106: calaba.v1.CreateSavedTaskSearchRequest.query:type_name -> calaba.v1.TaskSearchQuery
-	83,  // 107: calaba.v1.UpdateSavedTaskSearchRequest.query:type_name -> calaba.v1.TaskSearchQuery
-	84,  // 108: calaba.v1.SavedTaskSearchResponse.search:type_name -> calaba.v1.SavedTaskSearch
-	30,  // 109: calaba.v1.ListBoardViewsResponse.views:type_name -> calaba.v1.BoardView
-	2,   // 110: calaba.v1.CreateBoardViewRequest.kind:type_name -> calaba.v1.BoardViewKind
-	42,  // 111: calaba.v1.CreateBoardViewRequest.filter:type_name -> calaba.v1.TaskFilter
-	2,   // 112: calaba.v1.UpdateBoardViewRequest.kind:type_name -> calaba.v1.BoardViewKind
-	42,  // 113: calaba.v1.UpdateBoardViewRequest.filter:type_name -> calaba.v1.TaskFilter
-	30,  // 114: calaba.v1.BoardViewResponse.view:type_name -> calaba.v1.BoardView
-	19,  // 115: calaba.v1.ListBoardCategoriesResponse.categories:type_name -> calaba.v1.BoardCategory
-	19,  // 116: calaba.v1.BoardCategoryResponse.category:type_name -> calaba.v1.BoardCategory
-	145, // 117: calaba.v1.SetBoardOrderRequest.boards:type_name -> calaba.v1.SetBoardOrderRequest.BoardPosition
-	146, // 118: calaba.v1.SetBoardOrderRequest.categories:type_name -> calaba.v1.SetBoardOrderRequest.CategoryPosition
-	31,  // 119: calaba.v1.SetBoardOrderResponse.boards:type_name -> calaba.v1.Board
-	19,  // 120: calaba.v1.SetBoardOrderResponse.categories:type_name -> calaba.v1.BoardCategory
-	21,  // 121: calaba.v1.TaskChecklistResponse.checklist:type_name -> calaba.v1.TaskChecklist
-	38,  // 122: calaba.v1.ConvertChecklistItemResponse.task:type_name -> calaba.v1.Task
-	21,  // 123: calaba.v1.ConvertChecklistItemResponse.checklist:type_name -> calaba.v1.TaskChecklist
-	22,  // 124: calaba.v1.TaskMilestoneResponse.milestone:type_name -> calaba.v1.TaskMilestone
-	38,  // 125: calaba.v1.TaskMilestoneResponse.task:type_name -> calaba.v1.Task
-	156, // 126: calaba.v1.BoardWebhook.disabled_at:type_name -> google.protobuf.Timestamp
-	156, // 127: calaba.v1.BoardWebhook.failing_since:type_name -> google.protobuf.Timestamp
-	156, // 128: calaba.v1.BoardWebhook.last_ok_at:type_name -> google.protobuf.Timestamp
-	156, // 129: calaba.v1.BoardWebhook.created_at:type_name -> google.protobuf.Timestamp
-	156, // 130: calaba.v1.BoardWebhook.updated_at:type_name -> google.protobuf.Timestamp
-	14,  // 131: calaba.v1.BoardWebhook.paused_reason:type_name -> calaba.v1.BoardWebhookPauseReason
-	108, // 132: calaba.v1.BoardWebhookResponse.webhook:type_name -> calaba.v1.BoardWebhook
-	156, // 133: calaba.v1.BoardWebhookEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	147, // 134: calaba.v1.BoardWebhookEvent.board:type_name -> calaba.v1.BoardWebhookEvent.BoardRef
-	148, // 135: calaba.v1.BoardWebhookEvent.actor:type_name -> calaba.v1.BoardWebhookEvent.Actor
-	38,  // 136: calaba.v1.BoardWebhookEvent.task:type_name -> calaba.v1.Task
-	149, // 137: calaba.v1.BoardWebhookEvent.changes:type_name -> calaba.v1.BoardWebhookEvent.Change
-	151, // 138: calaba.v1.BoardWebhookEvent.comment:type_name -> calaba.v1.BoardWebhookEvent.Comment
-	152, // 139: calaba.v1.BoardWebhookEvent.rule:type_name -> calaba.v1.BoardWebhookEvent.Rule
-	31,  // 140: calaba.v1.BoardCreate.board:type_name -> calaba.v1.Board
-	31,  // 141: calaba.v1.BoardUpdate.board:type_name -> calaba.v1.Board
-	117, // 142: calaba.v1.BoardFavoriteUpdate.layout:type_name -> calaba.v1.BoardFavoriteLayout
-	33,  // 143: calaba.v1.BoardFavoriteLayout.folders:type_name -> calaba.v1.BoardFavoriteFolder
-	153, // 144: calaba.v1.BoardFavoriteLayout.boards:type_name -> calaba.v1.BoardFavoriteLayout.Placement
-	154, // 145: calaba.v1.SetBoardFavoritesRequest.items:type_name -> calaba.v1.SetBoardFavoritesRequest.Item
-	32,  // 146: calaba.v1.SetBoardPlacementsRequest.boards:type_name -> calaba.v1.BoardPlacement
-	155, // 147: calaba.v1.SetBoardPlacementsRequest.folders:type_name -> calaba.v1.SetBoardPlacementsRequest.FolderPosition
-	32,  // 148: calaba.v1.BoardPlacementUpdate.placements:type_name -> calaba.v1.BoardPlacement
-	33,  // 149: calaba.v1.BoardFavoriteFolderResponse.folder:type_name -> calaba.v1.BoardFavoriteFolder
-	29,  // 150: calaba.v1.BoardProjectFavoriteUpdate.favorites:type_name -> calaba.v1.BoardProjectFavorite
-	38,  // 151: calaba.v1.TaskCreate.task:type_name -> calaba.v1.Task
-	38,  // 152: calaba.v1.TaskUpdate.task:type_name -> calaba.v1.Task
-	130, // 153: calaba.v1.TaskUpdate.notice:type_name -> calaba.v1.TaskNotice
-	38,  // 154: calaba.v1.TaskNoticeRelay.task:type_name -> calaba.v1.Task
-	130, // 155: calaba.v1.TaskNoticeRelay.notice:type_name -> calaba.v1.TaskNotice
-	15,  // 156: calaba.v1.TaskNotice.kind:type_name -> calaba.v1.TaskNoticeKind
-	130, // 157: calaba.v1.TaskNoticeEntry.notice:type_name -> calaba.v1.TaskNotice
-	156, // 158: calaba.v1.TaskNoticeEntry.created_at:type_name -> google.protobuf.Timestamp
-	156, // 159: calaba.v1.TaskNoticeEntry.opened_at:type_name -> google.protobuf.Timestamp
-	131, // 160: calaba.v1.ListTaskNoticesResponse.entries:type_name -> calaba.v1.TaskNoticeEntry
-	39,  // 161: calaba.v1.TaskActivityAppend.activity:type_name -> calaba.v1.TaskActivity
-	19,  // 162: calaba.v1.BoardCategoryCreate.category:type_name -> calaba.v1.BoardCategory
-	19,  // 163: calaba.v1.BoardCategoryUpdate.category:type_name -> calaba.v1.BoardCategory
-	21,  // 164: calaba.v1.TaskChecklistUpdate.checklist:type_name -> calaba.v1.TaskChecklist
-	156, // 165: calaba.v1.TaskRelease.created_at:type_name -> google.protobuf.Timestamp
-	17,  // 166: calaba.v1.TaskGitLink.kind:type_name -> calaba.v1.TaskGitLinkKind
-	16,  // 167: calaba.v1.TaskGitLink.provider:type_name -> calaba.v1.GitProvider
-	18,  // 168: calaba.v1.TaskGitLink.state:type_name -> calaba.v1.TaskGitLinkState
-	156, // 169: calaba.v1.TaskGitLink.created_at:type_name -> google.protobuf.Timestamp
-	156, // 170: calaba.v1.TaskGitLink.updated_at:type_name -> google.protobuf.Timestamp
-	143, // 171: calaba.v1.TaskGitLinksUpdate.links:type_name -> calaba.v1.TaskGitLink
-	159, // 172: calaba.v1.BoardWebhookEvent.Change.before:type_name -> google.protobuf.Struct
-	159, // 173: calaba.v1.BoardWebhookEvent.Change.after:type_name -> google.protobuf.Struct
-	150, // 174: calaba.v1.BoardWebhookEvent.Comment.attachments:type_name -> calaba.v1.BoardWebhookEvent.CommentAttachment
-	156, // 175: calaba.v1.BoardWebhookEvent.Comment.created_at:type_name -> google.protobuf.Timestamp
-	156, // 176: calaba.v1.BoardWebhookEvent.Comment.edited_at:type_name -> google.protobuf.Timestamp
-	177, // [177:177] is the sub-list for method output_type
-	177, // [177:177] is the sub-list for method input_type
-	177, // [177:177] is the sub-list for extension type_name
-	177, // [177:177] is the sub-list for extension extendee
-	0,   // [0:177] is the sub-list for field type_name
+	168, // 10: calaba.v1.BoardProject.created_at:type_name -> google.protobuf.Timestamp
+	168, // 11: calaba.v1.BoardProject.updated_at:type_name -> google.protobuf.Timestamp
+	168, // 12: calaba.v1.BoardProjectDocument.updated_at:type_name -> google.protobuf.Timestamp
+	2,   // 13: calaba.v1.BoardView.kind:type_name -> calaba.v1.BoardViewKind
+	44,  // 14: calaba.v1.BoardView.filter:type_name -> calaba.v1.TaskFilter
+	168, // 15: calaba.v1.Board.created_at:type_name -> google.protobuf.Timestamp
+	168, // 16: calaba.v1.Board.archived_at:type_name -> google.protobuf.Timestamp
+	24,  // 17: calaba.v1.Board.statuses:type_name -> calaba.v1.BoardStatus
+	25,  // 18: calaba.v1.Board.labels:type_name -> calaba.v1.BoardLabel
+	26,  // 19: calaba.v1.Board.milestones:type_name -> calaba.v1.BoardMilestone
+	32,  // 20: calaba.v1.Board.views:type_name -> calaba.v1.BoardView
+	169, // 21: calaba.v1.Board.permission_overrides:type_name -> calaba.v1.RoomPermissionOverride
+	5,   // 22: calaba.v1.Board.disabled_features:type_name -> calaba.v1.BoardFeature
+	6,   // 23: calaba.v1.Board.estimate_scale:type_name -> calaba.v1.EstimateScale
+	8,   // 24: calaba.v1.Board.approval_gate:type_name -> calaba.v1.ApprovalGate
+	28,  // 25: calaba.v1.Board.projects:type_name -> calaba.v1.BoardProject
+	34,  // 26: calaba.v1.Board.placement:type_name -> calaba.v1.BoardPlacement
+	168, // 27: calaba.v1.TaskAssignee.assigned_at:type_name -> google.protobuf.Timestamp
+	10,  // 28: calaba.v1.TaskApprover.state:type_name -> calaba.v1.ApproverState
+	168, // 29: calaba.v1.TaskApprover.decided_at:type_name -> google.protobuf.Timestamp
+	168, // 30: calaba.v1.TaskApprover.added_at:type_name -> google.protobuf.Timestamp
+	3,   // 31: calaba.v1.TaskRelation.kind:type_name -> calaba.v1.TaskRelationKind
+	1,   // 32: calaba.v1.Task.priority:type_name -> calaba.v1.TaskPriority
+	36,  // 33: calaba.v1.Task.assignees:type_name -> calaba.v1.TaskAssignee
+	39,  // 34: calaba.v1.Task.relations:type_name -> calaba.v1.TaskRelation
+	168, // 35: calaba.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	168, // 36: calaba.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
+	168, // 37: calaba.v1.Task.started_at:type_name -> google.protobuf.Timestamp
+	168, // 38: calaba.v1.Task.completed_at:type_name -> google.protobuf.Timestamp
+	168, // 39: calaba.v1.Task.archived_at:type_name -> google.protobuf.Timestamp
+	170, // 40: calaba.v1.Task.attachments:type_name -> calaba.v1.FileMeta
+	38,  // 41: calaba.v1.Task.approvers:type_name -> calaba.v1.TaskApprover
+	9,   // 42: calaba.v1.Task.approval_state:type_name -> calaba.v1.TaskApprovalState
+	21,  // 43: calaba.v1.Task.checklists:type_name -> calaba.v1.TaskChecklist
+	153, // 44: calaba.v1.Task.git_links:type_name -> calaba.v1.TaskGitLink
+	22,  // 45: calaba.v1.Task.milestones:type_name -> calaba.v1.TaskMilestone
+	23,  // 46: calaba.v1.Task.milestone_progress:type_name -> calaba.v1.TaskMilestoneProgress
+	152, // 47: calaba.v1.Task.releases:type_name -> calaba.v1.TaskRelease
+	171, // 48: calaba.v1.TaskActivity.before:type_name -> google.protobuf.Struct
+	171, // 49: calaba.v1.TaskActivity.after:type_name -> google.protobuf.Struct
+	168, // 50: calaba.v1.TaskActivity.created_at:type_name -> google.protobuf.Timestamp
+	172, // 51: calaba.v1.TaskActivityItem.message:type_name -> calaba.v1.Message
+	41,  // 52: calaba.v1.TaskActivityItem.activity:type_name -> calaba.v1.TaskActivity
+	11,  // 53: calaba.v1.TaskCondition.field:type_name -> calaba.v1.TaskField
+	12,  // 54: calaba.v1.TaskCondition.op:type_name -> calaba.v1.TaskOp
+	168, // 55: calaba.v1.TaskCondition.from:type_name -> google.protobuf.Timestamp
+	168, // 56: calaba.v1.TaskCondition.to:type_name -> google.protobuf.Timestamp
+	43,  // 57: calaba.v1.TaskFilter.conditions:type_name -> calaba.v1.TaskCondition
+	33,  // 58: calaba.v1.ListBoardsResponse.boards:type_name -> calaba.v1.Board
+	35,  // 59: calaba.v1.ListBoardsResponse.favorite_folders:type_name -> calaba.v1.BoardFavoriteFolder
+	29,  // 60: calaba.v1.ListBoardsResponse.board_project_favorites:type_name -> calaba.v1.BoardProjectFavorite
+	30,  // 61: calaba.v1.ListBoardsResponse.board_project_folders:type_name -> calaba.v1.BoardProjectFolder
+	4,   // 62: calaba.v1.CreateBoardRequest.template:type_name -> calaba.v1.BoardTemplate
+	33,  // 63: calaba.v1.BoardResponse.board:type_name -> calaba.v1.Board
+	5,   // 64: calaba.v1.UpdateBoardRequest.disabled_features:type_name -> calaba.v1.BoardFeature
+	6,   // 65: calaba.v1.UpdateBoardRequest.estimate_scale:type_name -> calaba.v1.EstimateScale
+	8,   // 66: calaba.v1.UpdateBoardRequest.approval_gate:type_name -> calaba.v1.ApprovalGate
+	169, // 67: calaba.v1.SetBoardPermissionsRequest.overrides:type_name -> calaba.v1.RoomPermissionOverride
+	169, // 68: calaba.v1.BoardPermissionsResponse.overrides:type_name -> calaba.v1.RoomPermissionOverride
+	33,  // 69: calaba.v1.BoardPermissionsResponse.board:type_name -> calaba.v1.Board
+	0,   // 70: calaba.v1.CreateBoardStatusRequest.type:type_name -> calaba.v1.BoardStatusType
+	0,   // 71: calaba.v1.UpdateBoardStatusRequest.type:type_name -> calaba.v1.BoardStatusType
+	28,  // 72: calaba.v1.ListBoardProjectsResponse.projects:type_name -> calaba.v1.BoardProject
+	7,   // 73: calaba.v1.CreateBoardProjectRequest.status:type_name -> calaba.v1.BoardProjectStatus
+	7,   // 74: calaba.v1.UpdateBoardProjectRequest.status:type_name -> calaba.v1.BoardProjectStatus
+	7,   // 75: calaba.v1.ConvertTaskToProjectRequest.status:type_name -> calaba.v1.BoardProjectStatus
+	28,  // 76: calaba.v1.ConvertTaskToProjectResponse.project:type_name -> calaba.v1.BoardProject
+	33,  // 77: calaba.v1.ConvertTaskToProjectResponse.board:type_name -> calaba.v1.Board
+	31,  // 78: calaba.v1.ListBoardProjectDocumentsResponse.documents:type_name -> calaba.v1.BoardProjectDocument
+	31,  // 79: calaba.v1.BoardProjectDocumentsResponse.documents:type_name -> calaba.v1.BoardProjectDocument
+	40,  // 80: calaba.v1.ListTasksResponse.tasks:type_name -> calaba.v1.Task
+	1,   // 81: calaba.v1.CreateTaskRequest.priority:type_name -> calaba.v1.TaskPriority
+	37,  // 82: calaba.v1.CreateTaskRequest.assignees:type_name -> calaba.v1.TaskAssigneeInput
+	1,   // 83: calaba.v1.CreateSmartTaskRequest.priority:type_name -> calaba.v1.TaskPriority
+	40,  // 84: calaba.v1.CreateSmartTaskResponse.task:type_name -> calaba.v1.Task
+	72,  // 85: calaba.v1.CreateSmartTaskResponse.refusal:type_name -> calaba.v1.SmartTaskRefusal
+	40,  // 86: calaba.v1.TaskResponse.task:type_name -> calaba.v1.Task
+	40,  // 87: calaba.v1.TaskResponse.subtasks:type_name -> calaba.v1.Task
+	40,  // 88: calaba.v1.TaskResponse.related:type_name -> calaba.v1.Task
+	40,  // 89: calaba.v1.TaskResponse.parent:type_name -> calaba.v1.Task
+	33,  // 90: calaba.v1.TaskResponse.board:type_name -> calaba.v1.Board
+	173, // 91: calaba.v1.TaskResponse.room:type_name -> calaba.v1.Room
+	74,  // 92: calaba.v1.TaskResponse.locked_related:type_name -> calaba.v1.LockedTask
+	0,   // 93: calaba.v1.LockedTask.status_type:type_name -> calaba.v1.BoardStatusType
+	1,   // 94: calaba.v1.UpdateTaskRequest.priority:type_name -> calaba.v1.TaskPriority
+	37,  // 95: calaba.v1.SetAssigneesRequest.assignees:type_name -> calaba.v1.TaskAssigneeInput
+	13,  // 96: calaba.v1.TaskApprovalRequest.decision:type_name -> calaba.v1.TaskApprovalDecision
+	3,   // 97: calaba.v1.SetTaskRelationRequest.kind:type_name -> calaba.v1.TaskRelationKind
+	42,  // 98: calaba.v1.TaskActivityPage.items:type_name -> calaba.v1.TaskActivityItem
+	84,  // 99: calaba.v1.TaskStatusSpansResponse.spans:type_name -> calaba.v1.TaskStatusSpan
+	168, // 100: calaba.v1.TaskStatusSpan.from:type_name -> google.protobuf.Timestamp
+	168, // 101: calaba.v1.TaskStatusSpan.to:type_name -> google.protobuf.Timestamp
+	41,  // 102: calaba.v1.BoardActivityResponse.activities:type_name -> calaba.v1.TaskActivity
+	40,  // 103: calaba.v1.MyTasksResponse.tasks:type_name -> calaba.v1.Task
+	40,  // 104: calaba.v1.SearchTasksResponse.tasks:type_name -> calaba.v1.Task
+	40,  // 105: calaba.v1.SearchTasksResponse.key_task:type_name -> calaba.v1.Task
+	88,  // 106: calaba.v1.SearchTasksResponse.snippets:type_name -> calaba.v1.TaskSearchSnippet
+	44,  // 107: calaba.v1.TaskSearchQuery.filter:type_name -> calaba.v1.TaskFilter
+	89,  // 108: calaba.v1.SavedTaskSearch.query:type_name -> calaba.v1.TaskSearchQuery
+	90,  // 109: calaba.v1.ListSavedTaskSearchesResponse.searches:type_name -> calaba.v1.SavedTaskSearch
+	89,  // 110: calaba.v1.CreateSavedTaskSearchRequest.query:type_name -> calaba.v1.TaskSearchQuery
+	89,  // 111: calaba.v1.UpdateSavedTaskSearchRequest.query:type_name -> calaba.v1.TaskSearchQuery
+	90,  // 112: calaba.v1.SavedTaskSearchResponse.search:type_name -> calaba.v1.SavedTaskSearch
+	32,  // 113: calaba.v1.ListBoardViewsResponse.views:type_name -> calaba.v1.BoardView
+	2,   // 114: calaba.v1.CreateBoardViewRequest.kind:type_name -> calaba.v1.BoardViewKind
+	44,  // 115: calaba.v1.CreateBoardViewRequest.filter:type_name -> calaba.v1.TaskFilter
+	2,   // 116: calaba.v1.UpdateBoardViewRequest.kind:type_name -> calaba.v1.BoardViewKind
+	44,  // 117: calaba.v1.UpdateBoardViewRequest.filter:type_name -> calaba.v1.TaskFilter
+	32,  // 118: calaba.v1.BoardViewResponse.view:type_name -> calaba.v1.BoardView
+	19,  // 119: calaba.v1.ListBoardCategoriesResponse.categories:type_name -> calaba.v1.BoardCategory
+	19,  // 120: calaba.v1.BoardCategoryResponse.category:type_name -> calaba.v1.BoardCategory
+	156, // 121: calaba.v1.SetBoardOrderRequest.boards:type_name -> calaba.v1.SetBoardOrderRequest.BoardPosition
+	157, // 122: calaba.v1.SetBoardOrderRequest.categories:type_name -> calaba.v1.SetBoardOrderRequest.CategoryPosition
+	33,  // 123: calaba.v1.SetBoardOrderResponse.boards:type_name -> calaba.v1.Board
+	19,  // 124: calaba.v1.SetBoardOrderResponse.categories:type_name -> calaba.v1.BoardCategory
+	21,  // 125: calaba.v1.TaskChecklistResponse.checklist:type_name -> calaba.v1.TaskChecklist
+	40,  // 126: calaba.v1.ConvertChecklistItemResponse.task:type_name -> calaba.v1.Task
+	21,  // 127: calaba.v1.ConvertChecklistItemResponse.checklist:type_name -> calaba.v1.TaskChecklist
+	22,  // 128: calaba.v1.TaskMilestoneResponse.milestone:type_name -> calaba.v1.TaskMilestone
+	40,  // 129: calaba.v1.TaskMilestoneResponse.task:type_name -> calaba.v1.Task
+	168, // 130: calaba.v1.BoardWebhook.disabled_at:type_name -> google.protobuf.Timestamp
+	168, // 131: calaba.v1.BoardWebhook.failing_since:type_name -> google.protobuf.Timestamp
+	168, // 132: calaba.v1.BoardWebhook.last_ok_at:type_name -> google.protobuf.Timestamp
+	168, // 133: calaba.v1.BoardWebhook.created_at:type_name -> google.protobuf.Timestamp
+	168, // 134: calaba.v1.BoardWebhook.updated_at:type_name -> google.protobuf.Timestamp
+	14,  // 135: calaba.v1.BoardWebhook.paused_reason:type_name -> calaba.v1.BoardWebhookPauseReason
+	114, // 136: calaba.v1.BoardWebhookResponse.webhook:type_name -> calaba.v1.BoardWebhook
+	168, // 137: calaba.v1.BoardWebhookEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	158, // 138: calaba.v1.BoardWebhookEvent.board:type_name -> calaba.v1.BoardWebhookEvent.BoardRef
+	159, // 139: calaba.v1.BoardWebhookEvent.actor:type_name -> calaba.v1.BoardWebhookEvent.Actor
+	40,  // 140: calaba.v1.BoardWebhookEvent.task:type_name -> calaba.v1.Task
+	160, // 141: calaba.v1.BoardWebhookEvent.changes:type_name -> calaba.v1.BoardWebhookEvent.Change
+	162, // 142: calaba.v1.BoardWebhookEvent.comment:type_name -> calaba.v1.BoardWebhookEvent.Comment
+	163, // 143: calaba.v1.BoardWebhookEvent.rule:type_name -> calaba.v1.BoardWebhookEvent.Rule
+	33,  // 144: calaba.v1.BoardCreate.board:type_name -> calaba.v1.Board
+	33,  // 145: calaba.v1.BoardUpdate.board:type_name -> calaba.v1.Board
+	123, // 146: calaba.v1.BoardFavoriteUpdate.layout:type_name -> calaba.v1.BoardFavoriteLayout
+	35,  // 147: calaba.v1.BoardFavoriteLayout.folders:type_name -> calaba.v1.BoardFavoriteFolder
+	164, // 148: calaba.v1.BoardFavoriteLayout.boards:type_name -> calaba.v1.BoardFavoriteLayout.Placement
+	165, // 149: calaba.v1.SetBoardFavoritesRequest.items:type_name -> calaba.v1.SetBoardFavoritesRequest.Item
+	34,  // 150: calaba.v1.SetBoardPlacementsRequest.boards:type_name -> calaba.v1.BoardPlacement
+	166, // 151: calaba.v1.SetBoardPlacementsRequest.folders:type_name -> calaba.v1.SetBoardPlacementsRequest.FolderPosition
+	34,  // 152: calaba.v1.BoardPlacementUpdate.placements:type_name -> calaba.v1.BoardPlacement
+	35,  // 153: calaba.v1.BoardFavoriteFolderResponse.folder:type_name -> calaba.v1.BoardFavoriteFolder
+	167, // 154: calaba.v1.SetBoardProjectFavoritesRequest.items:type_name -> calaba.v1.SetBoardProjectFavoritesRequest.Item
+	29,  // 155: calaba.v1.BoardProjectFavoriteUpdate.favorites:type_name -> calaba.v1.BoardProjectFavorite
+	30,  // 156: calaba.v1.BoardProjectFavoriteUpdate.folders:type_name -> calaba.v1.BoardProjectFolder
+	30,  // 157: calaba.v1.BoardProjectFolderResponse.folder:type_name -> calaba.v1.BoardProjectFolder
+	31,  // 158: calaba.v1.BoardProjectDocumentsUpdate.documents:type_name -> calaba.v1.BoardProjectDocument
+	174, // 159: calaba.v1.BoardProjectDocumentsUpdate.access:type_name -> calaba.v1.WikiAccessLevels
+	40,  // 160: calaba.v1.TaskCreate.task:type_name -> calaba.v1.Task
+	40,  // 161: calaba.v1.TaskUpdate.task:type_name -> calaba.v1.Task
+	140, // 162: calaba.v1.TaskUpdate.notice:type_name -> calaba.v1.TaskNotice
+	40,  // 163: calaba.v1.TaskNoticeRelay.task:type_name -> calaba.v1.Task
+	140, // 164: calaba.v1.TaskNoticeRelay.notice:type_name -> calaba.v1.TaskNotice
+	15,  // 165: calaba.v1.TaskNotice.kind:type_name -> calaba.v1.TaskNoticeKind
+	140, // 166: calaba.v1.TaskNoticeEntry.notice:type_name -> calaba.v1.TaskNotice
+	168, // 167: calaba.v1.TaskNoticeEntry.created_at:type_name -> google.protobuf.Timestamp
+	168, // 168: calaba.v1.TaskNoticeEntry.opened_at:type_name -> google.protobuf.Timestamp
+	141, // 169: calaba.v1.ListTaskNoticesResponse.entries:type_name -> calaba.v1.TaskNoticeEntry
+	41,  // 170: calaba.v1.TaskActivityAppend.activity:type_name -> calaba.v1.TaskActivity
+	19,  // 171: calaba.v1.BoardCategoryCreate.category:type_name -> calaba.v1.BoardCategory
+	19,  // 172: calaba.v1.BoardCategoryUpdate.category:type_name -> calaba.v1.BoardCategory
+	21,  // 173: calaba.v1.TaskChecklistUpdate.checklist:type_name -> calaba.v1.TaskChecklist
+	168, // 174: calaba.v1.TaskRelease.created_at:type_name -> google.protobuf.Timestamp
+	17,  // 175: calaba.v1.TaskGitLink.kind:type_name -> calaba.v1.TaskGitLinkKind
+	16,  // 176: calaba.v1.TaskGitLink.provider:type_name -> calaba.v1.GitProvider
+	18,  // 177: calaba.v1.TaskGitLink.state:type_name -> calaba.v1.TaskGitLinkState
+	168, // 178: calaba.v1.TaskGitLink.created_at:type_name -> google.protobuf.Timestamp
+	168, // 179: calaba.v1.TaskGitLink.updated_at:type_name -> google.protobuf.Timestamp
+	154, // 180: calaba.v1.TaskGitLink.diff:type_name -> calaba.v1.TaskGitLinkDiff
+	153, // 181: calaba.v1.TaskGitLinksUpdate.links:type_name -> calaba.v1.TaskGitLink
+	171, // 182: calaba.v1.BoardWebhookEvent.Change.before:type_name -> google.protobuf.Struct
+	171, // 183: calaba.v1.BoardWebhookEvent.Change.after:type_name -> google.protobuf.Struct
+	161, // 184: calaba.v1.BoardWebhookEvent.Comment.attachments:type_name -> calaba.v1.BoardWebhookEvent.CommentAttachment
+	168, // 185: calaba.v1.BoardWebhookEvent.Comment.created_at:type_name -> google.protobuf.Timestamp
+	168, // 186: calaba.v1.BoardWebhookEvent.Comment.edited_at:type_name -> google.protobuf.Timestamp
+	187, // [187:187] is the sub-list for method output_type
+	187, // [187:187] is the sub-list for method input_type
+	187, // [187:187] is the sub-list for extension type_name
+	187, // [187:187] is the sub-list for extension extendee
+	0,   // [0:187] is the sub-list for field type_name
 }
 
 func init() { file_calaba_v1_boards_proto_init() }
@@ -13477,39 +14317,41 @@ func file_calaba_v1_boards_proto_init() {
 	file_calaba_v1_file_proto_init()
 	file_calaba_v1_message_proto_init()
 	file_calaba_v1_room_proto_init()
-	file_calaba_v1_boards_proto_msgTypes[21].OneofWrappers = []any{
+	file_calaba_v1_wiki_proto_init()
+	file_calaba_v1_boards_proto_msgTypes[23].OneofWrappers = []any{
 		(*TaskActivityItem_Message)(nil),
 		(*TaskActivityItem_Activity)(nil),
 	}
-	file_calaba_v1_boards_proto_msgTypes[27].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[28].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[32].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[33].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[29].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[30].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[34].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[35].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[36].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[37].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[38].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[39].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[40].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[50].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[68].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[71].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[72].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[75].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[76].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[80].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[41].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[42].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[46].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[56].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[74].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[77].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[78].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[81].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[82].OneofWrappers = []any{}
-	file_calaba_v1_boards_proto_msgTypes[83].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[86].OneofWrappers = []any{}
 	file_calaba_v1_boards_proto_msgTypes[87].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[88].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[89].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[92].OneofWrappers = []any{}
+	file_calaba_v1_boards_proto_msgTypes[93].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_calaba_v1_boards_proto_rawDesc), len(file_calaba_v1_boards_proto_rawDesc)),
 			NumEnums:      19,
-			NumMessages:   137,
+			NumMessages:   149,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

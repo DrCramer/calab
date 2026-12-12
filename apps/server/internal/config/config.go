@@ -268,6 +268,31 @@ type Config struct {
 	// still named by the clients' reports (both matches are logged and counted); on: by the
 	// recorder's times when they cover the recording. Needs CRR_ENABLED (and CRR_WORKSPACES).
 	CRRMeetingSpeech string `env:"CRR_MEETING_SPEECH" envDefault:"off"`
+	// CRR_RAG: off (default) | on — RAG over the archive (ADR-0186 §8): chunks of conversations,
+	// their full-text index and POST /api/conversations/search; only in the workspaces of
+	// CRR_WORKSPACES (an empty list = nowhere, unlike recording itself).
+	CRRRAG string `env:"CRR_RAG" envDefault:"off"`
+	// Search by meaning over the archive (ADR-0186 step 3, config/crr.go): CRR_EMBED_URL — an
+	// OpenAI-compatible embeddings API (POST {url}/v1/embeddings; our own model or a provider is
+	// configuration), CRR_EMBED_MODEL (required with the URL), CRR_EMBED_API_KEY,
+	// CRR_EMBED_CONCURRENCY requests at once per replica; CRR_QDRANT_URL / _API_KEY — the
+	// instance of the vectors (api-key header), CRR_QDRANT_COLLECTION — the alias, collections are
+	// <alias>_<model>. Without CRR_QDRANT_URL or CRR_EMBED_URL search is by words only; with
+	// CRR_QDRANT_URL alone points of deleted chunks are still deleted.
+	CRREmbedURL         string `env:"CRR_EMBED_URL"`
+	CRREmbedModel       string `env:"CRR_EMBED_MODEL"`
+	CRREmbedAPIKey      string `env:"CRR_EMBED_API_KEY"`
+	CRREmbedConcurrency int    `env:"CRR_EMBED_CONCURRENCY" envDefault:"2"`
+	CRRQdrantURL        string `env:"CRR_QDRANT_URL"`
+	CRRQdrantAPIKey     string `env:"CRR_QDRANT_API_KEY"`
+	CRRQdrantCollection string `env:"CRR_QDRANT_COLLECTION" envDefault:"calab_crr_chunks"`
+	// Answers over the archive, POST /api/conversations/ask (ADR-0186 §5): CRR_ASK_MODEL — the
+	// model on GPTunneL (empty = CRR_SUMMARY_MODEL, then the workspace's model);
+	// CRR_ASK_PER_MINUTE — questions per person a minute (as many at once); CRR_ASK_DAILY —
+	// questions a day per workspace (a bucket refilled over the day).
+	CRRAskModel     string `env:"CRR_ASK_MODEL"`
+	CRRAskPerMinute int    `env:"CRR_ASK_PER_MINUTE" envDefault:"5"`
+	CRRAskDaily     int    `env:"CRR_ASK_DAILY" envDefault:"300"`
 	// TasksDueTZ: the IANA zone whose 09:00 the due notices of tasks go out at (ADR-0089).
 	TasksDueTZ             string `env:"TASKS_DUE_TZ" envDefault:"Europe/Moscow"`
 	RecordingMaxConcurrent int    `env:"RECORDING_MAX_CONCURRENT" envDefault:"3"`

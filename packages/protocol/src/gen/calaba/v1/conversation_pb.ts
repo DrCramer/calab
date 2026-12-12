@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file calaba/v1/conversation.proto.
  */
 export const file_calaba_v1_conversation: GenFile = /*@__PURE__*/
-  fileDesc("ChxjYWxhYmEvdjEvY29udmVyc2F0aW9uLnByb3RvEgljYWxhYmEudjEiqQMKDENvbnZlcnNhdGlvbhIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDwoHcm9vbV9pZBgDIAEoCRIuCgpzdGFydGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJc3BlZWNoX21zGAYgASgDEi0KBnN0YXR1cxgHIAEoDjIdLmNhbGFiYS52MS5Db252ZXJzYXRpb25TdGF0dXMSLQoGYWNjZXNzGAggASgOMh0uY2FsYWJhLnYxLkNvbnZlcnNhdGlvbkFjY2VzcxIXCg9wYXJ0aWNpcGFudF9pZHMYCSADKAkSFAoMaGFzX2V4dGVybmFsGAogASgIEg8KB3N1bW1hcnkYCyABKAkSFQoNYXVkaW9fZGVsZXRlZBgMIAEoCBIUCgxyZW1hcmtfY291bnQYDSABKA0SDwoHZGVsZXRlZBgOIAEoCBIZChFwYXJ0aWNpcGFudF9uYW1lcxgPIAMoCSLOAQoSQ29udmVyc2F0aW9uUmVtYXJrEgoKAmlkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIuCgpzdGFydGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl9tcxgFIAEoBRIMCgR0ZXh0GAYgASgJEicKBnN0YXR1cxgHIAEoDjIXLmNhbGFiYS52MS5SZW1hcmtTdGF0dXMSEQoJaGFzX2F1ZGlvGAggASgIImAKGUxpc3RDb252ZXJzYXRpb25zUmVzcG9uc2USLgoNY29udmVyc2F0aW9ucxgBIAMoCzIXLmNhbGFiYS52MS5Db252ZXJzYXRpb24SEwoLbmV4dF9iZWZvcmUYAiABKAkieAoXR2V0Q29udmVyc2F0aW9uUmVzcG9uc2USLQoMY29udmVyc2F0aW9uGAEgASgLMhcuY2FsYWJhLnYxLkNvbnZlcnNhdGlvbhIuCgdyZW1hcmtzGAIgAygLMh0uY2FsYWJhLnYxLkNvbnZlcnNhdGlvblJlbWFyayKUAQoQUm9vbUNvbnZlcnNhdGlvbhIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDwoHcm9vbV9pZBgCIAEoCRItCgxjb252ZXJzYXRpb24YAyABKAsyFy5jYWxhYmEudjEuQ29udmVyc2F0aW9uEhAKCGF1ZGllbmNlGAQgAygJEhgKEHBhcnRpYWxfYXVkaWVuY2UYBSADKAkquQEKEkNvbnZlcnNhdGlvblN0YXR1cxIjCh9DT05WRVJTQVRJT05fU1RBVFVTX1VOU1BFQ0lGSUVEEAASHAoYQ09OVkVSU0FUSU9OX1NUQVRVU19PUEVOEAESIgoeQ09OVkVSU0FUSU9OX1NUQVRVU19QUk9DRVNTSU5HEAISHAoYQ09OVkVSU0FUSU9OX1NUQVRVU19ET05FEAMSHgoaQ09OVkVSU0FUSU9OX1NUQVRVU19GQUlMRUQQBCqXAQoSQ29udmVyc2F0aW9uQWNjZXNzEiMKH0NPTlZFUlNBVElPTl9BQ0NFU1NfVU5TUEVDSUZJRUQQABIcChhDT05WRVJTQVRJT05fQUNDRVNTX0ZVTEwQARIfChtDT05WRVJTQVRJT05fQUNDRVNTX1BBUlRJQUwQAhIdChlDT05WRVJTQVRJT05fQUNDRVNTX1RJTUVTEAMqlQEKDFJlbWFya1N0YXR1cxIdChlSRU1BUktfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGQoVUkVNQVJLX1NUQVRVU19QRU5ESU5HEAESFgoSUkVNQVJLX1NUQVRVU19ET05FEAISGAoUUkVNQVJLX1NUQVRVU19GQUlMRUQQAxIZChVSRU1BUktfU1RBVFVTX1NLSVBQRUQQBEKfAQoNY29tLmNhbGFiYS52MUIRQ29udmVyc2F0aW9uUHJvdG9QAVo2Z2l0aHViLmNvbS9jYWxhYmEvY2FsYWJhL3NlcnZlci9nZW4vY2FsYWJhL3YxO2NhbGFiYXYxogIDQ1hYqgIJQ2FsYWJhLlYxygIJQ2FsYWJhXFYx4gIVQ2FsYWJhXFYxXEdQQk1ldGFkYXRh6gIKQ2FsYWJhOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp]);
+  fileDesc("ChxjYWxhYmEvdjEvY29udmVyc2F0aW9uLnByb3RvEgljYWxhYmEudjEiqQMKDENvbnZlcnNhdGlvbhIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDwoHcm9vbV9pZBgDIAEoCRIuCgpzdGFydGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJc3BlZWNoX21zGAYgASgDEi0KBnN0YXR1cxgHIAEoDjIdLmNhbGFiYS52MS5Db252ZXJzYXRpb25TdGF0dXMSLQoGYWNjZXNzGAggASgOMh0uY2FsYWJhLnYxLkNvbnZlcnNhdGlvbkFjY2VzcxIXCg9wYXJ0aWNpcGFudF9pZHMYCSADKAkSFAoMaGFzX2V4dGVybmFsGAogASgIEg8KB3N1bW1hcnkYCyABKAkSFQoNYXVkaW9fZGVsZXRlZBgMIAEoCBIUCgxyZW1hcmtfY291bnQYDSABKA0SDwoHZGVsZXRlZBgOIAEoCBIZChFwYXJ0aWNpcGFudF9uYW1lcxgPIAMoCSLOAQoSQ29udmVyc2F0aW9uUmVtYXJrEgoKAmlkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRIuCgpzdGFydGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl9tcxgFIAEoBRIMCgR0ZXh0GAYgASgJEicKBnN0YXR1cxgHIAEoDjIXLmNhbGFiYS52MS5SZW1hcmtTdGF0dXMSEQoJaGFzX2F1ZGlvGAggASgIImAKGUxpc3RDb252ZXJzYXRpb25zUmVzcG9uc2USLgoNY29udmVyc2F0aW9ucxgBIAMoCzIXLmNhbGFiYS52MS5Db252ZXJzYXRpb24SEwoLbmV4dF9iZWZvcmUYAiABKAkieAoXR2V0Q29udmVyc2F0aW9uUmVzcG9uc2USLQoMY29udmVyc2F0aW9uGAEgASgLMhcuY2FsYWJhLnYxLkNvbnZlcnNhdGlvbhIuCgdyZW1hcmtzGAIgAygLMh0uY2FsYWJhLnYxLkNvbnZlcnNhdGlvblJlbWFyayKUAQoQUm9vbUNvbnZlcnNhdGlvbhIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDwoHcm9vbV9pZBgCIAEoCRItCgxjb252ZXJzYXRpb24YAyABKAsyFy5jYWxhYmEudjEuQ29udmVyc2F0aW9uEhAKCGF1ZGllbmNlGAQgAygJEhgKEHBhcnRpYWxfYXVkaWVuY2UYBSADKAki9AEKGlNlYXJjaENvbnZlcnNhdGlvbnNSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIPCgdyb29tX2lkGAMgASgJEigKBGZyb20YBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiYKAnRvGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZwZW9wbGUYBiADKAkSDQoFbGltaXQYByABKA0SLwoEbW9kZRgIIAEoDjIhLmNhbGFiYS52MS5Db252ZXJzYXRpb25TZWFyY2hNb2RlIoUBChVDb252ZXJzYXRpb25TZWFyY2hIaXQSLQoMY29udmVyc2F0aW9uGAEgASgLMhcuY2FsYWJhLnYxLkNvbnZlcnNhdGlvbhIuCgdyZW1hcmtzGAIgAygLMh0uY2FsYWJhLnYxLkNvbnZlcnNhdGlvblJlbWFyaxINCgVzY29yZRgDIAEoASJyChtTZWFyY2hDb252ZXJzYXRpb25zUmVzcG9uc2USLgoEaGl0cxgBIAMoCzIgLmNhbGFiYS52MS5Db252ZXJzYXRpb25TZWFyY2hIaXQSEAoIc2VtYW50aWMYAiABKAgSEQoJdHJ1bmNhdGVkGAMgASgIIscBChdBc2tDb252ZXJzYXRpb25zUmVxdWVzdBIQCghxdWVzdGlvbhgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDwoHcm9vbV9pZBgDIAEoCRIoCgRmcm9tGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBImCgJ0bxgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGcGVvcGxlGAYgAygJEhEKCXRpbWVfem9uZRgHIAEoCSKGAQoUQ29udmVyc2F0aW9uQ2l0YXRpb24SCQoBbhgBIAEoDRIXCg9jb252ZXJzYXRpb25faWQYAiABKAkSEQoJcmVtYXJrX2lkGAMgASgJEg8KB3Jvb21faWQYBCABKAkSJgoCYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wItABChhBc2tDb252ZXJzYXRpb25zUmVzcG9uc2USMQoGcmVzdWx0GAEgASgOMiEuY2FsYWJhLnYxLkFza0NvbnZlcnNhdGlvbnNSZXN1bHQSDgoGYW5zd2VyGAIgASgJEjIKCWNpdGF0aW9ucxgDIAMoCzIfLmNhbGFiYS52MS5Db252ZXJzYXRpb25DaXRhdGlvbhIuCgRoaXRzGAQgAygLMiAuY2FsYWJhLnYxLkNvbnZlcnNhdGlvblNlYXJjaEhpdBINCgVtb2RlbBgFIAEoCSq5AQoSQ29udmVyc2F0aW9uU3RhdHVzEiMKH0NPTlZFUlNBVElPTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIcChhDT05WRVJTQVRJT05fU1RBVFVTX09QRU4QARIiCh5DT05WRVJTQVRJT05fU1RBVFVTX1BST0NFU1NJTkcQAhIcChhDT05WRVJTQVRJT05fU1RBVFVTX0RPTkUQAxIeChpDT05WRVJTQVRJT05fU1RBVFVTX0ZBSUxFRBAEKpcBChJDb252ZXJzYXRpb25BY2Nlc3MSIwofQ09OVkVSU0FUSU9OX0FDQ0VTU19VTlNQRUNJRklFRBAAEhwKGENPTlZFUlNBVElPTl9BQ0NFU1NfRlVMTBABEh8KG0NPTlZFUlNBVElPTl9BQ0NFU1NfUEFSVElBTBACEh0KGUNPTlZFUlNBVElPTl9BQ0NFU1NfVElNRVMQAyqVAQoMUmVtYXJrU3RhdHVzEh0KGVJFTUFSS19TVEFUVVNfVU5TUEVDSUZJRUQQABIZChVSRU1BUktfU1RBVFVTX1BFTkRJTkcQARIWChJSRU1BUktfU1RBVFVTX0RPTkUQAhIYChRSRU1BUktfU1RBVFVTX0ZBSUxFRBADEhkKFVJFTUFSS19TVEFUVVNfU0tJUFBFRBAEKowBChZDb252ZXJzYXRpb25TZWFyY2hNb2RlEigKJENPTlZFUlNBVElPTl9TRUFSQ0hfTU9ERV9VTlNQRUNJRklFRBAAEiIKHkNPTlZFUlNBVElPTl9TRUFSQ0hfTU9ERV9XT1JEUxABEiQKIENPTlZFUlNBVElPTl9TRUFSQ0hfTU9ERV9NRUFOSU5HEAIq+gEKFkFza0NvbnZlcnNhdGlvbnNSZXN1bHQSKAokQVNLX0NPTlZFUlNBVElPTlNfUkVTVUxUX1VOU1BFQ0lGSUVEEAASHwobQVNLX0NPTlZFUlNBVElPTlNfUkVTVUxUX09LEAESJgoiQVNLX0NPTlZFUlNBVElPTlNfUkVTVUxUX05PX0FOU1dFUhACEiIKHkFTS19DT05WRVJTQVRJT05TX1JFU1VMVF9OT19BSRADEiQKIEFTS19DT05WRVJTQVRJT05TX1JFU1VMVF9MSU1JVEVEEAQSIwofQVNLX0NPTlZFUlNBVElPTlNfUkVTVUxUX0ZBSUxFRBAFQp8BCg1jb20uY2FsYWJhLnYxQhFDb252ZXJzYXRpb25Qcm90b1ABWjZnaXRodWIuY29tL2NhbGFiYS9jYWxhYmEvc2VydmVyL2dlbi9jYWxhYmEvdjE7Y2FsYWJhdjGiAgNDWFiqAglDYWxhYmEuVjHKAglDYWxhYmFcVjHiAhVDYWxhYmFcVjFcR1BCTWV0YWRhdGHqAgpDYWxhYmE6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message calaba.v1.Conversation
@@ -291,6 +291,299 @@ export const RoomConversationSchema: GenMessage<RoomConversation> = /*@__PURE__*
   messageDesc(file_calaba_v1_conversation, 4);
 
 /**
+ * POST /api/conversations/search (ADR-0186, step 1: by words): chunks of conversations — remarks
+ * heard by the same people — that match the question, best first, only among those the caller
+ * may read whole (VIEW_CONVERSATIONS in the room, or they heard every remark of the chunk): the
+ * visibility rule is in the same query as the match, before the ranking. A person; an agent of a
+ * person (MCP connection, a bot on behalf) only with the `conversations` grant (403
+ * CONVERSATIONS_NOT_GRANTED); never a bot as itself. 404 when RAG is off in the workspace
+ * (CRR_RAG, CRR_WORKSPACES) or, without workspace_id, in every workspace of the caller.
+ *
+ * @generated from message calaba.v1.SearchConversationsRequest
+ */
+export type SearchConversationsRequest = Message<"calaba.v1.SearchConversationsRequest"> & {
+  /**
+   * The question in plain words (at most 500 characters); any of its words matches.
+   *
+   * @generated from field: string query = 1;
+   */
+  query: string;
+
+  /**
+   * Empty: every workspace of the caller where RAG is on.
+   *
+   * @generated from field: string workspace_id = 2;
+   */
+  workspaceId: string;
+
+  /**
+   * Only this room's conversations.
+   *
+   * @generated from field: string room_id = 3;
+   */
+  roomId: string;
+
+  /**
+   * Bound the start of a chunk (its first remark).
+   *
+   * @generated from field: google.protobuf.Timestamp from = 4;
+   */
+  from?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp to = 5;
+   */
+  to?: Timestamp | undefined;
+
+  /**
+   * Chunks where one of them spoke; with VIEW_CONVERSATIONS in the room also where one of them was
+   * in the voice (at most 50 ids).
+   *
+   * @generated from field: repeated string people = 6;
+   */
+  people: string[];
+
+  /**
+   * Hits, 1..50; 0 = 12.
+   *
+   * @generated from field: uint32 limit = 7;
+   */
+  limit: number;
+
+  /**
+   * How to match (step 3); UNSPECIFIED: both branches merged when the search by meaning is there.
+   *
+   * @generated from field: calaba.v1.ConversationSearchMode mode = 8;
+   */
+  mode: ConversationSearchMode;
+};
+
+/**
+ * Describes the message calaba.v1.SearchConversationsRequest.
+ * Use `create(SearchConversationsRequestSchema)` to create a new message.
+ */
+export const SearchConversationsRequestSchema: GenMessage<SearchConversationsRequest> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_conversation, 5);
+
+/**
+ * One chunk found: its conversation as the caller sees it (the same as GET
+ * /api/conversations/{id}: a partial participant gets the bounds of what they heard, no status,
+ * no summary) and its remarks, in order.
+ *
+ * @generated from message calaba.v1.ConversationSearchHit
+ */
+export type ConversationSearchHit = Message<"calaba.v1.ConversationSearchHit"> & {
+  /**
+   * @generated from field: calaba.v1.Conversation conversation = 1;
+   */
+  conversation?: Conversation | undefined;
+
+  /**
+   * @generated from field: repeated calaba.v1.ConversationRemark remarks = 2;
+   */
+  remarks: ConversationRemark[];
+
+  /**
+   * By words only (semantic = false): the full-text rank of the chunk alone (no corpus statistics:
+   * it says nothing of other chunks). Otherwise the merged rank — the sum of 1/(60 + its place) in
+   * each branch among the chunks this caller may find — never the vector index's similarity.
+   *
+   * @generated from field: double score = 3;
+   */
+  score: number;
+};
+
+/**
+ * Describes the message calaba.v1.ConversationSearchHit.
+ * Use `create(ConversationSearchHitSchema)` to create a new message.
+ */
+export const ConversationSearchHitSchema: GenMessage<ConversationSearchHit> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_conversation, 6);
+
+/**
+ * @generated from message calaba.v1.SearchConversationsResponse
+ */
+export type SearchConversationsResponse = Message<"calaba.v1.SearchConversationsResponse"> & {
+  /**
+   * @generated from field: repeated calaba.v1.ConversationSearchHit hits = 1;
+   */
+  hits: ConversationSearchHit[];
+
+  /**
+   * The search by meaning took part (step 3); false: by words only (asked so, not configured, or
+   * unavailable right now).
+   *
+   * @generated from field: bool semantic = 2;
+   */
+  semantic: boolean;
+
+  /**
+   * The search by meaning looked only at the caller's 2000 newest conversations of the rooms they
+   * read by presence (narrow the period to reach older ones); the search by words saw everything.
+   *
+   * @generated from field: bool truncated = 3;
+   */
+  truncated: boolean;
+};
+
+/**
+ * Describes the message calaba.v1.SearchConversationsResponse.
+ * Use `create(SearchConversationsResponseSchema)` to create a new message.
+ */
+export const SearchConversationsResponseSchema: GenMessage<SearchConversationsResponse> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_conversation, 7);
+
+/**
+ * POST /api/conversations/ask (ADR-0186 §5, step 2): an answer to a question over the
+ * conversations the caller may read whole — the chunks of POST /api/conversations/search (the same
+ * rule, nothing unheard), numbered remarks sent in one call to the workspace's model through
+ * GPTunneL only; every citation of the answer is one of those remarks (the server drops the
+ * others). A person in the app only: never a bot, an MCP connection or a bot on behalf (403). 404
+ * as search; 429 over the per-person rate. Nothing of the question or the answer is stored.
+ *
+ * @generated from message calaba.v1.AskConversationsRequest
+ */
+export type AskConversationsRequest = Message<"calaba.v1.AskConversationsRequest"> & {
+  /**
+   * At most 500 characters.
+   *
+   * @generated from field: string question = 1;
+   */
+  question: string;
+
+  /**
+   * The workspace whose archive and AI answer. Empty: the caller's only workspace where RAG is on
+   * (422 when there are several).
+   *
+   * @generated from field: string workspace_id = 2;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string room_id = 3;
+   */
+  roomId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp from = 4;
+   */
+  from?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp to = 5;
+   */
+  to?: Timestamp | undefined;
+
+  /**
+   * At most 50 user ids, as search.
+   *
+   * @generated from field: repeated string people = 6;
+   */
+  people: string[];
+
+  /**
+   * The IANA zone of the caller's clock: the dates and times of the remarks the model reads (empty
+   * or unknown: UTC).
+   *
+   * @generated from field: string time_zone = 7;
+   */
+  timeZone: string;
+};
+
+/**
+ * Describes the message calaba.v1.AskConversationsRequest.
+ * Use `create(AskConversationsRequestSchema)` to create a new message.
+ */
+export const AskConversationsRequestSchema: GenMessage<AskConversationsRequest> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_conversation, 8);
+
+/**
+ * A citation [n] of the answer: a remark the model was given.
+ *
+ * @generated from message calaba.v1.ConversationCitation
+ */
+export type ConversationCitation = Message<"calaba.v1.ConversationCitation"> & {
+  /**
+   * @generated from field: uint32 n = 1;
+   */
+  n: number;
+
+  /**
+   * @generated from field: string conversation_id = 2;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string remark_id = 3;
+   */
+  remarkId: string;
+
+  /**
+   * @generated from field: string room_id = 4;
+   */
+  roomId: string;
+
+  /**
+   * The remark's start.
+   *
+   * @generated from field: google.protobuf.Timestamp at = 5;
+   */
+  at?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message calaba.v1.ConversationCitation.
+ * Use `create(ConversationCitationSchema)` to create a new message.
+ */
+export const ConversationCitationSchema: GenMessage<ConversationCitation> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_conversation, 9);
+
+/**
+ * @generated from message calaba.v1.AskConversationsResponse
+ */
+export type AskConversationsResponse = Message<"calaba.v1.AskConversationsResponse"> & {
+  /**
+   * @generated from field: calaba.v1.AskConversationsResult result = 1;
+   */
+  result: AskConversationsResult;
+
+  /**
+   * OK only: the model's text with the marks [n] of its citations (marks of anything else removed).
+   *
+   * @generated from field: string answer = 2;
+   */
+  answer: string;
+
+  /**
+   * OK only: the citations of the answer, by n.
+   *
+   * @generated from field: repeated calaba.v1.ConversationCitation citations = 3;
+   */
+  citations: ConversationCitation[];
+
+  /**
+   * The chunks the context was made of (search's hits, best first): the sources.
+   *
+   * @generated from field: repeated calaba.v1.ConversationSearchHit hits = 4;
+   */
+  hits: ConversationSearchHit[];
+
+  /**
+   * The model asked (OK, NO_ANSWER after a call, FAILED).
+   *
+   * @generated from field: string model = 5;
+   */
+  model: string;
+};
+
+/**
+ * Describes the message calaba.v1.AskConversationsResponse.
+ * Use `create(AskConversationsResponseSchema)` to create a new message.
+ */
+export const AskConversationsResponseSchema: GenMessage<AskConversationsResponse> = /*@__PURE__*/
+  messageDesc(file_calaba_v1_conversation, 10);
+
+/**
  * Where a conversation is in its pipeline.
  *
  * @generated from enum calaba.v1.ConversationStatus
@@ -420,4 +713,92 @@ export enum RemarkStatus {
  */
 export const RemarkStatusSchema: GenEnum<RemarkStatus> = /*@__PURE__*/
   enumDesc(file_calaba_v1_conversation, 2);
+
+/**
+ * The branches of POST /api/conversations/search (ADR-0186 §4, step 3). By meaning needs the
+ * embeddings API and Qdrant (CRR_EMBED_URL, CRR_QDRANT_URL); without them, or when either fails,
+ * every mode searches by words and the response says semantic = false.
+ *
+ * @generated from enum calaba.v1.ConversationSearchMode
+ */
+export enum ConversationSearchMode {
+  /**
+   * By meaning and by words, merged by reciprocal rank.
+   *
+   * @generated from enum value: CONVERSATION_SEARCH_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * By words only (step 1).
+   *
+   * @generated from enum value: CONVERSATION_SEARCH_MODE_WORDS = 1;
+   */
+  WORDS = 1,
+
+  /**
+   * By meaning only.
+   *
+   * @generated from enum value: CONVERSATION_SEARCH_MODE_MEANING = 2;
+   */
+  MEANING = 2,
+}
+
+/**
+ * Describes the enum calaba.v1.ConversationSearchMode.
+ */
+export const ConversationSearchModeSchema: GenEnum<ConversationSearchMode> = /*@__PURE__*/
+  enumDesc(file_calaba_v1_conversation, 3);
+
+/**
+ * @generated from enum calaba.v1.AskConversationsResult
+ */
+export enum AskConversationsResult {
+  /**
+   * @generated from enum value: ASK_CONVERSATIONS_RESULT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * answer with at least one valid citation.
+   *
+   * @generated from enum value: ASK_CONVERSATIONS_RESULT_OK = 1;
+   */
+  OK = 1,
+
+  /**
+   * Nothing found (hits empty), or the model found no support in what it was given (hits are the
+   * sources it read).
+   *
+   * @generated from enum value: ASK_CONVERSATIONS_RESULT_NO_ANSWER = 2;
+   */
+  NO_ANSWER = 2,
+
+  /**
+   * The workspace's AI is not GPTunneL, not ready, or not in the plan: nothing was sent; hits only.
+   *
+   * @generated from enum value: ASK_CONVERSATIONS_RESULT_NO_AI = 3;
+   */
+  NO_AI = 3,
+
+  /**
+   * The workspace's daily cap of questions is reached: nothing was sent; hits only.
+   *
+   * @generated from enum value: ASK_CONVERSATIONS_RESULT_LIMITED = 4;
+   */
+  LIMITED = 4,
+
+  /**
+   * The model's call failed (timeout, provider error, balance); hits only.
+   *
+   * @generated from enum value: ASK_CONVERSATIONS_RESULT_FAILED = 5;
+   */
+  FAILED = 5,
+}
+
+/**
+ * Describes the enum calaba.v1.AskConversationsResult.
+ */
+export const AskConversationsResultSchema: GenEnum<AskConversationsResult> = /*@__PURE__*/
+  enumDesc(file_calaba_v1_conversation, 4);
 
