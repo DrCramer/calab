@@ -24,6 +24,10 @@ const (
 	// summaryAttempts: a failing LLM call is tried this many times, then the conversation is
 	// failed (its transcript stays).
 	summaryAttempts = 5
+	// maxEmptyDrop: a conversation recognized as silence is dropped only up to this much audio
+	// (all its phrases). A longer one is kept, audio and all: a recognizer that answers empty
+	// text for real speech must not delete conversations for good.
+	maxEmptyDrop = 60 * time.Second
 	// maxSummaryInput bounds the transcript sent to the LLM (runes): a 3 h conversation is
 	// cut to its beginning rather than refused by the model's context.
 	maxSummaryInput = 120_000
@@ -104,9 +108,19 @@ func (s *Service) assemble(ctx context.Context, c sqlc.CrrConversation) error {
 		return err
 	}
 	var lines []line
-	words := 0
+	words, keep := 0, false
+	var speech, total int64 // speech: without the phrases recognized as empty (silence the recorder took for speech)
 	for _, p := range phrases {
-		if p.AsrStatus != "done" || p.Text == nil || strings.TrimSpace(*p.Text) == "" {
+		total += int64(p.DurationMs)
+		empty := p.Text == nil || strings.TrimSpace(*p.Text) == ""
+		if p.AsrStatus != "done" || !empty {
+			speech += int64(p.DurationMs)
+		}
+		// The condition of CrrDropEmptyConversation, phrase by phrase: a conversation it would
+		// keep must be assembled here, or it stays in transcribing for good (a skipped phrase
+		// keeps the text of a suspect first answer).
+		keep = keep || (p.AsrStatus != "done" && p.AsrStatus != "skipped") || !empty
+		if p.AsrStatus != "done" || empty {
 			continue
 		}
 		name := unknownLabel
@@ -122,18 +136,58 @@ func (s *Service) assemble(ctx context.Context, c sqlc.CrrConversation) error {
 		words += len(strings.Fields(text))
 		lines = append(lines, line{at: p.StartedAt, name: name, text: text})
 	}
+	switch long := time.Duration(total)*time.Millisecond > maxEmptyDrop; {
+	case !keep && !long:
+		return s.dropEmpty(ctx, c)
+	case !keep:
+		// Too much audio to be silence the recorder took for speech: maybe the recognizer degraded.
+		metricConversations.WithLabelValues("empty_kept").Inc()
+		slog.WarnContext(ctx, "crr: conversation recognized as empty kept (long), check the recognizer", "conversation", c.ID,
+			"workspace", c.WorkspaceID, "room", c.RoomID, "audio_ms", total, "phrases", len(phrases))
+	}
 	status := "summarizing"
-	if s.Summarize == nil || time.Duration(c.SpeechMs)*time.Millisecond < minSummarySpeech || words < minSummaryWords {
+	if s.Summarize == nil || time.Duration(speech)*time.Millisecond < minSummarySpeech || words < minSummaryWords {
 		status = "done"
 		metricSummaries.WithLabelValues("short").Inc()
 	}
 	err = s.write(ctx, func(q *sqlc.Queries) error {
-		return q.CrrSetTranscript(ctx, sqlc.CrrSetTranscriptParams{TranscriptText: ptr(Transcript(lines, s.cfg.Zone)), Status: status, ID: c.ID})
+		return q.CrrSetTranscript(ctx, sqlc.CrrSetTranscriptParams{TranscriptText: ptr(Transcript(lines, s.cfg.Zone)), Status: status,
+			SpeechMs: speech, ID: c.ID})
 	})
 	if err == nil && status == "done" {
 		s.Notify(ctx, c.ID)
 	}
 	return err
+}
+
+// dropEmpty deletes a recognized conversation in which nobody said a word (ADR-0181, note of
+// 2026-12-09): silence the recorder took for speech must not show up in «Переговоры», in search
+// or for the agents. Like a person's deletion it is marked first (no read sees it from that
+// commit on) and then purged; who saw it open gets the deletion event. A phrase that failed
+// recognition keeps the conversation (its audio may well be speech).
+func (s *Service) dropEmpty(ctx context.Context, c sqlc.CrrConversation) error {
+	full, partial, herr := s.hearers(ctx, c.ID)
+	if herr != nil {
+		slog.WarnContext(ctx, "crr: conversation event audience", "conversation", c.ID, "err", herr)
+	}
+	var n int64
+	if err := s.db.Tx(ctx, func(q *sqlc.Queries) error {
+		if err := q.CrrLockRoom(ctx, c.RoomID); err != nil { // the intake's lock: no phrase attaches meanwhile
+			return err
+		}
+		var err error
+		n, err = q.CrrDropEmptyConversation(ctx, c.ID)
+		return err
+	}); err != nil || n == 0 { // n == 0: a late phrase came, the conversation goes through again
+		return err
+	}
+	metricConversations.WithLabelValues("empty").Inc()
+	// No journal entry (not a person's action): this line is the only trace of the deletion.
+	slog.InfoContext(ctx, "crr: empty conversation dropped", "conversation", c.ID, "workspace", c.WorkspaceID, "room", c.RoomID,
+		"started_at", c.StartedAt, "speech_ms", c.SpeechMs)
+	s.NotifyDeleted(ctx, c, append(full, partial...))
+	s.Purge(ctx, []uuid.UUID{c.ID})
+	return nil
 }
 
 // names labels the authors of a transcript: the nickname in the workspace, else the display

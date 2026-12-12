@@ -12,14 +12,17 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/sync/errgroup"
 
 	v1 "github.com/calaba/calaba/server/gen/calaba/v1"
 	"github.com/calaba/calaba/server/internal/auth"
+	"github.com/calaba/calaba/server/internal/conversations"
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/httpx"
 )
@@ -55,16 +58,33 @@ type Service struct {
 	// BeforeSection runs in a section's transaction before its queries; tests use it to make a
 	// section slow. nil in production.
 	BeforeSection func(ctx context.Context, tx pgx.Tx, t v1.SearchType) error
+	// RAG reports whether RAG over the archive runs in a workspace (CRR_RAG, CRR_WORKSPACES; ADR-0186);
+	// nil = nowhere: POST /api/conversations/search answers 404.
+	RAG func(ws uuid.UUID) bool
+	// Ask is the model of POST /api/conversations/ask (ADR-0186 §5; nil = NO_AI everywhere);
+	// AskLimit its per-person budget, AskDaily the per-workspace daily cap (nil = unlimited).
+	Ask      Asker
+	AskLimit Limiter
+	AskDaily Budget
+
+	// vec is the vector index of the archive's chunks (SetVectors).
+	vec atomic.Pointer[conversations.Index]
 }
+
+// SetVectors sets the vector index of the archive's chunks (ADR-0186 step 3); nil or without the
+// embeddings API: search by words only (semantic = false).
+func (s *Service) SetVectors(x *conversations.Index) { s.vec.Store(x) }
 
 // New creates the service.
 func New(d *db.DB) *Service {
 	return &Service{db: d, slots: make(chan struct{}, MaxSections), Timeout: DefaultTimeout, Now: time.Now}
 }
 
-// Routes registers GET /api/search; wrap applies auth + the permission resolver.
+// Routes registers GET /api/search, POST /api/conversations/search and /ask; wrap applies auth + the permission resolver.
 func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler) {
 	mux.Handle("GET /api/search", wrap(httpx.HandlerFunc(s.search)))
+	mux.Handle("POST /api/conversations/search", wrap(httpx.HandlerFunc(s.searchConversations))) // ADR-0186 step 1
+	mux.Handle("POST /api/conversations/ask", wrap(httpx.HandlerFunc(s.askConversations)))       // ADR-0186 step 2
 }
 
 type sectionFn func(ctx context.Context, tx pgx.Tx, req *request, sc *scope, sec *v1.SearchSection) error

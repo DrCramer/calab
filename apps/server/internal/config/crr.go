@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -33,6 +34,30 @@ func (c *Config) validateCRR() error {
 	if _, ok := c.CRRMeetingSpeechMode(); !ok {
 		return fmt.Errorf("CRR_MEETING_SPEECH must be off, shadow or on, got %q", c.CRRMeetingSpeech)
 	}
+	if _, ok := parseOff(c.CRRRAG); !ok {
+		return fmt.Errorf("CRR_RAG must be on/off (or true/false/1/0), got %q", c.CRRRAG)
+	}
+	if c.CRREmbedURL != "" && Origin(c.CRREmbedURL) == "" {
+		return fmt.Errorf("CRR_EMBED_URL must be an absolute http(s) URL, got %q", c.CRREmbedURL)
+	}
+	if c.CRREmbedURL != "" && strings.TrimSpace(c.CRREmbedModel) == "" {
+		return errors.New("CRR_EMBED_MODEL is required with CRR_EMBED_URL (it names the vectors' collection)")
+	}
+	if c.CRREmbedConcurrency < 0 || c.CRREmbedConcurrency > 64 { // 0 = 2
+		return errors.New("CRR_EMBED_CONCURRENCY must be 1..64")
+	}
+	if c.CRRQdrantURL != "" && Origin(c.CRRQdrantURL) == "" {
+		return fmt.Errorf("CRR_QDRANT_URL must be an absolute http(s) URL, got %q", c.CRRQdrantURL)
+	}
+	if n := c.CRRQdrantCollection; n != "" && !qdrantName.MatchString(n) {
+		return fmt.Errorf("CRR_QDRANT_COLLECTION must be 1..64 of a-z, 0-9, _ and -, got %q", n)
+	}
+	if c.CRRAskPerMinute < 0 || c.CRRAskPerMinute > 600 { // 0 = 5
+		return errors.New("CRR_ASK_PER_MINUTE must be 1..600")
+	}
+	if c.CRRAskDaily < 0 || c.CRRAskDaily > 1_000_000 { // 0 = 300
+		return errors.New("CRR_ASK_DAILY must be 1..1000000")
+	}
 	if _, ok := parseOff(c.CRRASR); !ok {
 		return fmt.Errorf("CRR_ASR must be on/off (or true/false/1/0), got %q", c.CRRASR)
 	}
@@ -56,6 +81,8 @@ func (c *Config) validateCRR() error {
 	return nil
 }
 
+var qdrantName = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+
 // Modes of CRR_MEETING_SPEECH.
 const (
 	MeetingSpeechOff    = "off"
@@ -78,6 +105,39 @@ func (c *Config) CRRMeetingSpeechMode() (mode string, ok bool) {
 		return MeetingSpeechOn, true
 	}
 	return MeetingSpeechOff, true
+}
+
+// CRRAskLimits are the limits of answers over the archive (ADR-0186 §5): questions a minute per
+// person and a day per workspace (0 = the defaults, 5 and 300).
+func (c *Config) CRRAskLimits() (perMinute, daily int) {
+	perMinute, daily = c.CRRAskPerMinute, c.CRRAskDaily
+	if perMinute <= 0 {
+		perMinute = 5
+	}
+	if daily <= 0 {
+		daily = 300
+	}
+	return perMinute, daily
+}
+
+// CRRAskModelName is the model of answers on GPTunneL: CRR_ASK_MODEL, else CRR_SUMMARY_MODEL
+// (empty: the workspace's model).
+func (c *Config) CRRAskModelName() string {
+	if m := strings.TrimSpace(c.CRRAskModel); m != "" {
+		return m
+	}
+	return c.CRRSummaryModel
+}
+
+// CRRRAGWorkspaces are the workspaces RAG over the archive runs in (ADR-0186 §8): those of
+// CRR_WORKSPACES when CRR_RAG is on; none when it is off or the list is empty (until the decision
+// about clients, stage 5 of ADR-0181, an empty list does not mean «every workspace» here).
+func (c *Config) CRRRAGWorkspaces() []uuid.UUID {
+	if on, _ := parseOff(c.CRRRAG); !on {
+		return nil
+	}
+	_, ws := c.CRR()
+	return ws
 }
 
 // CRRASROn reports CRR_ASR (default on).

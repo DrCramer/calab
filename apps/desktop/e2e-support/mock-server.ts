@@ -62,7 +62,11 @@ import {
   CreateBoardMilestoneRequestSchema,
   ConvertTaskToProjectResponseSchema,
   CreateBoardProjectRequestSchema,
+  AddBoardProjectDocumentRequestSchema,
+  BoardProjectDocumentsResponseSchema,
+  ListBoardProjectDocumentsResponseSchema,
   ListBoardProjectsResponseSchema,
+  SetBoardProjectDocumentsOrderRequestSchema,
   UpdateBoardProjectRequestSchema,
   CreateBoardRequestSchema,
   CreateBoardStatusRequestSchema,
@@ -178,6 +182,7 @@ import {
   WikiPermissionEntrySchema,
   WikiPermissionsResponseSchema,
   WikiSettingsSchema,
+  WikiPageInfoResponseSchema,
   WikiVersionsResponseSchema,
 } from '@calaba/protocol';
 import {
@@ -532,8 +537,13 @@ import {
   SearchType,
   ListConversationsResponseSchema,
   GetConversationResponseSchema,
+  AskConversationsRequestSchema,
+  AskConversationsResponseSchema,
+  AskConversationsResult,
   ConversationAccess,
   ConversationSchema,
+  ConversationRemarkSchema,
+  ConversationCitationSchema,
   VoiceInfoSchema,
   UserSchema,
   UserSettingsSchema,
@@ -988,6 +998,12 @@ export interface MockServer {
    */
   seedConversations(nowMs: number): void;
   /**
+   * ADR-0186: RAG runs in «Команда Calab» (rag_available, at the next READY) and POST
+   * /api/conversations/ask answers `result` over the fixture archive (OK: three citations of the
+   * planning; others: the sources only).
+   */
+  seedAsk(result?: AskConversationsResult): void;
+  /**
    * ADR-0044: a temporary voice room as POST …/rooms/temp by `createdBy` (default Анна) → ROOM_CREATE,
    * with its link (members-only unless `guests`); `expiresAtMs` absolute (a visual test's clock).
    */
@@ -1175,6 +1191,7 @@ export async function startMockServer(opts: MockServerOptions = {}): Promise<Moc
     setBirthdayHidden: (u, hidden) => impl.setBirthdayHidden(u, hidden),
     setClock: (ms) => impl.setClock(ms),
     seedConversations: (ms) => impl.seedConversations(ms),
+    seedAsk: (r) => impl.seedAsk(r),
     addTempRoom: (a) => impl.addTempRoom(a),
     expireTempRooms: (ms) => impl.expireTempRooms(ms),
     seedBots: () => impl.seedBots(),
@@ -2138,6 +2155,7 @@ class MockImpl {
       badges: this.badgesOf(wsId),
       departments: this.departmentsOf(wsId),
       crrAvailable: this.crrWorkspaces.has(wsId) && m?.role !== WorkspaceRole.GUEST,
+      ragAvailable: this.ragWorkspaces.has(wsId) && this.crrWorkspaces.has(wsId) && m?.role !== WorkspaceRole.GUEST,
       backgrounds: this.backgroundsOf(wsId),
       sounds: this.soundsOf(wsId),
       activeEvents: m ? this.activeEvents(wsId, userId) : [],
@@ -7913,6 +7931,14 @@ class MockImpl {
   private conversations: MockConversation[] = [];
   private crrWorkspaces = new Set<string>();
 
+  private ragWorkspaces = new Set<string>();
+  private askResult = AskConversationsResult.OK;
+
+  seedAsk(result = AskConversationsResult.OK): void {
+    this.ragWorkspaces.add(IDS.workspaces.main);
+    this.askResult = result;
+  }
+
   seedConversations(nowMs: number): void {
     this.crrWorkspaces.add(IDS.workspaces.main);
     this.conversations = conversationFixtures(IDS.workspaces.main, IDS.rooms.meeting, nowMs, { anna: IDS.users.anna, boris: IDS.users.boris, vera: IDS.users.vera });
@@ -7977,6 +8003,45 @@ class MockImpl {
       const f = this.state.files.get(IDS.files.voice);
       if (!f) throw notFound('remark not found');
       send(c.res, 200, f.bytes, 'audio/ogg', { 'Cache-Control': 'private, max-age=3600' });
+    });
+    // ADR-0186 step 2: the answer over the fixture — the planning's remarks cited, the part heard as a source.
+    this.route('POST', '/api/conversations/ask', (c) => {
+      this.uid(c);
+      const b = parseBody(c, AskConversationsRequestSchema);
+      if (!this.ragWorkspaces.has(b.workspaceId)) throw notFound('workspace not found');
+      const remarkOut = (r: MockConversation['remarks'][number]): MessageInitShape<typeof ConversationRemarkSchema> => ({
+        id: r.id,
+        userId: r.userId,
+        name: r.name,
+        startedAt: timestampFromMs(r.atMs),
+        durationMs: r.durationMs,
+        text: r.text,
+        status: r.status,
+        hasAudio: r.hasAudio,
+      });
+      const plan = this.conversations.find((x) => x.id === 'cv-1');
+      const part = this.conversations.find((x) => x.id === 'cv-3');
+      const hits = [
+        ...(plan ? [{ conversation: this.conversationOut(plan), remarks: plan.remarks.slice(2, 5).map(remarkOut), score: 0.4 }] : []),
+        ...(part ? [{ conversation: this.conversationOut(part), remarks: part.remarks.slice(0, 1).map(remarkOut), score: 0.2 }] : []),
+      ];
+      const ok = this.askResult === AskConversationsResult.OK && plan;
+      const cite = (n: number, i: number): MessageInitShape<typeof ConversationCitationSchema> => {
+        const r = plan?.remarks[i];
+        return { n, conversationId: 'cv-1', remarkId: r?.id ?? '', roomId: plan?.roomId ?? '', ...(r ? { at: timestampFromMs(r.atMs) } : {}) };
+      };
+      sendMsg(c.res, 200, AskConversationsResponseSchema, {
+        result: this.askResult,
+        hits,
+        ...(ok
+          ? {
+              answer:
+                'Релиз 4.34 решили выпустить в пятницу, если миграция пройдёт на стенде [1]. Борис прогонит миграцию на копии базы до четверга [2], Вера обновит скриншоты в сторе к пятнице [3].',
+              citations: [cite(1, 3), cite(2, 4), cite(3, 2)],
+              model: 'mock-model',
+            }
+          : {}),
+      });
     });
     this.route('DELETE', '/api/conversations/:id', (c) => {
       this.uid(c);
@@ -9501,6 +9566,22 @@ class MockImpl {
       sendMsg(c.res, 200, BoardResponseSchema, { board: b().updateProject(c.params[0] ?? '', me, c.params[1] ?? '', r) });
     });
     this.boardRoute('DELETE', '/api/boards/:id/projects/:pid', (c, me) => sendMsg(c.res, 200, BoardResponseSchema, { board: b().deleteProject(c.params[0] ?? '', me, c.params[1] ?? '') }));
+    // project documents (CBF-293): the wiki pages attached to a project
+    this.boardRoute('GET', '/api/boards/:id/projects/:pid/documents', (c, me) =>
+      sendMsg(c.res, 200, ListBoardProjectDocumentsResponseSchema, { documents: b().listProjectDocuments(c.params[0] ?? '', c.params[1] ?? '', me) }),
+    );
+    this.boardRoute('POST', '/api/boards/:id/projects/:pid/documents', (c, me) => {
+      const r = parseBody(c, AddBoardProjectDocumentRequestSchema);
+      sendMsg(c.res, 201, BoardProjectDocumentsResponseSchema, { documents: b().addProjectDocument(c.params[0] ?? '', c.params[1] ?? '', me, r.wikiPageId) });
+    });
+    this.boardRoute('PUT', '/api/boards/:id/projects/:pid/documents/order', (c, me) => {
+      const r = parseBody(c, SetBoardProjectDocumentsOrderRequestSchema);
+      sendMsg(c.res, 200, BoardProjectDocumentsResponseSchema, { documents: b().setProjectDocumentsOrder(c.params[0] ?? '', c.params[1] ?? '', me, r.wikiPageIds) });
+    });
+    this.boardRoute('DELETE', '/api/boards/:id/projects/:pid/documents/:page', (c, me) => {
+      b().removeProjectDocument(c.params[0] ?? '', c.params[1] ?? '', me, c.params[2] ?? '');
+      noContent(c.res);
+    });
     this.boardRoute('POST', '/api/tasks/:id/convert-to-project', (c, me) => sendMsg(c.res, 201, ConvertTaskToProjectResponseSchema, b().convertToProject(c.params[0] ?? '', me)));
     // views
     this.boardRoute('GET', '/api/boards/:id/views', (c, me) => sendMsg(c.res, 200, ListBoardViewsResponseSchema, { views: b().getBoard(c.params[0] ?? '', me).views }));
@@ -10250,6 +10331,13 @@ class MockImpl {
     });
     this.wikiRoute('POST', '/api/workspaces/:id/wiki/trash/empty', (c, me) => sendMsg(c.res, 200, EmptyWikiTrashResponseSchema, { deleted: w().emptyTrash(p0(c), me) }));
     this.wikiRoute('GET', '/api/workspaces/:id/wiki/settings', (c, me) => sendMsg(c.res, 200, WikiSettingsSchema, { trashDays: w().settings(p0(c), me) }));
+    // The batch resolve of a document chip in a task description (mock-wiki.ts pageInfo).
+    this.wikiRoute('GET', '/api/workspaces/:id/wiki/page-info', (c, me) => {
+      const raw = q(c, 'ids');
+      const ids = raw.split(',').map((x) => x.trim()).filter(Boolean);
+      if (!ids.length || ids.some((x) => !/^[0-9a-f-]{36}$/i.test(x)) || ids.length > 200) throw invalid('ids', 'invalid page ids');
+      sendMsg(c.res, 200, WikiPageInfoResponseSchema, { pages: w().pageInfo(p0(c), me, ids) });
+    });
     this.wikiRoute('PUT', '/api/workspaces/:id/wiki/settings', (c, me) => {
       const b = parseBody(c, WikiSettingsSchema);
       w().setSettings(p0(c), me, b.trashDays);
@@ -10532,6 +10620,7 @@ class MockImpl {
       ownerOf: (w) => this.state.workspaces.get(w)?.ownerId ?? '',
       fanout: (pick) => this.fanout(pick),
       tick: () => tick(this.state),
+      wikiPage: (ws, id) => this.wiki.liveBits(ws, id),
     });
   }
 

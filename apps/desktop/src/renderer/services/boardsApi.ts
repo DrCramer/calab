@@ -1,6 +1,10 @@
 import { toJson, type MessageInitShape } from '@bufbuild/protobuf';
 import {
+  AddBoardProjectDocumentRequestSchema,
   BoardCategoryResponseSchema,
+  BoardProjectDocumentsResponseSchema,
+  ListBoardProjectDocumentsResponseSchema,
+  SetBoardProjectDocumentsOrderRequestSchema,
   BoardWebhookPingResponseSchema,
   BoardWebhookResponseSchema,
   ConvertChecklistItemResponseSchema,
@@ -23,6 +27,9 @@ import {
   BoardFavoriteFolderResponseSchema,
   CreateBoardFavoriteFolderRequestSchema,
   UpdateBoardFavoriteFolderRequestSchema,
+  BoardProjectFolderResponseSchema,
+  CreateBoardProjectFolderRequestSchema,
+  UpdateBoardProjectFolderRequestSchema,
   SetBoardOrderResponseSchema,
   SetBoardWebhookRequestSchema,
   TaskChecklistResponseSchema,
@@ -129,9 +136,17 @@ export const boardsApi = {
   hidden: (boardId: string, on: boolean) => callEmpty(on ? 'PUT' : 'DELETE', `/api/boards/${boardId}/hidden`),
   /** My own pin of a board project (ADR-0184): PUT pins, DELETE unpins; idempotent, 204. */
   projectFavorite: (boardId: string, projectId: string, on: boolean) => callEmpty(on ? 'PUT' : 'DELETE', `/api/boards/${boardId}/projects/${projectId}/favorite`),
-  /** My whole order of the pinned projects of a workspace (ADR-0184); 204. */
-  projectFavoriteOrder: (workspaceId: string, projectIds: readonly string[]) =>
-    callEmpty('PUT', `/api/workspaces/${workspaceId}/boards/project-favorites`, body(SetBoardProjectFavoritesRequestSchema, { projectIds: [...projectIds] })),
+  /** My whole «Проекты» group of a workspace (ADR-0184 + addendum): root items in order, each a project or a folder with its projects; 204. */
+  projectFavoriteLayout: (workspaceId: string, items: Array<{ projectId: string } | { folderId: string; projectIds: string[] }>) =>
+    callEmpty('PUT', `/api/workspaces/${workspaceId}/boards/project-favorites`, body(SetBoardProjectFavoritesRequestSchema, { items })),
+  /** My folders of the «Проекты» group (ADR-0184 addendum): `projectId` — pin that project into the new folder. */
+  projectFolders: {
+    create: (workspaceId: string, name: string, projectId = '') =>
+      call('POST', `/api/workspaces/${workspaceId}/boards/project-folders`, BoardProjectFolderResponseSchema, body(CreateBoardProjectFolderRequestSchema, { name, projectId })),
+    rename: (workspaceId: string, folderId: string, name: string) =>
+      call('PATCH', `/api/workspaces/${workspaceId}/boards/project-folders/${folderId}`, BoardProjectFolderResponseSchema, body(UpdateBoardProjectFolderRequestSchema, { name })),
+    remove: (workspaceId: string, folderId: string) => callEmpty('DELETE', `/api/workspaces/${workspaceId}/boards/project-folders/${folderId}`),
+  },
   /** `categoryId` set: into that category ('' = none) at `position` there (ADR-0058 §1). */
   move: (boardId: string, position: number, categoryId?: string) =>
     call('PUT', `/api/boards/${boardId}/position`, BoardResponseSchema, body(SetBoardPositionRequestSchema, { position, ...(categoryId !== undefined ? { categoryId } : {}) })),
@@ -198,6 +213,23 @@ export const boardsApi = {
       call('PATCH', `/api/boards/${boardId}/projects/${projectId}`, BoardResponseSchema, body(UpdateBoardProjectRequestSchema, init)),
     /** Its tasks stay without a project. */
     remove: (boardId: string, projectId: string) => call('DELETE', `/api/boards/${boardId}/projects/${projectId}`, BoardResponseSchema),
+    /**
+     * The project's documents (CBF-293): wiki pages attached to the project, by position. Reading:
+     * whoever sees the board; every write needs EDIT_TASKS plus WIKI_VIEW on the named page. Each
+     * answer after a change carries the project's whole list, the caller's rows only.
+     */
+    documents: {
+      list: (boardId: string, projectId: string, signal?: AbortSignal) =>
+        call('GET', `/api/boards/${boardId}/projects/${projectId}/documents`, ListBoardProjectDocumentsResponseSchema, undefined, signal),
+      /** A live page of the board's workspace; a page attached already is a no-op 200. 409 BOARD_PROJECT_DOCUMENT_LIMIT. */
+      add: (boardId: string, projectId: string, init: MessageInitShape<typeof AddBoardProjectDocumentRequestSchema>) =>
+        call('POST', `/api/boards/${boardId}/projects/${projectId}/documents`, BoardProjectDocumentsResponseSchema, body(AddBoardProjectDocumentRequestSchema, init)),
+      /** The listed pages stand in this order, the unmentioned ones follow in their previous order; 204 body → the new list. */
+      order: (boardId: string, projectId: string, init: MessageInitShape<typeof SetBoardProjectDocumentsOrderRequestSchema>) =>
+        call('PUT', `/api/boards/${boardId}/projects/${projectId}/documents/order`, BoardProjectDocumentsResponseSchema, body(SetBoardProjectDocumentsOrderRequestSchema, init)),
+      /** Detaches the page (204); the page itself is untouched; unknown → 404. */
+      remove: (boardId: string, projectId: string, pageId: string) => callEmpty('DELETE', `/api/boards/${boardId}/projects/${projectId}/documents/${pageId}`),
+    },
   },
   /** Saved task searches of the caller in a workspace (ADR-0139): the left panel's named filters. */
   savedSearches: {

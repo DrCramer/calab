@@ -22,9 +22,12 @@
       "Target": "main",
       "Actor": "octocat",
       "Users": null,
-      "Once": null,
+      "Once": [
+        "opened"
+      ],
       "Forget": null,
-      "SHAs": null
+      "SHAs": null,
+      "Diff": null
     }
   },
   "Links": [
@@ -43,9 +46,12 @@
       "Target": "main",
       "Actor": "octocat",
       "Users": null,
-      "Once": null,
+      "Once": [
+        "opened"
+      ],
       "Forget": null,
-      "SHAs": null
+      "SHAs": null,
+      "Diff": null
     },
     {
       "Number": 13,
@@ -62,9 +68,12 @@
       "Target": "main",
       "Actor": "octocat",
       "Users": null,
-      "Once": null,
+      "Once": [
+        "opened"
+      ],
       "Forget": null,
-      "SHAs": null
+      "SHAs": null,
+      "Diff": null
     }
   ]
 }

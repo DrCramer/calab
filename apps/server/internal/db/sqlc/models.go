@@ -541,11 +541,29 @@ type BoardProject struct {
 	UpdatedAt   time.Time
 }
 
+type BoardProjectDocument struct {
+	BoardID    uuid.UUID
+	ProjectID  uuid.UUID
+	WikiPageID uuid.UUID
+	Position   int32
+	CreatedAt  time.Time
+}
+
 type BoardProjectFavorite struct {
 	UserID    uuid.UUID
 	ProjectID uuid.UUID
 	Position  int32
 	CreatedAt time.Time
+	FolderID  *uuid.UUID
+}
+
+type BoardProjectFolder struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+	Name        string
+	Position    int32
+	CreatedAt   time.Time
 }
 
 type BoardRelease struct {
@@ -892,6 +910,26 @@ type CrrAgent struct {
 	NoAudio  bool
 }
 
+type CrrChunk struct {
+	ID             uuid.UUID
+	ConversationID uuid.UUID
+	WorkspaceID    uuid.UUID
+	RoomID         uuid.UUID
+	FirstPhraseID  uuid.UUID
+	LastPhraseID   uuid.UUID
+	StartedAt      time.Time
+	LastStartedAt  time.Time
+	EndedAt        time.Time
+	Remarks        int32
+	Chars          int32
+	TextHash       []byte
+	Tsv            interface{}
+	EmbedStatus    string
+	EmbedModel     *string
+	EmbedAttempts  int32
+	EmbedNextAt    *time.Time
+}
+
 type CrrConversation struct {
 	ID             uuid.UUID
 	WorkspaceID    uuid.UUID
@@ -912,6 +950,7 @@ type CrrConversation struct {
 	CreatedAt      time.Time
 	Attempts       int16
 	NextAt         *time.Time
+	ChunkedAt      *time.Time
 }
 
 type CrrPhrase struct {
@@ -953,6 +992,13 @@ type CrrRoomLease struct {
 	UpdatedAt  time.Time
 	Audio      bool
 	AudioFrom  int64
+}
+
+type CrrVectorDelete struct {
+	ID          int64
+	ChunkID     *uuid.UUID
+	WorkspaceID uuid.UUID
+	At          time.Time
 }
 
 type Department struct {
@@ -2185,21 +2231,24 @@ type TaskDueNotice struct {
 }
 
 type TaskGitLink struct {
-	ID        uuid.UUID
-	TaskID    uuid.UUID
-	Kind      string
-	Provider  string
-	Repo      string
-	Ref       string
-	Title     string
-	Url       string
-	State     string
-	Author    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	Draft     bool
-	Seen      []string
-	MergeShas []string
+	ID           uuid.UUID
+	TaskID       uuid.UUID
+	Kind         string
+	Provider     string
+	Repo         string
+	Ref          string
+	Title        string
+	Url          string
+	State        string
+	Author       string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	Draft        bool
+	Seen         []string
+	MergeShas    []string
+	ChangedFiles *int32
+	Additions    *int32
+	Deletions    *int32
 }
 
 type TaskLabel struct {
@@ -2249,6 +2298,7 @@ type TaskRelease struct {
 	Environment string
 	ReleaseID   uuid.UUID
 	CreatedAt   time.Time
+	Shas        []string
 }
 
 type TaskSearch struct {

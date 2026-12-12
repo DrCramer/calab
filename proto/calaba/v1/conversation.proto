@@ -129,3 +129,122 @@ message RoomConversation {
   // opening, closing or summary, which would tell them when it went on without them (ADR-0181 §6.4).
   repeated string partial_audience = 5;
 }
+
+// POST /api/conversations/search (ADR-0186, step 1: by words): chunks of conversations — remarks
+// heard by the same people — that match the question, best first, only among those the caller
+// may read whole (VIEW_CONVERSATIONS in the room, or they heard every remark of the chunk): the
+// visibility rule is in the same query as the match, before the ranking. A person; an agent of a
+// person (MCP connection, a bot on behalf) only with the `conversations` grant (403
+// CONVERSATIONS_NOT_GRANTED); never a bot as itself. 404 when RAG is off in the workspace
+// (CRR_RAG, CRR_WORKSPACES) or, without workspace_id, in every workspace of the caller.
+message SearchConversationsRequest {
+  // The question in plain words (at most 500 characters); any of its words matches.
+  string query = 1;
+  // Empty: every workspace of the caller where RAG is on.
+  string workspace_id = 2;
+  // Only this room's conversations.
+  string room_id = 3;
+  // Bound the start of a chunk (its first remark).
+  google.protobuf.Timestamp from = 4;
+  google.protobuf.Timestamp to = 5;
+  // Chunks where one of them spoke; with VIEW_CONVERSATIONS in the room also where one of them was
+  // in the voice (at most 50 ids).
+  repeated string people = 6;
+  // Hits, 1..50; 0 = 12.
+  uint32 limit = 7;
+  // How to match (step 3); UNSPECIFIED: both branches merged when the search by meaning is there.
+  ConversationSearchMode mode = 8;
+}
+
+// The branches of POST /api/conversations/search (ADR-0186 §4, step 3). By meaning needs the
+// embeddings API and Qdrant (CRR_EMBED_URL, CRR_QDRANT_URL); without them, or when either fails,
+// every mode searches by words and the response says semantic = false.
+enum ConversationSearchMode {
+  // By meaning and by words, merged by reciprocal rank.
+  CONVERSATION_SEARCH_MODE_UNSPECIFIED = 0;
+  // By words only (step 1).
+  CONVERSATION_SEARCH_MODE_WORDS = 1;
+  // By meaning only.
+  CONVERSATION_SEARCH_MODE_MEANING = 2;
+}
+
+// One chunk found: its conversation as the caller sees it (the same as GET
+// /api/conversations/{id}: a partial participant gets the bounds of what they heard, no status,
+// no summary) and its remarks, in order.
+message ConversationSearchHit {
+  Conversation conversation = 1;
+  repeated ConversationRemark remarks = 2;
+  // By words only (semantic = false): the full-text rank of the chunk alone (no corpus statistics:
+  // it says nothing of other chunks). Otherwise the merged rank — the sum of 1/(60 + its place) in
+  // each branch among the chunks this caller may find — never the vector index's similarity.
+  double score = 3;
+}
+
+message SearchConversationsResponse {
+  repeated ConversationSearchHit hits = 1;
+  // The search by meaning took part (step 3); false: by words only (asked so, not configured, or
+  // unavailable right now).
+  bool semantic = 2;
+  // The search by meaning looked only at the caller's 2000 newest conversations of the rooms they
+  // read by presence (narrow the period to reach older ones); the search by words saw everything.
+  bool truncated = 3;
+}
+
+// POST /api/conversations/ask (ADR-0186 §5, step 2): an answer to a question over the
+// conversations the caller may read whole — the chunks of POST /api/conversations/search (the same
+// rule, nothing unheard), numbered remarks sent in one call to the workspace's model through
+// GPTunneL only; every citation of the answer is one of those remarks (the server drops the
+// others). A person in the app only: never a bot, an MCP connection or a bot on behalf (403). 404
+// as search; 429 over the per-person rate. Nothing of the question or the answer is stored.
+message AskConversationsRequest {
+  // At most 500 characters.
+  string question = 1;
+  // The workspace whose archive and AI answer. Empty: the caller's only workspace where RAG is on
+  // (422 when there are several).
+  string workspace_id = 2;
+  string room_id = 3;
+  google.protobuf.Timestamp from = 4;
+  google.protobuf.Timestamp to = 5;
+  // At most 50 user ids, as search.
+  repeated string people = 6;
+  // The IANA zone of the caller's clock: the dates and times of the remarks the model reads (empty
+  // or unknown: UTC).
+  string time_zone = 7;
+}
+
+enum AskConversationsResult {
+  ASK_CONVERSATIONS_RESULT_UNSPECIFIED = 0;
+  // answer with at least one valid citation.
+  ASK_CONVERSATIONS_RESULT_OK = 1;
+  // Nothing found (hits empty), or the model found no support in what it was given (hits are the
+  // sources it read).
+  ASK_CONVERSATIONS_RESULT_NO_ANSWER = 2;
+  // The workspace's AI is not GPTunneL, not ready, or not in the plan: nothing was sent; hits only.
+  ASK_CONVERSATIONS_RESULT_NO_AI = 3;
+  // The workspace's daily cap of questions is reached: nothing was sent; hits only.
+  ASK_CONVERSATIONS_RESULT_LIMITED = 4;
+  // The model's call failed (timeout, provider error, balance); hits only.
+  ASK_CONVERSATIONS_RESULT_FAILED = 5;
+}
+
+// A citation [n] of the answer: a remark the model was given.
+message ConversationCitation {
+  uint32 n = 1;
+  string conversation_id = 2;
+  string remark_id = 3;
+  string room_id = 4;
+  // The remark's start.
+  google.protobuf.Timestamp at = 5;
+}
+
+message AskConversationsResponse {
+  AskConversationsResult result = 1;
+  // OK only: the model's text with the marks [n] of its citations (marks of anything else removed).
+  string answer = 2;
+  // OK only: the citations of the answer, by n.
+  repeated ConversationCitation citations = 3;
+  // The chunks the context was made of (search's hits, best first): the sources.
+  repeated ConversationSearchHit hits = 4;
+  // The model asked (OK, NO_ANSWER after a call, FAILED).
+  string model = 5;
+}

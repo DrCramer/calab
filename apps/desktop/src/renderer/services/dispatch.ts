@@ -28,7 +28,7 @@ import { myUserId, useSession } from '../stores/session';
 import { activeRoomId, followVoiceChat, useUi } from '../stores/ui';
 import { streamCoversChat, useVoice } from '../stores/voice';
 import { useStreamFullscreen } from '../features/voice/fullscreen';
-import { rolesOf, useWorkspaces } from '../stores/workspaces';
+import { isGuest, rolesOf, useWorkspaces } from '../stores/workspaces';
 import { resyncLoadedRooms, resyncPins, retryFailedLoads } from './chat';
 import { resyncGateway } from './gateway';
 import { queryClient } from '../lib/queryClient';
@@ -43,6 +43,7 @@ import { applyShelf, applyShelves, dropShelf } from './notes';
 import { useNotes } from '../stores/notes';
 import { loadMentions } from './mentions';
 import { mentionsMe, onIncomingMessage } from './notify';
+import { mentionRolesOfMe } from '../lib/mentions';
 import { achievementForMe } from '../lib/achievements';
 import { invalidateCatalog, invalidateMemberAchievements } from '../lib/achievementCatalog';
 import { applyUserSettings } from './profile';
@@ -372,6 +373,7 @@ export function applyDispatch(ev: DispatchEvent): void {
     case 'boardFavoriteUpdate': // CBF-242: my star, from another device
     case 'boardHiddenUpdate': // ADR-0180: a board I hid, from another device
     case 'boardPlacementUpdate': // ADR-0180: where I put boards, from another device
+    case 'boardProjectDocumentsUpdate': // CBF-293: a project's documents changed (the whole list)
       applyBoardEvent(e);
       return;
     // Board automations and Git links (ADR-0060, events 92–94).
@@ -852,8 +854,10 @@ function previewUnknown(roomId: string): boolean {
 /** An edit can add or remove a mention of me: keep the inbox in step (badges stay as they are). */
 function onMessageEdited(m: Message, workspaceId: string): void {
   if (!workspaceId) return; // a DM: never in the mentions inbox
-  const author = rolesOf(useWorkspaces.getState().byId[workspaceId], m.authorId);
-  useInbox.getState().update(m, mentionsMe(m, myUserId(), mayMentionAll(author, m.authorId, useRooms.getState().byId[m.roomId])));
+  const ws = useWorkspaces.getState().byId[workspaceId];
+  const room = useRooms.getState().byId[m.roomId];
+  const authorAll = mayMentionAll(rolesOf(ws, m.authorId), m.authorId, room);
+  useInbox.getState().update(m, mentionsMe(m, myUserId(), authorAll, mentionRolesOfMe(rolesOf(ws, myUserId()), authorAll, room, isGuest(ws?.members[m.authorId]))));
 }
 
 /** Snapshot data beyond rooms/members: categories. */

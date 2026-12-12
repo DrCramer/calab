@@ -76,6 +76,20 @@ func TestFlows(t *testing.T) {
 			lab("update", false, `{"draft":{"previous":true,"current":false}}`, "root", EventPRReady),
 			lab("update", false, `{"draft":{"previous":true,"current":false}}`, "root", ""),
 		}},
+		{"gitlab update before open (created with an assignee): open still fires, once", []step{
+			lab("update", false, `{"assignees":{"previous":[],"current":[{"username":"root"}]}}`, "root", ""),
+			lab("open", false, `{}`, "root", EventPROpened),
+			lab("open", false, `{}`, "root", ""),
+		}},
+		{"gitlab draft update before open", []step{
+			lab("update", true, `{}`, "root", ""),
+			lab("open", true, `{}`, "root", EventPRDraftOpened),
+		}},
+		{"gitlab closed and reopened after open", []step{
+			lab("open", false, `{}`, "root", EventPROpened),
+			{GitLab, "Merge Request Hook", strings.Replace(labMRBody("close", false, `{}`, "root"), `"state":"opened"`, `"state":"closed"`, 1), EventPRClosed},
+			lab("reopen", false, `{}`, "root", EventPROpened),
+		}},
 		{"gitlab old work_in_progress flag", []step{
 			{GitLab, "Merge Request Hook", wip(labMRBody("open", false, `{}`, "root")), EventPRDraftOpened},
 			{GitLab, "Merge Request Hook", labMRBody("update", false, `{"work_in_progress":{"previous":true,"current":false}}`, "root"), EventPRReady},
@@ -122,6 +136,16 @@ func TestFlows(t *testing.T) {
 			review("submitted", "APPROVED", "Hubot", ""),
 			review("dismissed", "dismissed", "hubot", ""),
 			review("submitted", "approved", "hubot", EventPRApproved),
+		}},
+		{"github review requested before opened: opened still fires, once", []step{
+			hub("review_requested", false, `,"requested_reviewer":{"login":"hubot"}`, EventPRReviewRequested),
+			hub("opened", false, "", EventPROpened),
+			hub("opened", false, "", ""),
+		}},
+		{"github closed and reopened fires opened again", []step{
+			hub("opened", false, "", EventPROpened),
+			{GitHub, "pull_request", strings.Replace(hubPRBody("closed", false, ""), `"state":"open"`, `"state":"closed"`, 1), EventPRClosed},
+			hub("reopened", false, "", EventPROpened),
 		}},
 		{"github team review request", []step{
 			hub("review_requested", false, `,"requested_team":{"slug":"core"}`, EventPRReviewRequested),
@@ -176,6 +200,30 @@ func TestApplyBounds(t *testing.T) {
 	// Never nil: the column is NOT NULL.
 	if _, seen, _ := Apply(Prior{}, Link{Kind: KindBranch}); seen == nil {
 		t.Fatal("nil seen")
+	}
+}
+
+func TestApplyDiff(t *testing.T) {
+	// A new size alone rewrites the row (no event); a delivery without one (a review) or with the
+	// same one changes nothing.
+	p := Prior{Found: true, State: StateOpen, Title: "x", Seen: []string{}, Diff: &Diff{Files: 2, Additions: 10, Deletions: 1}}
+	l := Link{Kind: KindPR, Ref: "1", State: StateOpen, Title: "x", Diff: &Diff{Files: 3, Additions: 12, Deletions: 1}}
+	if ev, _, changed := Apply(p, l); ev != "" || !changed {
+		t.Fatalf("new size: %q %v", ev, changed)
+	}
+	// A redelivered «closed» with another size than the stored one: the row changes, no event.
+	c := Prior{Found: true, State: StateClosed, Title: "x", Seen: []string{}, Diff: &Diff{Files: 2, Additions: 10, Deletions: 1}}
+	lc := Link{Kind: KindPR, Ref: "1", State: StateClosed, Title: "x", Event: EventPRClosed, Diff: &Diff{Files: 3, Additions: 12, Deletions: 1}}
+	if ev, _, changed := Apply(c, lc); ev != "" || !changed {
+		t.Fatalf("redelivered closed with a new size: %q %v", ev, changed)
+	}
+	l.Diff = &Diff{Files: 2, Additions: 10, Deletions: 1}
+	if _, _, changed := Apply(p, l); changed {
+		t.Fatal("same size changed the row")
+	}
+	l.Diff = nil
+	if _, _, changed := Apply(p, l); changed {
+		t.Fatal("no size changed the row")
 	}
 }
 

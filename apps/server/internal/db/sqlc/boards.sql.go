@@ -61,15 +61,45 @@ func (q *Queries) AddBoardHidden(ctx context.Context, arg AddBoardHiddenParams) 
 	return result.RowsAffected(), nil
 }
 
+const addBoardProjectDocument = `-- name: AddBoardProjectDocument :execrows
+INSERT INTO board_project_documents (board_id, project_id, wiki_page_id, position)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (project_id, wiki_page_id) DO NOTHING
+`
+
+type AddBoardProjectDocumentParams struct {
+	BoardID    uuid.UUID
+	ProjectID  uuid.UUID
+	WikiPageID uuid.UUID
+	Position   int32
+}
+
+// Idempotent: attaching a page again is a no-op (execrows 0).
+func (q *Queries) AddBoardProjectDocument(ctx context.Context, arg AddBoardProjectDocumentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addBoardProjectDocument,
+		arg.BoardID,
+		arg.ProjectID,
+		arg.WikiPageID,
+		arg.Position,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addBoardProjectFavorite = `-- name: AddBoardProjectFavorite :one
 WITH ins AS (
     INSERT INTO board_project_favorites (user_id, project_id, position)
-    SELECT $1::uuid, $2::uuid, coalesce((
+    SELECT $1::uuid, $2::uuid, coalesce(greatest((
         SELECT max(f.position) FROM board_project_favorites f
         JOIN board_projects p ON p.id = f.project_id
         JOIN boards b ON b.id = p.board_id
         WHERE f.user_id = $1::uuid AND b.workspace_id = $3::uuid
-    ) + 1, 0)::integer
+    ), (
+        SELECT max(d.position) FROM board_project_folders d
+        WHERE d.user_id = $1::uuid AND d.workspace_id = $3::uuid
+    )) + 1, 0)::integer
     ON CONFLICT DO NOTHING
     RETURNING position
 )
@@ -85,8 +115,8 @@ type AddBoardProjectFavoriteParams struct {
 	WorkspaceID uuid.UUID
 }
 
-// Pins a project at the end of the user's pins of the workspace (ADR-0184); already pinned:
-// unchanged. Returns its place.
+// Pins a project at the end of the root of the user's pins of the workspace (ADR-0184): after
+// every root pin and every folder of theirs; already pinned: unchanged. Returns its place.
 func (q *Queries) AddBoardProjectFavorite(ctx context.Context, arg AddBoardProjectFavoriteParams) (int32, error) {
 	row := q.db.QueryRow(ctx, addBoardProjectFavorite, arg.UserID, arg.ProjectID, arg.WorkspaceID)
 	var position int32
@@ -539,6 +569,23 @@ func (q *Queries) CountLiveTasks(ctx context.Context, boardID uuid.UUID) (int32,
 	return column_1, err
 }
 
+const countProjectFolders = `-- name: CountProjectFolders :one
+SELECT count(*)::integer FROM board_project_folders
+WHERE user_id = $1 AND workspace_id = $2
+`
+
+type CountProjectFoldersParams struct {
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+}
+
+func (q *Queries) CountProjectFolders(ctx context.Context, arg CountProjectFoldersParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countProjectFolders, arg.UserID, arg.WorkspaceID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createBoard = `-- name: CreateBoard :one
 INSERT INTO boards (workspace_id, name, key, emoji, icon_file_id, description, is_private, restricted, position, created_by)
 VALUES ($1, $2, $3, $4, $5,
@@ -832,6 +879,38 @@ func (q *Queries) CreateFavoriteFolder(ctx context.Context, arg CreateFavoriteFo
 	return i, err
 }
 
+const createProjectFolder = `-- name: CreateProjectFolder :one
+INSERT INTO board_project_folders (user_id, workspace_id, name, position)
+VALUES ($1, $2, $3, $4)
+RETURNING id, user_id, workspace_id, name, position, created_at
+`
+
+type CreateProjectFolderParams struct {
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+	Name        string
+	Position    int32
+}
+
+func (q *Queries) CreateProjectFolder(ctx context.Context, arg CreateProjectFolderParams) (BoardProjectFolder, error) {
+	row := q.db.QueryRow(ctx, createProjectFolder,
+		arg.UserID,
+		arg.WorkspaceID,
+		arg.Name,
+		arg.Position,
+	)
+	var i BoardProjectFolder
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Position,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createTaskRoom = `-- name: CreateTaskRoom :one
 INSERT INTO rooms (workspace_id, type, name, position) VALUES ($1, 'task', $2, 0) RETURNING id
 `
@@ -989,6 +1068,23 @@ type DeleteFavoriteFolderParams struct {
 
 func (q *Queries) DeleteFavoriteFolder(ctx context.Context, arg DeleteFavoriteFolderParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteFavoriteFolder, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteProjectFolder = `-- name: DeleteProjectFolder :execrows
+DELETE FROM board_project_folders WHERE id = $1 AND user_id = $2
+`
+
+type DeleteProjectFolderParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteProjectFolder(ctx context.Context, arg DeleteProjectFolderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteProjectFolder, arg.ID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
@@ -1570,6 +1666,31 @@ func (q *Queries) GetFavoriteFolder(ctx context.Context, arg GetFavoriteFolderPa
 		&i.Name,
 		&i.Position,
 		&i.TopLevel,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getProjectFolder = `-- name: GetProjectFolder :one
+SELECT id, user_id, workspace_id, name, position, created_at FROM board_project_folders
+WHERE id = $1 AND user_id = $2 AND workspace_id = $3
+`
+
+type GetProjectFolderParams struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+}
+
+func (q *Queries) GetProjectFolder(ctx context.Context, arg GetProjectFolderParams) (BoardProjectFolder, error) {
+	row := q.db.QueryRow(ctx, getProjectFolder, arg.ID, arg.UserID, arg.WorkspaceID)
+	var i BoardProjectFolder
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Position,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -2432,6 +2553,92 @@ func (q *Queries) ListBoardPlacements(ctx context.Context, arg ListBoardPlacemen
 	return items, nil
 }
 
+const listBoardProjectDocumentIDs = `-- name: ListBoardProjectDocumentIDs :many
+SELECT wiki_page_id FROM board_project_documents
+WHERE board_id = $1 AND project_id = $2
+ORDER BY position, wiki_page_id
+`
+
+type ListBoardProjectDocumentIDsParams struct {
+	BoardID   uuid.UUID
+	ProjectID uuid.UUID
+}
+
+// Every row of a project (a trashed page's too): the count limit and the reorder.
+func (q *Queries) ListBoardProjectDocumentIDs(ctx context.Context, arg ListBoardProjectDocumentIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listBoardProjectDocumentIDs, arg.BoardID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var wiki_page_id uuid.UUID
+		if err := rows.Scan(&wiki_page_id); err != nil {
+			return nil, err
+		}
+		items = append(items, wiki_page_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBoardProjectDocuments = `-- name: ListBoardProjectDocuments :many
+
+SELECT d.project_id, d.wiki_page_id, d.position, wp.title, wp.icon, wp.updated_at
+FROM board_project_documents d
+JOIN wiki_page_heads wp ON wp.id = d.wiki_page_id
+WHERE d.board_id = $1 AND d.project_id = $2 AND wp.trashed_at IS NULL
+ORDER BY d.position, d.wiki_page_id
+`
+
+type ListBoardProjectDocumentsParams struct {
+	BoardID   uuid.UUID
+	ProjectID uuid.UUID
+}
+
+type ListBoardProjectDocumentsRow struct {
+	ProjectID  uuid.UUID
+	WikiPageID uuid.UUID
+	Position   int32
+	Title      string
+	Icon       *string
+	UpdatedAt  time.Time
+}
+
+// ---- project documents (CBF-293) ----
+// The documents of a project with the page's metadata (title, icon, updated_at: the client never
+// loads the pages themselves), live pages only: a page in the trash keeps its row but is not
+// listed until restored. Access (WIKI_VIEW) is filtered in internal/boards over the chains.
+func (q *Queries) ListBoardProjectDocuments(ctx context.Context, arg ListBoardProjectDocumentsParams) ([]ListBoardProjectDocumentsRow, error) {
+	rows, err := q.db.Query(ctx, listBoardProjectDocuments, arg.BoardID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBoardProjectDocumentsRow{}
+	for rows.Next() {
+		var i ListBoardProjectDocumentsRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.WikiPageID,
+			&i.Position,
+			&i.Title,
+			&i.Icon,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBoardProjects = `-- name: ListBoardProjects :many
 
 SELECT id, board_id, name, ''::text AS description, status, lead_id, start_on, target_on, position, created_by, created_at, updated_at
@@ -2744,6 +2951,45 @@ func (q *Queries) ListInvitedTasks(ctx context.Context, arg ListInvitedTasksPara
 	for rows.Next() {
 		var i ListInvitedTasksRow
 		if err := rows.Scan(&i.ID, &i.BoardID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectFolders = `-- name: ListProjectFolders :many
+SELECT id, user_id, workspace_id, name, position, created_at FROM board_project_folders
+WHERE user_id = $1 AND workspace_id = $2
+ORDER BY position, created_at, id
+`
+
+type ListProjectFoldersParams struct {
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+}
+
+// The user's folders of the «Проекты» group of a workspace (ADR-0184 addendum), in order.
+func (q *Queries) ListProjectFolders(ctx context.Context, arg ListProjectFoldersParams) ([]BoardProjectFolder, error) {
+	rows, err := q.db.Query(ctx, listProjectFolders, arg.UserID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BoardProjectFolder{}
+	for rows.Next() {
+		var i BoardProjectFolder
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Position,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3245,7 +3491,7 @@ func (q *Queries) ListTaskWatchers(ctx context.Context, taskIds []uuid.UUID) ([]
 }
 
 const listUserProjectFavorites = `-- name: ListUserProjectFavorites :many
-SELECT f.project_id, p.board_id, b.workspace_id, f.position FROM board_project_favorites f
+SELECT f.project_id, p.board_id, b.workspace_id, f.folder_id, f.position FROM board_project_favorites f
 JOIN board_projects p ON p.id = f.project_id
 JOIN boards b ON b.id = p.board_id AND b.archived_at IS NULL
 WHERE f.user_id = $1
@@ -3256,6 +3502,7 @@ type ListUserProjectFavoritesRow struct {
 	ProjectID   uuid.UUID
 	BoardID     uuid.UUID
 	WorkspaceID uuid.UUID
+	FolderID    *uuid.UUID
 	Position    int32
 }
 
@@ -3276,7 +3523,42 @@ func (q *Queries) ListUserProjectFavorites(ctx context.Context, userID uuid.UUID
 			&i.ProjectID,
 			&i.BoardID,
 			&i.WorkspaceID,
+			&i.FolderID,
 			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserProjectFolders = `-- name: ListUserProjectFolders :many
+SELECT id, user_id, workspace_id, name, position, created_at FROM board_project_folders
+WHERE user_id = $1
+ORDER BY workspace_id, position, created_at, id
+`
+
+// All the user's folders of the «Проекты» group, every workspace at once (the READY batch fill).
+func (q *Queries) ListUserProjectFolders(ctx context.Context, userID uuid.UUID) ([]BoardProjectFolder, error) {
+	rows, err := q.db.Query(ctx, listUserProjectFolders, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BoardProjectFolder{}
+	for rows.Next() {
+		var i BoardProjectFolder
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Position,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -3440,7 +3722,7 @@ func (q *Queries) ListWorkspacePlacements(ctx context.Context, arg ListWorkspace
 }
 
 const listWorkspaceProjectFavorites = `-- name: ListWorkspaceProjectFavorites :many
-SELECT f.project_id, p.board_id, f.position FROM board_project_favorites f
+SELECT f.project_id, p.board_id, f.folder_id, f.position FROM board_project_favorites f
 JOIN board_projects p ON p.id = f.project_id
 JOIN boards b ON b.id = p.board_id
 WHERE f.user_id = $1 AND b.workspace_id = $2 AND b.archived_at IS NULL
@@ -3455,6 +3737,7 @@ type ListWorkspaceProjectFavoritesParams struct {
 type ListWorkspaceProjectFavoritesRow struct {
 	ProjectID uuid.UUID
 	BoardID   uuid.UUID
+	FolderID  *uuid.UUID
 	Position  int32
 }
 
@@ -3470,7 +3753,12 @@ func (q *Queries) ListWorkspaceProjectFavorites(ctx context.Context, arg ListWor
 	items := []ListWorkspaceProjectFavoritesRow{}
 	for rows.Next() {
 		var i ListWorkspaceProjectFavoritesRow
-		if err := rows.Scan(&i.ProjectID, &i.BoardID, &i.Position); err != nil {
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.BoardID,
+			&i.FolderID,
+			&i.Position,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3833,20 +4121,27 @@ func (q *Queries) PutBoardPlacement(ctx context.Context, arg PutBoardPlacementPa
 }
 
 const putBoardProjectFavorite = `-- name: PutBoardProjectFavorite :exec
-INSERT INTO board_project_favorites (user_id, project_id, position)
-VALUES ($1, $2, $3)
-ON CONFLICT (user_id, project_id) DO UPDATE SET position = EXCLUDED.position
+INSERT INTO board_project_favorites (user_id, project_id, position, folder_id)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id, project_id) DO UPDATE SET position = EXCLUDED.position, folder_id = EXCLUDED.folder_id
 `
 
 type PutBoardProjectFavoriteParams struct {
 	UserID    uuid.UUID
 	ProjectID uuid.UUID
 	Position  int32
+	FolderID  *uuid.UUID
 }
 
-// One place of the user's pinned projects (ADR-0184); not pinned yet: pinned there.
+// One place of the user's pinned projects (ADR-0184): the folder (NULL = the group root) and the
+// place in it; not pinned yet: pinned there.
 func (q *Queries) PutBoardProjectFavorite(ctx context.Context, arg PutBoardProjectFavoriteParams) error {
-	_, err := q.db.Exec(ctx, putBoardProjectFavorite, arg.UserID, arg.ProjectID, arg.Position)
+	_, err := q.db.Exec(ctx, putBoardProjectFavorite,
+		arg.UserID,
+		arg.ProjectID,
+		arg.Position,
+		arg.FolderID,
+	)
 	return err
 }
 
@@ -3878,6 +4173,25 @@ type RemoveBoardHiddenParams struct {
 
 func (q *Queries) RemoveBoardHidden(ctx context.Context, arg RemoveBoardHiddenParams) (int64, error) {
 	result, err := q.db.Exec(ctx, removeBoardHidden, arg.UserID, arg.BoardID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const removeBoardProjectDocument = `-- name: RemoveBoardProjectDocument :execrows
+DELETE FROM board_project_documents
+WHERE board_id = $1 AND project_id = $2 AND wiki_page_id = $3
+`
+
+type RemoveBoardProjectDocumentParams struct {
+	BoardID    uuid.UUID
+	ProjectID  uuid.UUID
+	WikiPageID uuid.UUID
+}
+
+func (q *Queries) RemoveBoardProjectDocument(ctx context.Context, arg RemoveBoardProjectDocumentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeBoardProjectDocument, arg.BoardID, arg.ProjectID, arg.WikiPageID)
 	if err != nil {
 		return 0, err
 	}
@@ -3923,6 +4237,32 @@ func (q *Queries) RenameFavoriteFolder(ctx context.Context, arg RenameFavoriteFo
 		&i.Name,
 		&i.Position,
 		&i.TopLevel,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const renameProjectFolder = `-- name: RenameProjectFolder :one
+UPDATE board_project_folders SET name = $1
+WHERE id = $2 AND user_id = $3
+RETURNING id, user_id, workspace_id, name, position, created_at
+`
+
+type RenameProjectFolderParams struct {
+	Name   string
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) RenameProjectFolder(ctx context.Context, arg RenameProjectFolderParams) (BoardProjectFolder, error) {
+	row := q.db.QueryRow(ctx, renameProjectFolder, arg.Name, arg.ID, arg.UserID)
+	var i BoardProjectFolder
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Position,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -4199,6 +4539,28 @@ func (q *Queries) SetBoardPosition(ctx context.Context, arg SetBoardPositionPara
 	return err
 }
 
+const setBoardProjectDocumentPosition = `-- name: SetBoardProjectDocumentPosition :exec
+UPDATE board_project_documents SET position = $4
+WHERE board_id = $1 AND project_id = $2 AND wiki_page_id = $3
+`
+
+type SetBoardProjectDocumentPositionParams struct {
+	BoardID    uuid.UUID
+	ProjectID  uuid.UUID
+	WikiPageID uuid.UUID
+	Position   int32
+}
+
+func (q *Queries) SetBoardProjectDocumentPosition(ctx context.Context, arg SetBoardProjectDocumentPositionParams) error {
+	_, err := q.db.Exec(ctx, setBoardProjectDocumentPosition,
+		arg.BoardID,
+		arg.ProjectID,
+		arg.WikiPageID,
+		arg.Position,
+	)
+	return err
+}
+
 const setBoardProjectPosition = `-- name: SetBoardProjectPosition :exec
 UPDATE board_projects SET position = $2 WHERE id = $1
 `
@@ -4255,6 +4617,22 @@ type SetFavoriteFolderPositionParams struct {
 
 func (q *Queries) SetFavoriteFolderPosition(ctx context.Context, arg SetFavoriteFolderPositionParams) error {
 	_, err := q.db.Exec(ctx, setFavoriteFolderPosition, arg.Position, arg.ID, arg.UserID)
+	return err
+}
+
+const setProjectFolderPosition = `-- name: SetProjectFolderPosition :exec
+UPDATE board_project_folders SET position = $1
+WHERE id = $2 AND user_id = $3
+`
+
+type SetProjectFolderPositionParams struct {
+	Position int32
+	ID       uuid.UUID
+	UserID   uuid.UUID
+}
+
+func (q *Queries) SetProjectFolderPosition(ctx context.Context, arg SetProjectFolderPositionParams) error {
+	_, err := q.db.Exec(ctx, setProjectFolderPosition, arg.Position, arg.ID, arg.UserID)
 	return err
 }
 
