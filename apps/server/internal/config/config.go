@@ -239,6 +239,10 @@ type Config struct {
 	// transcripts (ADR-0169). Off: HELLO does not advertise RECORDING_SPEECH (clients stop
 	// sending it), such frames are ignored, transcripts keep speaker numbers.
 	RecordingSpeakerNames string `env:"RECORDING_SPEAKER_NAMES" envDefault:"on"`
+	// THREADS_ENABLED: message threads (ADR-0192), on by default (owner decision 14.12.2026);
+	// THREADS_ENABLED=false turns them off. Off: a reply (thread_root_id) is 422 THREADS_DISABLED,
+	// the thread routes are 404, Ready.threads_enabled is false. The schema is there either way.
+	ThreadsEnabled bool `env:"THREADS_ENABLED" envDefault:"true"`
 	// Continuous room recording (ADR-0181 §10). CRR_ENABLED: on | off (default) — the kill switch
 	// of automatic recording, both modes: while off every Room.recording_mode is NONE and the
 	// workspace key cannot be switched on. CRR_WORKSPACES: the workspace ids allowed during the
@@ -312,11 +316,8 @@ type Config struct {
 
 	// Bot API limits per bot (ADR-0031): requests per second (burst = one second's worth) and
 	// messages per minute. 0 = the default.
-	// MCP_OAUTH_REDIRECT_URIS: the exact https redirect URIs an MCP client may register besides
-	// loopback (ADR-0158): the callbacks of the claude.ai / claude.com web connectors by default.
-	MCPOAuthRedirectURIs []string `env:"MCP_OAUTH_REDIRECT_URIS" envSeparator:"," envDefault:"https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"`
-	BotRatePerSec        int      `env:"BOT_RATE_PER_SEC" envDefault:"30"`
-	BotMessagesPerMin    int      `env:"BOT_MESSAGES_PER_MIN" envDefault:"20"`
+	BotRatePerSec     int `env:"BOT_RATE_PER_SEC" envDefault:"30"`
+	BotMessagesPerMin int `env:"BOT_MESSAGES_PER_MIN" envDefault:"20"`
 
 	// Balance billing (ADR-0080 v5): BILLING_* and STRIPE_* (config/billing.go).
 	Billing Billing

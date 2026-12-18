@@ -1,5 +1,5 @@
 import { ReconnectBanner } from './ReconnectBanner';
-import { WorkspaceRole } from '@calaba/protocol';
+import { RoomType, WorkspaceRole } from '@calaba/protocol';
 import { CircleUserRound, MessageCircle, SquareKanban, Users } from 'lucide-react';
 import { useEffect, useRef, type ReactNode, type TouchEvent } from 'react';
 import { CreateButton } from '../../components/CreateButton';
@@ -27,6 +27,8 @@ import { BillingBanner, BillingPaywall, useBillingSuspended } from '../workspace
 import { PlanBadge } from '../workspace/billing/PlanBadge';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ChatPane } from '../chat/ChatPane';
+import { ThreadPanel } from '../chat/thread/ThreadPanel';
+import { ThreadsList } from '../chat/thread/ThreadsList';
 import { ArchivedChat } from '../chat/ArchivedChat';
 import { DmSidebar } from '../dm/DmSidebar';
 import { DayView } from '../calendar/DayView';
@@ -37,12 +39,14 @@ import { BoardsView } from '../boards/BoardsView';
 import { PhoneCanvas, PhoneCanvasScreen } from '../canvas/PhoneCanvas';
 import { PhoneDisk } from '../disk/PhoneDisk';
 import { PhoneWiki, PhoneWikiPage, PhoneWikiTrash } from '../wiki/PhoneWiki';
+import { PhoneComments } from '../wiki/comments/PhoneComments';
 import { PhoneTelephony } from '../telephony/PhoneTelephony';
 import { PhoneCallDetail } from '../telephony/CallDetail';
 import { PhoneTelSettings } from '../telephony/settings/PhoneSettings';
 import { PhoneContactCard } from '../telephony/contacts/ContactCard';
 import { PhoneContactEdit } from '../telephony/contacts/ContactForm';
 import { PhoneDial } from '../telephony/keypad/DialPage';
+import { PhoneLivePage } from '../telephony/live/LivePage';
 import { SearchResultsPanel } from '../search/SearchResultsPanel';
 import { MembersPanel } from './MembersPanel';
 import { MobileVoiceStrip } from './MobileVoiceStrip';
@@ -319,6 +323,10 @@ function PushedScreen({ screen }: { screen: PhoneScreen }): ReactNode {
       return <ChatPane key={screen.room} workspaceId="" roomId={screen.room} />;
     case 'members':
       return <MembersPage workspaceId={screen.ws} roomId={screen.room} />;
+    case 'thread':
+      return <ThreadScreen roomId={screen.room} />;
+    case 'threads':
+      return <ThreadsList scope={screen.ws} />;
     case 'search':
       return <SearchScreen />;
     case 'event':
@@ -347,14 +355,29 @@ function PushedScreen({ screen }: { screen: PhoneScreen }): ReactNode {
       return <ActiveWorkspace>{(ws) => <PhoneContactEdit key={screen.contactId || 'new'} ws={ws} id={screen.contactId} />}</ActiveWorkspace>;
     case 'telDial':
       return <ActiveWorkspace>{(ws) => <PhoneDial ws={ws} />}</ActiveWorkspace>;
+    case 'telLive':
+      return <ActiveWorkspace>{(ws) => <PhoneLivePage ws={ws} />}</ActiveWorkspace>;
     case 'wiki':
       return <ActiveWorkspace>{(ws) => (screen.trash ? <PhoneWikiTrash workspaceId={ws} /> : <PhoneWikiPage key={screen.pageId} workspaceId={ws} pageId={screen.pageId} />)}</ActiveWorkspace>;
+    case 'wikiComments':
+      return <ActiveWorkspace>{(ws) => <PhoneComments key={screen.pageId} workspaceId={ws} pageId={screen.pageId} />}</ActiveWorkspace>;
   }
 }
 
 function ActiveWorkspace({ children }: { children: (ws: string) => ReactNode }): ReactNode {
   const ws = useUi((s) => (s.activeWorkspaceId === HOME ? null : s.activeWorkspaceId));
   return ws ? children(ws) : null;
+}
+
+/** A thread over its chat (ADR-0192 §8): the panel as a page with «назад». */
+function ThreadScreen({ roomId }: { roomId: string }): ReactNode {
+  const ws = useRooms((s) => {
+    const r = s.byId[roomId];
+    return r ? (r.type === RoomType.DM || r.type === RoomType.NOTES ? '' : r.workspaceId) : null;
+  });
+  const archivedWs = useArchiveView((s) => (s.room?.id === roomId ? s.room.workspaceId : null));
+  const workspaceId = ws ?? archivedWs;
+  return workspaceId === null ? null : <ThreadPanel workspaceId={workspaceId} variant="page" />;
 }
 
 function SearchScreen(): ReactNode {

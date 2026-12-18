@@ -478,8 +478,8 @@ SELECT count(*)::integer FROM board_favorite_folders
 WHERE user_id = sqlc.arg('user_id') AND workspace_id = sqlc.arg('workspace_id');
 
 -- name: CreateFavoriteFolder :one
-INSERT INTO board_favorite_folders (user_id, workspace_id, name, position, top_level)
-VALUES (sqlc.arg('user_id'), sqlc.arg('workspace_id'), sqlc.arg('name'), sqlc.arg('position'), sqlc.arg('top_level'))
+INSERT INTO board_favorite_folders (user_id, workspace_id, name, position)
+VALUES (sqlc.arg('user_id'), sqlc.arg('workspace_id'), sqlc.arg('name'), sqlc.arg('position'))
 RETURNING *;
 
 -- name: RenameFavoriteFolder :one
@@ -495,13 +495,14 @@ WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id');
 DELETE FROM board_favorite_folders WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id');
 
 -- name: ListBoardPlacements :many
--- Where the user put the given boards in their own column (ADR-0180): a category, a top-level
--- folder of theirs or neither, and the place there. A board without a row follows the shared layout.
-SELECT board_id, category_id, folder_id, position FROM board_placements
+-- Where the user put the given boards in their own column (ADR-0180): a shared category or
+-- neither (the boards without a category), and the place there. A board without a row follows
+-- the shared layout.
+SELECT board_id, category_id, position FROM board_placements
 WHERE user_id = sqlc.arg('user_id') AND board_id = ANY(sqlc.arg('board_ids')::uuid[]);
 
 -- name: ListWorkspacePlacements :many
-SELECT p.board_id, p.category_id, p.folder_id, p.position FROM board_placements p JOIN boards b ON b.id = p.board_id
+SELECT p.board_id, p.category_id, p.position FROM board_placements p JOIN boards b ON b.id = p.board_id
 WHERE p.user_id = sqlc.arg('user_id') AND b.workspace_id = sqlc.arg('workspace_id') AND b.archived_at IS NULL
 ORDER BY p.position, p.board_id;
 
@@ -601,9 +602,9 @@ WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id');
 DELETE FROM board_project_folders WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id');
 
 -- name: PutBoardPlacement :exec
-INSERT INTO board_placements (user_id, board_id, category_id, folder_id, position)
-VALUES (sqlc.arg('user_id'), sqlc.arg('board_id'), sqlc.narg('category_id'), sqlc.narg('folder_id'), sqlc.arg('position'))
-ON CONFLICT (user_id, board_id) DO UPDATE SET category_id = EXCLUDED.category_id, folder_id = EXCLUDED.folder_id, position = EXCLUDED.position;
+INSERT INTO board_placements (user_id, board_id, category_id, position)
+VALUES (sqlc.arg('user_id'), sqlc.arg('board_id'), sqlc.narg('category_id'), sqlc.arg('position'))
+ON CONFLICT (user_id, board_id) DO UPDATE SET category_id = EXCLUDED.category_id, position = EXCLUDED.position;
 
 -- name: DeleteWorkspacePlacements :exec
 -- «Сбросить к общему виду» (ADR-0180): every board of the workspace follows the shared layout again.
@@ -743,6 +744,40 @@ INSERT INTO task_labels (task_id, label_id) SELECT sqlc.arg('task_id'), unnest(s
 -- name: ListTaskRelations :many
 SELECT task_id, related_id, kind FROM task_relations
 WHERE task_id = ANY(sqlc.arg('task_ids')::uuid[]) OR related_id = ANY(sqlc.arg('task_ids')::uuid[]);
+
+-- name: DeleteTaskMentions :many
+-- CBF-311, ADR-0194: the mentions of one text (a description: source_id = the task; a comment:
+-- its message id), before they are written again or when the comment is deleted. Returns the
+-- targets it had: a later save keeps those its text still names.
+DELETE FROM task_mentions WHERE task_id = $1 AND source_id = $2 RETURNING target_id;
+
+-- name: InsertTaskMentions :exec
+INSERT INTO task_mentions (task_id, source_id, target_id, created_by)
+SELECT sqlc.arg('task_id')::uuid, sqlc.arg('source_id')::uuid, x, sqlc.narg('created_by')::uuid
+FROM unnest(sqlc.arg('target_ids')::uuid[]) AS x
+WHERE x <> sqlc.arg('task_id')::uuid
+ON CONFLICT DO NOTHING;
+
+-- name: ListTaskMentionPairs :many
+-- The «Упоминания» of a task, both ways (the task mentions / is mentioned by), one row per pair;
+-- a pair the two tasks already have a manual relation for is left out (ADR-0194). The newest
+-- sqlc.arg('max') pairs: a task half the workspace mentions must not make its GET unbounded.
+SELECT m.task_id, m.target_id FROM task_mentions m
+WHERE (m.task_id = sqlc.arg('id')::uuid OR m.target_id = sqlc.arg('id')::uuid)
+  AND NOT EXISTS (SELECT 1 FROM task_relations r
+                  WHERE (r.task_id = m.task_id AND r.related_id = m.target_id)
+                     OR (r.task_id = m.target_id AND r.related_id = m.task_id))
+GROUP BY m.task_id, m.target_id
+ORDER BY max(m.created_at) DESC, m.task_id, m.target_id
+LIMIT sqlc.arg('max')::int;
+
+-- name: ListTasksByKeys :many
+-- Candidate tasks of a workspace for task keys (CBF-311): any of the board keys (upper case)
+-- with any of the numbers — the caller keeps the exact pairs and filters by access. Archived
+-- boards are left out like GetTaskByNumber.
+SELECT t.id, b.key AS board_key, t.number FROM tasks t JOIN boards b ON b.id = t.board_id
+WHERE b.workspace_id = sqlc.arg('workspace_id') AND b.archived_at IS NULL
+  AND b.key = ANY(sqlc.arg('board_keys')::text[]) AND t.number = ANY(sqlc.arg('numbers')::int[]);
 
 -- name: ListRelationStubs :many
 -- The other sides of relations the caller cannot open (CBF-248, ADR-0182): the board setting

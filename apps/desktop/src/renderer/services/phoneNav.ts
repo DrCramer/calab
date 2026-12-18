@@ -124,6 +124,12 @@ function closeFlag(s: PhoneScreen, next: PhoneScreen | undefined): void {
     case 'members':
       if (useUi.getState().membersOverlay) useUi.getState().setMembersOverlay(false);
       break;
+    case 'thread':
+      if (useUi.getState().thread?.rootId === s.root) useUi.getState().setThread(null);
+      break;
+    case 'threads':
+      if (useUi.getState().threadsList === s.ws) useUi.getState().openThreadsList(null);
+      break;
     case 'search':
       if (useSearchPanel.getState().open) useSearchPanel.getState().close();
       break;
@@ -157,6 +163,7 @@ function closeFlag(s: PhoneScreen, next: PhoneScreen | undefined): void {
     case 'telSettings':
     case 'telContact':
     case 'telDial':
+    case 'telLive':
       break;
     case 'telContactEdit':
       // The form's prefill goes with its screen.
@@ -322,6 +329,16 @@ function installMirrors(): () => void {
       const room = ws ? s.lastRoom[ws] : undefined;
       if (s.membersOverlay && ws && ws !== HOME && room) setPhone((n) => pushScreen(n, { kind: 'members', ws, room }));
       else if (!s.membersOverlay) setPhone((n) => removeKind(n, 'members'));
+    }
+    if (s.thread !== prev.thread && s.thread?.rootId !== prev.thread?.rootId) {
+      const th = s.thread;
+      if (th) setPhone((n) => pushScreen(removeKind(n, 'thread'), { kind: 'thread', room: th.roomId, root: th.rootId }));
+      else setPhone((n) => removeKind(n, 'thread'));
+    }
+    if (s.threadsList !== prev.threadsList) {
+      const ws = s.threadsList;
+      if (ws) setPhone((n) => pushOnTab(removeKind(n, 'threads'), ws === HOME ? 'dms' : 'chats', { kind: 'threads', ws }));
+      else setPhone((n) => removeKind(n, 'threads'));
     }
     if (s.dialog !== prev.dialog) syncSettings();
   });

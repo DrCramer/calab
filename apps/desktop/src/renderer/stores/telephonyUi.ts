@@ -16,13 +16,40 @@ import { useWikiUi } from './wikiUi';
  */
 
 /**
- * The pages of the section: «Недавние» now; «Контакты» and «Набор» arrive with T4, the station's
- * settings with T5 (features/telephony/pages.ts lists the ones this build has).
+ * The pages of the section (ADR-0193, CBF-314): «Звонки» (the journal), «Сейчас» (the live calls,
+ * MANAGE_INTEGRATIONS or VIEW_JOURNALS), «Сотрудники», «Контакты» and the settings mode of the column
+ * (features/telephony/pages.ts lists them).
  */
-export type TelPage = 'recents' | 'contacts' | 'dial' | 'settings';
+export type TelPage = 'calls' | 'now' | 'people' | 'contacts' | 'settings';
 
-/** «Все | Пропущенные» (desktop) / «Недавние | Пропущенные» (phone). */
-export type Segment = 'all' | 'missed';
+const TEL_PAGE_IDS: readonly TelPage[] = ['calls', 'now', 'people', 'contacts', 'settings'];
+
+/**
+ * A page id as saved before ADR-0193 (a navigation history entry, the browser's history state —
+ * both survive reloads and releases) → today's: «Недавние» and the removed «Набор» are «Звонки»;
+ * anything unknown too.
+ */
+export function telPageOf(v: unknown): TelPage {
+  if (v === 'recents' || v === 'dial') return 'calls';
+  return TEL_PAGE_IDS.includes(v as TelPage) ? (v as TelPage) : 'calls';
+}
+
+/**
+ * The page shown for the chosen one (CBF-314 plan B1/B3, rights as they are): nothing connected —
+ * the settings; the settings — MANAGE_INTEGRATIONS only; «Сейчас» — `live` (MANAGE_INTEGRATIONS or
+ * VIEW_JOURNALS, CBF-314 R3); else «Звонки».
+ */
+export function sectionPage(chosen: TelPage, connected: boolean, manage: boolean, live = manage): TelPage {
+  if (!connected) return 'settings';
+  if ((chosen === 'settings' && !manage) || (chosen === 'now' && !live)) return 'calls';
+  return chosen;
+}
+
+/**
+ * Which calls (one request filter): all · missed · with a recording I may play (CBF-314 R6,
+ * `filter=recorded`; direction is then «all»: the request takes one filter).
+ */
+export type Segment = 'all' | 'missed' | 'recorded';
 export type Direction = 'all' | 'in' | 'out';
 export type Period = 'any' | 'today' | 'yesterday' | 'week' | 'month';
 /** Whose calls: mine, the workspace's (VIEW_JOURNALS), or one employee's (`user:<id>`, VIEW_JOURNALS). */
@@ -43,13 +70,29 @@ interface TelephonyUiState {
   active: boolean;
   setActive: (on: boolean) => void;
   page: TelPage;
-  setPage: (p: TelPage) => void;
+  /** Takes any saved id (telPageOf): old «recents» / «dial» land on «Звонки». */
+  setPage: (p: string) => void;
+  /**
+   * A request to focus the column's «Позвонить» field (⌘K «Позвонить…», «Набрать» of an empty
+   * contacts search): `n` grows per request, `text` fills the field. Desktop only.
+   */
+  callFocus: { n: number; text: string };
+  focusCall: (text?: string) => void;
   filter: JournalFilter;
   setFilter: (patch: Partial<JournalFilter>) => void;
   resetFilter: () => void;
   /** The call whose detail is open (desktop: the right panel; the phone pushes a screen). */
   detail: string | null;
   openDetail: (callId: string | null) => void;
+  /**
+   * «Сотрудники» (CBF-314 R5, the admin): the person whose internal number is edited — one row at
+   * a time (desktop: in the row; phone: the sheet); rows read `extEdit === id`.
+   */
+  extEdit: string | null;
+  editExt: (userId: string | null) => void;
+  /** «Раздать номера…» is open. */
+  bulk: boolean;
+  openBulk: (on: boolean) => void;
 }
 
 export const useTelephonyUi = create<TelephonyUiState>()(
@@ -57,8 +100,14 @@ export const useTelephonyUi = create<TelephonyUiState>()(
     (set) => ({
       active: false,
       setActive: (active) => set((s) => (s.active === active ? s : active ? { active } : { active, detail: null })),
-      page: 'recents',
-      setPage: (page) => set((s) => (s.page === page ? s : { page })),
+      page: 'calls',
+      setPage: (p) =>
+        set((s) => {
+          const page = telPageOf(p);
+          return s.page === page ? s : { page };
+        }),
+      callFocus: { n: 0, text: '' },
+      focusCall: (text = '') => set((s) => ({ callFocus: { n: s.callFocus.n + 1, text } })),
       filter: DEFAULT_FILTER,
       setFilter: (patch) =>
         set((s) => {
@@ -69,6 +118,10 @@ export const useTelephonyUi = create<TelephonyUiState>()(
       resetFilter: () => set((s) => ({ filter: { ...DEFAULT_FILTER, segment: s.filter.segment, scope: s.filter.scope === 'all' ? 'all' : 'mine' } })),
       detail: null,
       openDetail: (detail) => set((s) => (s.detail === detail ? s : { detail })),
+      extEdit: null,
+      editExt: (extEdit) => set((s) => (s.extEdit === extEdit ? s : { extEdit })),
+      bulk: false,
+      openBulk: (bulk) => set((s) => (s.bulk === bulk ? s : { bulk })),
     }),
     {
       name: 'calaba-telephony-ui',
@@ -84,8 +137,9 @@ export const useTelephonyUi = create<TelephonyUiState>()(
 );
 
 /** The filters a phone shows as chips (the segment and the scope «Мои» are not narrowing chips). */
-export function activeChips(f: JournalFilter): Array<'direction' | 'scope' | 'period'> {
-  const out: Array<'direction' | 'scope' | 'period'> = [];
+export function activeChips(f: JournalFilter): Array<'recorded' | 'direction' | 'scope' | 'period'> {
+  const out: Array<'recorded' | 'direction' | 'scope' | 'period'> = [];
+  if (f.segment === 'recorded') out.push('recorded');
   if (f.direction !== 'all') out.push('direction');
   if (f.scope !== 'mine') out.push('scope');
   if (f.period !== 'any') out.push('period');

@@ -2,6 +2,7 @@ import { applyIdentityAccess, identityRoomLocked } from './identity';
 import { useIdentity } from '../stores/identity';
 import { accessLocked, accessUndecided, billingLocked } from '../features/identity/model';
 import {
+  ThreadStateSchema,
   VoiceStreamStopReason,
   WorkspaceRole,
   type Birthday,
@@ -9,13 +10,16 @@ import {
   type Message,
   type WorkspaceSnapshot,
 } from '@calaba/protocol';
+import { create } from '@bufbuild/protobuf';
 import { timestampMs } from '@bufbuild/protobuf/wkt';
 import { syncTimeZone } from './timezone';
 import { log } from '../lib/log';
 import { HOME, isDm, useDms } from '../stores/dms';
 import { useBoards } from '../stores/boards';
 import { useInbox } from '../stores/inbox';
-import { useMessages } from '../stores/messages';
+import { messageById, useMessages } from '../stores/messages';
+import { useThreads } from '../stores/threads';
+import { closeThread, probeThreadState, resyncOpenThread } from './threads';
 import { useArchiveView } from '../stores/archiveView';
 import { toast } from '../stores/toasts';
 import { mayMentionAll } from '../lib/permissions';
@@ -25,7 +29,7 @@ import { useRooms } from '../stores/rooms';
 import { useTempArchive } from '../stores/tempArchive';
 import { useTyping } from '../stores/typing';
 import { myUserId, useSession } from '../stores/session';
-import { activeRoomId, followVoiceChat, useUi } from '../stores/ui';
+import { activeRoomId, followVoiceChat, threadDraftKey, useUi } from '../stores/ui';
 import { streamCoversChat, useVoice } from '../stores/voice';
 import { useStreamFullscreen } from '../features/voice/fullscreen';
 import { isGuest, rolesOf, useWorkspaces } from '../stores/workspaces';
@@ -42,7 +46,7 @@ import { applyDm, applyDmState, refreshDmPreview, refreshDms, refreshRoomPreview
 import { applyShelf, applyShelves, dropShelf } from './notes';
 import { useNotes } from '../stores/notes';
 import { loadMentions } from './mentions';
-import { mentionsMe, onIncomingMessage } from './notify';
+import { mentionsMe, onIncomingMessage, onThreadReply } from './notify';
 import { mentionRolesOfMe } from '../lib/mentions';
 import { achievementForMe } from '../lib/achievements';
 import { invalidateCatalog, invalidateMemberAchievements } from '../lib/achievementCatalog';
@@ -85,13 +89,15 @@ import { applyReadyAdmissions, onAdmissionEvent } from '../features/guests/servi
 import { applyBoardEvent, applySnapshotBoards, applyTasksRead, dropWorkspaceBoards, onBoardsReady, restoreTaskRooms } from './boards';
 import { onDiskItemRemove, onDiskItemUpsert, onWorkspaceStorage } from './disk';
 import { useDisk } from '../stores/disk';
-import { onWikiPageRemove, onWikiPageUpsert } from './wiki';
+import { onWikiPageNotice, onWikiPageRemove, onWikiSubscribersUpdate, onWikiPageUpsert } from './wiki';
 import { onCanvasItemRemove, onCanvasItemUpsert, resyncCanvasTree } from './canvas';
+import { forgetWikiComments, onWikiPageCommentNotice, onWikiPageCommentsUpdate, resyncWikiComments } from './wikiComments';
 import { onCanvasCommentDelete, onCanvasCommentMention, onCanvasCommentUpsert, resyncCanvasComments } from './canvasComments';
 import { restoreSectionOnBoot } from '../features/shell/sectionNav';
 import { armNavHistory } from './navHistory';
 import { useCanvas } from '../stores/canvas';
 import { useWiki } from '../stores/wiki';
+import { useWikiTemplates } from '../stores/wikiTemplates';
 import { applyAutomationEvent } from './automations';
 import { isTaskRoom } from '../stores/rooms';
 import { onRoomArchived } from '../lib/api/client';
@@ -226,6 +232,8 @@ export function applyDispatch(ev: DispatchEvent): void {
       useEventComments.getState().reset();
       // Canvas comments missed while away (ADR-0127 wave 4): the held canvases read theirs again.
       resyncCanvasComments();
+      // Wiki comments missed while away (CBF-302): the held pages read theirs again.
+      resyncWikiComments();
       // The canvas tree and the open canvas' bits likewise (docs/09, 2026-10-21 (б)).
       resyncCanvasTree();
       // Read receipts (docs/09 #92): workspace rooms here, DMs with their summaries (applyDm).
@@ -270,6 +278,10 @@ export function applyDispatch(ev: DispatchEvent): void {
       useRooms.setState((st) => ({ unread: { ...carry(prevUnread), ...st.unread }, mentions: { ...carry(prevMentions), ...st.mentions } }));
       void loadMentions(); // the inbox list: mentions missed while disconnected
       void loadBlockedUsers(); // ADR-0154: blocks made on another device while away
+      // Threads (ADR-0192) before the loaded rooms are read again: their pages ask for `threads=1`.
+      if (useSession.getState().threadsEnabled !== r.threadsEnabled) useSession.getState().set({ threadsEnabled: r.threadsEnabled });
+      useThreads.getState().setStates(r.threadStates);
+      resyncOpenThread();
       const msgs = useMessages.getState();
       // The history of an archived temporary room (ADR-0044) is read outside the live store: it
       // stays open and is resynced like any loaded window (#48).
@@ -419,6 +431,21 @@ export function applyDispatch(ev: DispatchEvent): void {
       return;
     case 'wikiPageRemove':
       onWikiPageRemove(e.value);
+      forgetWikiComments(e.value.pageId);
+      return;
+    // Wiki comments (CBF-302): only for pages whose comments are held; the notice to me.
+    case 'wikiPageCommentsUpdate':
+      onWikiPageCommentsUpdate(e.value);
+      return;
+    case 'wikiPageCommentNotice':
+      onWikiPageCommentNotice(e.value);
+      return;
+    // CBF-303: the subscribers of an open page changed; my wiki notice (live).
+    case 'wikiPageSubscribersUpdate':
+      onWikiSubscribersUpdate(e.value);
+      return;
+    case 'wikiPageNotice':
+      onWikiPageNotice(e.value);
       return;
     // Canvas (ADR-0126 §6): the tree's structure follows; the content only through /sync.
     case 'canvasItemUpsert':
@@ -455,6 +482,7 @@ export function applyDispatch(ev: DispatchEvent): void {
       dropWorkspaceBoards(id);
       useDisk.getState().dropWorkspace(id);
       useWiki.getState().dropWorkspace(id);
+      useWikiTemplates.getState().dropWorkspace(id);
       useCanvas.getState().dropWorkspace(id);
       if (useVoice.getState().workspaceId === id) void voice.leave();
       if (useVoice.getState().parked?.workspaceId === id) voice.leaveParked(); // ADR-0133
@@ -552,11 +580,13 @@ export function applyDispatch(ev: DispatchEvent): void {
       return;
     // The inbox ✕ on any of my devices (CBF-155, ADR-0163).
     // Tasks read on any of my devices (ADR-0176): «Прочитать всё», MCP inbox read=.
+    // Wiki notices read with them (CBF-303).
     case 'inboxRead':
       applyTasksRead(e.value.taskIds);
+      useInbox.getState().readWiki(e.value.all ? 'all' : e.value.wikiPageIds);
       return;
     case 'inboxDismiss':
-      useInbox.getState().dismiss([...e.value.messageIds, ...e.value.noticeIds]);
+      useInbox.getState().dismiss([...e.value.messageIds, ...e.value.noticeIds, ...e.value.wikiNoticeIds]);
       // The ✕ of a «Недавние» row: the task's notices are gone for good (CBF-179).
       for (const id of e.value.taskIds) {
         useInbox.getState().removeTask(id);
@@ -595,6 +625,9 @@ export function applyDispatch(ev: DispatchEvent): void {
     case 'messageUpdate':
       if (e.value.message) {
         useMessages.getState().upsert(e.value.message);
+        // A root's or a broadcast reply's edit also reaches its thread window (one object by id).
+        if (e.value.message.threadRootId) useThreads.getState().upsert(e.value.message);
+        else useThreads.getState().updateRoot(e.value.message);
         useDms.getState().onChanged(e.value.message.roomId, e.value.message.id, e.value.message);
         useNotes.getState().onChanged(e.value.message.roomId, e.value.message.id, e.value.message);
         useRoomPreviews.getState().onChanged(e.value.message.roomId, e.value.message.id, e.value.message);
@@ -608,7 +641,14 @@ export function applyDispatch(ev: DispatchEvent): void {
       // Every DM message counts as a mention (docs/05, «Личные сообщения»).
       const mention = isDm(useRooms.getState().byId[roomId]) || useInbox.getState().items.some((m) => m.id === messageId);
       useRooms.getState().removeUnread(roomId, messageId, mention);
-      useMessages.getState().remove(roomId, messageId);
+      // ADR-0192: a deleted root whose thread lives on stays as its placeholder.
+      if (e.value.threadKept) {
+        useMessages.getState().tombstone(roomId, messageId);
+        useThreads.getState().tombstoneRoot(messageId);
+      } else {
+        useMessages.getState().remove(roomId, messageId);
+        onThreadGone(messageId);
+      }
       useInbox.getState().remove(messageId);
       useDms.getState().onChanged(roomId, messageId, null);
       useNotes.getState().onChanged(roomId, messageId, null);
@@ -623,17 +663,57 @@ export function applyDispatch(ev: DispatchEvent): void {
     case 'messageReactionAdd':
     case 'messageReactionRemove': {
       const r = e.value;
-      useMessages.getState().applyReaction(r.roomId, r.messageId, r.emoji, e.case === 'messageReactionAdd', r.userId === myUserId());
+      const add = e.case === 'messageReactionAdd';
+      // A reply outside the feed (thread_root_id set) is only in its thread's window (ADR-0192 §3).
+      if (!r.threadRootId) useMessages.getState().applyReaction(r.roomId, r.messageId, r.emoji, add, r.userId === myUserId());
+      useThreads.getState().applyReaction(r.messageId, r.emoji, add, r.userId === myUserId());
       return;
     }
     case 'typingStart': {
-      const { roomId, userId } = e.value;
+      const { roomId, userId, threadRootId } = e.value;
       if (userId === myUserId()) return;
+      // Typing in a thread is kept under `room:root` (threadDraftKey), apart from the room's.
+      const key = threadRootId ? threadDraftKey(roomId, threadRootId) : roomId;
       // Local receive time, not the server timestamp: with the server clock ahead, `until` was
       // later than the local timer and the entry was never dropped (review N8).
       const until = Date.now() + TYPING_MS;
-      useTyping.getState().set(roomId, userId, until);
-      window.setTimeout(() => useTyping.getState().expire(roomId, userId), until - Date.now() + 50);
+      useTyping.getState().set(key, userId, until);
+      window.setTimeout(() => useTyping.getState().expire(key, userId), until - Date.now() + 50);
+      return;
+    }
+    case 'threadUpdate': {
+      // ADR-0192 §8: one parent row of the feed (if loaded) and the thread window's root; nothing else.
+      const { roomId, rootId, thread } = e.value;
+      const th = useThreads.getState();
+      const known = th.byRoot[rootId]?.root?.thread ?? messageById(useMessages.getState(), roomId, rootId)?.thread;
+      // `subscribed` is relative to me and false in events: the known value stays.
+      const summary = thread && known?.subscribed ? { ...thread, subscribed: true } : thread;
+      useMessages.getState().patchThread(roomId, rootId, summary);
+      th.patchSummary(rootId, summary);
+      if (!thread) {
+        // The thread is gone: its state (and its «Треды» unread) goes too (ADR-0192 §3).
+        th.dropState(rootId);
+        onThreadGone(rootId);
+      }
+      return;
+    }
+    case 'threadMessageCreate':
+      if (e.value.message) onThreadMessage(e.value.message, e.value.workspaceId, e.value.subscribed);
+      return;
+    case 'threadMessageUpdate':
+      if (e.value.message) useThreads.getState().upsert(e.value.message);
+      return;
+    case 'threadMessageDelete':
+      useThreads.getState().remove(e.value.rootId, e.value.messageId);
+      useInbox.getState().remove(e.value.messageId);
+      return;
+    case 'threadStateUpdate': {
+      const st = e.value.state;
+      if (!st) return;
+      const was = useThreads.getState().state[st.rootId];
+      useThreads.getState().setState(st);
+      // Followed / unfollowed elsewhere: an open «Треды» list gains / loses the thread.
+      if (was?.subscribed !== st.subscribed) refreshThreadsList();
       return;
     }
     case 'presenceUpdate':
@@ -810,8 +890,55 @@ export function firstSeen(id: string): boolean {
   return true;
 }
 
+/**
+ * THREAD_MESSAGE_CREATE (ADR-0192 §3, §5): the thread's window only — the feed never re-renders for
+ * a reply outside it (a broadcast one comes again as MESSAGE_CREATE, deduped by id). `addressed`
+ * (the event's `subscribed`) means «for me»: I follow the thread, or it mentions me directly. A
+ * follower's thread turns unread («Треды») unless its panel is on screen in a focused window (the
+ * panel reads it at once); someone mentioned who turned the thread off gets the notice and
+ * «Входящие» only (the server keeps no unread for them). The room's badge, preview and order are
+ * never touched. A blocked author lights nothing (the server leaves them out already).
+ */
+function onThreadMessage(m: Message, workspaceId: string, addressed: boolean): void {
+  const th = useThreads.getState();
+  th.upsert(m);
+  const me = myUserId();
+  if (!m.threadRootId || m.authorId === me || isBlocked(m.authorId)) return;
+  const open = useUi.getState().thread?.rootId === m.threadRootId && !document.hidden && document.hasFocus();
+  if (addressed) {
+    const st = th.state[m.threadRootId];
+    const mentioned = mentionsMe(m, me);
+    // Not mentioned ⇒ a follower (the server addresses no one else), whatever a cached state says.
+    // Mentioned while not known to follow: the mention subscribes me unless I turned the thread
+    // off, and a cached «not following» cannot tell those apart — the server's state says which.
+    if (st?.subscribed || !mentioned) {
+      if (!open) th.setState(create(ThreadStateSchema, { roomId: m.roomId, rootId: m.threadRootId, subscribed: true, lastReadReplyId: st?.lastReadReplyId ?? '', unread: true, mentioned: (st?.mentioned ?? false) || mentioned }));
+    } else void probeThreadState(m.roomId, m.threadRootId);
+    // An open «Треды» list shows the new last reply (only a mounted list refetches).
+    refreshThreadsList();
+  }
+  onThreadReply(m, workspaceId, addressed, open);
+}
+
+/**
+ * «Треды» lists on screen read again, at most once a second (a busy thread's replies coalesce); a
+ * hidden window only marks them stale (refetched when it is seen again or the list remounts) —
+ * ADR-0192 §8: a hidden window does nothing beyond the store write.
+ */
+const threadsListChanged = coalescer(() => {
+  void queryClient.invalidateQueries({ queryKey: ['threads-list'], refetchType: document.hidden ? 'none' : 'active' });
+}, 1000);
+const refreshThreadsList = (): void => threadsListChanged('');
+
+/** A thread is gone (THREAD_UPDATE without a summary, its root deleted outright): its panel closes. */
+function onThreadGone(rootId: string): void {
+  if (useUi.getState().thread?.rootId === rootId) closeThread();
+}
+
 function onMessage(m: Message, workspaceId: string): void {
   useMessages.getState().upsert(m);
+  // A broadcast reply (ADR-0192) is also its thread's reply: the same message by id in both.
+  if (m.threadRootId) useThreads.getState().upsert(m);
   // A message of a DM we have not heard of (its DM_CREATE got lost): fetch the list.
   if (!workspaceId && !useRooms.getState().byId[m.roomId]) void refreshDms();
   useDms.getState().onMessage(m);

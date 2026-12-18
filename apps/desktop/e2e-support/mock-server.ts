@@ -96,6 +96,7 @@ import {
   TaskFilterSchema,
   TaskApprovalRequestSchema,
   TaskResponseSchema,
+  TaskKeysResponseSchema,
   TaskSchema,
   UpdateBoardLabelRequestSchema,
   UpdateBoardMilestoneRequestSchema,
@@ -169,7 +170,13 @@ import {
   CreateWikiLinkRequestSchema,
   CreateWikiPageRequestSchema,
   EmptyWikiTrashResponseSchema,
+  ListWikiPageCommentsResponseSchema,
+  CreateWikiPageCommentRequestSchema,
+  UpdateWikiPageCommentRequestSchema,
+  WikiPageCommentResponseSchema,
   ListWikiPagesResponseSchema,
+  ListWikiTemplatesResponseSchema,
+  SetWikiPageTemplateRequestSchema,
   PublicWikiPageSchema,
   PublicDiskFileSchema,
   PublicDiskFolderSchema,
@@ -184,6 +191,8 @@ import {
   WikiSettingsSchema,
   WikiPageInfoResponseSchema,
   WikiVersionsResponseSchema,
+  WikiSubscribersResponseSchema,
+  ListWikiNoticesResponseSchema,
 } from '@calaba/protocol';
 import {
   AdminGetWorkspaceResponseSchema,
@@ -475,6 +484,14 @@ import {
   MeSchema,
   MoveMemberRequestSchema,
   MessageSchema,
+  ThreadSummarySchema,
+  GetThreadResponseSchema,
+  UpdateThreadReadRequestSchema,
+  UpdateThreadSubscriptionRequestSchema,
+  ListThreadsResponseSchema,
+  ThreadStateSchema,
+  type ThreadState,
+  type ThreadSummary,
   MicMode,
   BILLING_PERMISSIONS,
   PERMISSION_BITS,
@@ -609,6 +626,7 @@ import {
   ListCalendarEventsResponseSchema,
   RsvpCalendarEventRequestSchema,
   TodayCalendarEventsResponseSchema,
+  CalendarEventsByUidResponseSchema,
   UpdateCalendarEventRequestSchema,
   type CalendarEvent,
   type CalendarEventAttendee,
@@ -642,6 +660,7 @@ import {
   PASSWORD,
   RECORDING_RESULT,
   RECORDING_SPEAKERS,
+  VOICE_WAVEFORM,
   buildState,
   builtinRoles,
   defaultSettings,
@@ -666,6 +685,7 @@ import { MARKETING_UNFURLS } from './fixtures-marketing';
 import {
   PbxError,
   createExtension as pbxCreateExtension,
+  addUnassignedExtension as pbxAddUnassignedExtension,
   createGroup as pbxCreateGroup,
   createMenu as pbxCreateMenu,
   deleteExtension as pbxDeleteExtension,
@@ -685,7 +705,7 @@ import { conversationFixtures, readableRemarks, searchConversations, type MockCo
 import { checkContact, exportCsv, importCsv, listContacts, makeContact, numberOwner } from './mock-contacts';
 import { asEnum } from '../src/renderer/lib/enums';
 import { normalizeContactNumber } from '../src/renderer/lib/phoneNumber';
-import { MOCK_SIP_RATE_NUMBER, MOCK_SIP_REFUSED_HOST, MOCK_SIP_UNREACHABLE_HOST, defaultSipSettings, isLiveSipStatus, normalizeCallee, numberAllowed, sipSettingsError } from './mock-sip';
+import { MOCK_SIP_RATE_NUMBER, MOCK_SIP_REFUSED_HOST, MOCK_SIP_UNREACHABLE_HOST, defaultSipSettings, isLiveSipStatus, maskSipNumber, normalizeCallee, numberAllowed, sipSettingsError } from './mock-sip';
 import {
   ACTIVE_BEFORE_MS,
   DEFAULT_WORK_HOURS,
@@ -734,6 +754,7 @@ export {
   RECORDING_FIXTURE,
   RECORDING_RESULT,
   CODE_FIXTURE,
+  VOICE_WAVEFORM,
   mockId,
   type Scenario,
 } from './fixtures';
@@ -766,6 +787,12 @@ export interface MockServerOptions {
   staticDir?: string;
   /** Request log sink (default: silent). */
   log?: (line: string) => void;
+  /**
+   * READY.threads_enabled (ADR-0192) after every reset: off by default in the mock (the server default is on,
+   * ADR-0192), so screens without threads keep their baselines; dev-mock turns it on, a visual test
+   * with threads calls `setThreads(true)` (Seed.threads).
+   */
+  threads?: boolean;
 }
 
 type EventInit = MessageInitShape<typeof DispatchEventSchema>;
@@ -788,6 +815,8 @@ export interface AddEventArgs {
   repeatUntilMs?: number;
   /** Members (userId) or external addresses (email); `status` sets an answer right away. */
   attendees?: { userId?: string; email?: string; required?: boolean; status?: AttendeeStatus }[];
+  /** The iCalendar UID of the mail invitation the meeting is made from (CBF-310). */
+  icalUid?: string;
 }
 
 /** A generated room picture (ADR-0092): a logo (a disc on a square) or a photo-like gradient landscape. */
@@ -811,7 +840,8 @@ export interface MockServer {
   /** Creates a message from another user and fans out MESSAGE_CREATE (e.g. to produce a mention badge). */
   /** `attachments`: fixture file ids uploaded by the author (e.g. IDS.files.audio by Вера). */
   /** `viaBotId` / `via` (ADR-0106 / ADR-0156): the message written through a bot or through MCP. */
-  injectMessage(args: { roomId: string; authorId: string; content: string; replyToId?: string; attachments?: string[]; stickerId?: string; forward?: MockForward; viaBotId?: string; via?: string }): Message;
+  /** `threadRootId` / `threadBroadcast` (ADR-0192): a reply in that thread (also sent to the room). */
+  injectMessage(args: { roomId: string; authorId: string; content: string; replyToId?: string; attachments?: string[]; stickerId?: string; forward?: MockForward; viaBotId?: string; via?: string; threadRootId?: string; threadBroadcast?: boolean }): Message;
   /** ADR-0057: registers the global built-in «Calab Stikers» pack (workspace-less, `builtin`, usable everywhere); pictures come from the client bundle. */
   addBuiltinStickerPack(manifest: { id: string; name: string; stickers: { id: string; name: string; emoji: string }[] }): StickerPack;
   /**
@@ -902,6 +932,13 @@ export interface MockServer {
    */
   seedSipExchange(empty?: boolean): void;
   /**
+   * CBF-314 R5: an internal number of «Команда Calab» as another administrator would set it (after
+   * seedSipExchange): an existing `number` goes to `userId` ('' — unassigned, it stays in the
+   * station); a new one is created for `userId` (a person, a bot) or unassigned. Members follow
+   * (WORKSPACE_MEMBER_UPDATE); the numbers list is what the next GET returns.
+   */
+  setSipNumber(number: string, userId: string, description?: string): void;
+  /**
    * ADR-0121: inbound calls of «Команда Calab» over a registration at the provider (call it after
    * seedSipExchange), to the group «Отдел продаж»: `registered` (until now + 10 min, the masked
    * contact) or `failed` (the provider refused the password).
@@ -925,11 +962,14 @@ export interface MockServer {
    */
   ringSipInbound(toUserId: string, number: string, via: string): SipCall;
   /**
-   * ADR-0128: live calls of «Команда Calab» for «Активные звонки» — inbound in «Главное меню»,
-   * inbound ringing «Отдел продаж» (Борис, Вера), inbound answered by Вера, outbound talking in
-   * «Созвон» → SIP_CALLS_CHANGED.
+   * ADR-0128: live calls of «Команда Calab» for «Сейчас» — inbound in «Главное меню» (Анна Петрова's
+   * number), inbound ringing «Отдел продаж» (Борис, Вера), inbound from the long-named contact
+   * answered by Вера, outbound talking in «Созвон» → SIP_CALLS_CHANGED, timed around the visual
+   * tests' frozen clock (or `base`); `empty` — every live call ends instead.
    */
-  seedSipActiveCalls(): void;
+  seedSipActiveCalls(opts?: { empty?: boolean; base?: number }): void;
+  /** CBF-314 R3: GET …/sip/calls answers as to a reader without VIEW_JOURNALS (numbers masked, no names). */
+  setSipLiveMasked(on: boolean): void;
   /**
    * ADR-0137 «Недавние»: the call journal of «Команда Calab» (mock-journal.ts seedJournal, around
    * the visual tests' NOW or `base`) with telephony on (seedSipExchange first); `empty` — none.
@@ -1035,6 +1075,9 @@ export interface MockServer {
   /** Full files (not thumbnails) wait until releaseFiles() or reset(): a slow download (the lightbox's loading state). */
   holdFiles(): void;
   releaseFiles(): void;
+  /** CBF-258 S4: GET /api/me/threads waits until releaseThreadsList() or reset(): the «Треды» list's loading state. */
+  holdThreadsList(): void;
+  releaseThreadsList(): void;
   /**
    * docs/09 #71: a gateway outage. Every socket is cut (no close frame, like a network drop) and
    * new ones are refused for `downMs`; the sessions cannot be resumed (the mock keeps no event
@@ -1122,6 +1165,8 @@ export interface MockServer {
   setOfficeFault(fault: '' | 'config' | 'token' | 'stuck'): void;
   /** The office editor on / off (GET /api/office/capabilities, ADR-0143); off after every reset. */
   setOffice(on: boolean): void;
+  /** Message threads on / off (READY.threads_enabled, ADR-0192; read at READY); back to the start option after every reset. */
+  setThreads(on: boolean): void;
   /** Wiki (ADR-0096, mock-wiki.ts): the live pages, documents and sync sockets (marketing scenes replace the fixture). */
   readonly wiki: WikiMock;
   /** Canvas (ADR-0126, mock-canvas.ts): the live tree, documents and sync sockets. */
@@ -1172,11 +1217,13 @@ export async function startMockServer(opts: MockServerOptions = {}): Promise<Moc
     setSipCallStatus: (id, status, reason) => impl.setSipCallStatus(id, status, reason),
     liveSipCallOf: (roomId) => impl.liveSipCallOf(roomId),
     seedSipExchange: (empty) => impl.seedSipExchange(empty),
+    setSipNumber: (number, userId, description) => impl.setSipNumber(number, userId, description),
     setSipRegistration: (st) => impl.setSipRegistration(st),
     seedSipSchedule: () => impl.seedSipSchedule(),
     holdSipPrompt: () => impl.holdSipPrompt(),
     ringSipInbound: (to, number, via) => impl.ringSipInbound(to, number, via),
-    seedSipActiveCalls: () => impl.seedSipActiveCalls(),
+    seedSipActiveCalls: (o) => impl.seedSipActiveCalls(o),
+    setSipLiveMasked: (on) => impl.setSipLiveMasked(on),
     seedSipJournal: (o) => impl.seedSipJournal(o),
     holdSipJournal: () => impl.holdSipJournal(),
     advanceSipJournal: (id, by) => impl.advanceSipJournal(id, by),
@@ -1201,6 +1248,8 @@ export async function startMockServer(opts: MockServerOptions = {}): Promise<Moc
     setBotAvatar: (id, colors) => impl.setBotAvatar(id, colors),
     holdFiles: () => impl.holdFiles(),
     releaseFiles: () => impl.releaseFiles(),
+    holdThreadsList: () => impl.holdThreadsList(),
+    releaseThreadsList: () => impl.releaseThreadsList(),
     dropGateway: (ms) => impl.dropGateway(ms ?? 0),
     ringCall: (from, to) => impl.ringCall(from, to),
     acceptCall: (id) => impl.callTransition(id, impl.calleeOf(id), 'accept'),
@@ -1244,6 +1293,9 @@ export async function startMockServer(opts: MockServerOptions = {}): Promise<Moc
     },
     setOffice: (on) => {
       impl.officeEnabled = on;
+    },
+    setThreads: (on) => {
+      impl.threadsEnabled = on;
     },
     get wiki() {
       return impl.wiki;
@@ -1483,6 +1535,8 @@ interface Conn {
   gatewaySessionId: string;
   seq: bigint;
   subscribed: Set<string>;
+  /** ADR-0192: the open threads' root ids (Subscribe.threads). */
+  threads: Set<string>;
 }
 
 function rawToBuffer(d: RawData): Buffer {
@@ -1612,6 +1666,9 @@ class MockImpl {
   officeFault = '';
   /** The office editor (ADR-0143): off unless a test turns it on (the other screens keep their Disk menus). */
   officeEnabled = false;
+  /** READY.threads_enabled (ADR-0192): `threadsDefault` after every reset, a test may turn it on. */
+  threadsEnabled = false;
+  private readonly threadsDefault: boolean;
   /** Wiki (ADR-0096); rebuilt with the state. */
   wiki: WikiMock;
   /** The wiki sync sockets (snapshots up to 2 MiB: not the gateway's 64 KiB limit). */
@@ -1631,6 +1688,8 @@ class MockImpl {
   readonly failMessages = new Map<string, number>();
 
   constructor(opts: MockServerOptions) {
+    this.threadsDefault = opts.threads ?? false;
+    this.threadsEnabled = this.threadsDefault;
     this.state = buildState(opts.scenario ?? 'data');
     this.boards = this.newBoards();
     this.disk = this.newDisk();
@@ -1718,10 +1777,14 @@ class MockImpl {
   reset(scenario: Scenario): void {
     this.officeFault = '';
     this.officeEnabled = false;
+    this.threadsEnabled = this.threadsDefault;
     for (const t of this.timers) clearTimeout(t);
     this.aiState.clear();
     this.timers.clear();
     this.releaseFiles();
+    this.releaseThreadsList();
+    this.threadReads.clear();
+    this.threadSubs.clear();
     this.state = buildState(scenario);
     this.boards = this.newBoards();
     this.seedBoards();
@@ -1869,10 +1932,12 @@ class MockImpl {
   }
 
   /** A room's messages as the user sees them: a DM they cleared starts after the mark. */
-  private visibleMessages(userId: string, roomId: string): Message[] {
+  private visibleMessages(userId: string, roomId: string, tombstones = false): Message[] {
     const all = this.state.messages.get(roomId) ?? [];
     const floor = this.state.rooms.get(roomId)?.type === RoomType.DM ? this.dmStateOf(userId, roomId).clearedBefore : '';
-    return floor ? all.filter((m) => m.id > floor) : all;
+    // ADR-0192: the feed holds no reply outside it; a deleted root's placeholder only with ?threads=1.
+    const feed = this.threadRooms.has(roomId) ? all.filter((m) => (!m.threadRootId || m.threadBroadcast) && (tombstones || !m.deleted)) : all;
+    return floor ? feed.filter((m) => m.id > floor) : feed;
   }
 
   setDmState(userId: string, roomId: string, patch: { archived?: boolean; cleared?: boolean }): void {
@@ -2231,6 +2296,12 @@ class MockImpl {
           me: this.me(u),
           planContact: MOCK_PLAN_CONTACT,
           maxFileMb: MOCK_MAX_FILE_MB,
+          // ADR-0192: the mock models S1 + S2 threads; the flag is off unless dev or a test turns it on.
+          threadsEnabled: this.threadsEnabled,
+          ...this.readyThreadStatesIfOn(
+            u.user.id,
+            [...this.state.rooms.values()].filter((r) => r.type !== RoomType.TASK && (wsIds.includes(r.workspaceId) || r.type === RoomType.DM) && this.canView(r, u.user.id)).map((r) => r.id),
+          ),
           workspaces: wsIds.map((w) => this.withAdmissions(this.snapshot(w, u.user.id), u.user.id)),
           pendingAdmissions: this.ownAdmissions(u.user.id),
           // Every visible room (server contract): never read → empty marker.
@@ -2387,7 +2458,7 @@ class MockImpl {
   }
 
   private onGateway(ws: WebSocket): void {
-    const conn: Conn = { ws, userId: null, authSessionId: '', gatewaySessionId: '', seq: 0n, subscribed: new Set() };
+    const conn: Conn = { ws, userId: null, authSessionId: '', gatewaySessionId: '', seq: 0n, subscribed: new Set(), threads: new Set() };
     this.conns.add(conn);
     ws.on('close', () => this.conns.delete(conn));
     ws.on('error', () => this.conns.delete(conn));
@@ -2481,14 +2552,17 @@ class MockImpl {
         return;
       case 'subscribe':
         conn.subscribed = new Set(p.value.roomIds.slice(0, 100));
+        conn.threads = new Set(p.value.threads.slice(0, 4).map((x) => x.rootId));
         return;
       case 'typing': {
         const room = this.state.rooms.get(p.value.roomId);
         if (!room || !has(this.perms(room, me), VIEW_ROOM | SEND_MESSAGES)) return;
+        const rootId = p.value.threadRootId;
         const ev = create(DispatchEventSchema, {
-          event: { case: 'typingStart', value: { roomId: room.id, userId: me, timestamp: timestampFromMs(Date.now()) } },
+          event: { case: 'typingStart', value: { roomId: room.id, userId: me, timestamp: timestampFromMs(Date.now()), threadRootId: rootId } },
         });
-        for (const c of this.conns) if (c.userId && c.userId !== me && c.subscribed.has(room.id) && this.canView(room, c.userId)) this.sendDispatch(c, ev);
+        // ADR-0192: typing in a thread reaches only the sessions with it open.
+        for (const c of this.conns) if (c.userId && c.userId !== me && (rootId ? c.threads.has(rootId) : c.subscribed.has(room.id)) && this.canView(room, c.userId)) this.sendDispatch(c, ev);
         return;
       }
       default:
@@ -3200,12 +3274,173 @@ class MockImpl {
 
   /** A message as `userId` sees it in REST responses (Reaction.me filled). */
   private msgOut(m: Message, userId: string): Message {
+    // ADR-0192: a root carries its thread's summary in REST answers (never in events).
+    const thread = this.threadRooms.has(m.roomId) && !m.threadRootId ? this.threadSummaryOf(m.roomId, m.id) : undefined;
+    const out = thread ? { ...m, thread } : m;
     const byEmoji = this.state.reactions.get(m.id);
-    if (!byEmoji?.size) return m;
-    return { ...m, reactions: m.reactions.map((r) => ({ ...r, me: byEmoji.get(r.emoji)?.has(userId) ?? false })) };
+    if (!byEmoji?.size) return out;
+    return { ...out, reactions: m.reactions.map((r) => ({ ...r, me: byEmoji.get(r.emoji)?.has(userId) ?? false })) };
+  }
+
+  // ------------------------------------------------ message threads (ADR-0192, as in S1 + S2)
+
+  /** Rooms with any thread reply: the feed filters only there (the rest stay as they were). */
+  private threadRooms = new Set<string>();
+  /** Per user: root id -> the last reply read (PUT .../threads/{rootId}/read). */
+  private threadReads = new Map<string, Map<string, string>>();
+  /** Per user: root id -> an explicit follow / unfollow (PUT .../subscription); else the S2 auto rule. */
+  private threadSubs = new Map<string, Map<string, boolean>>();
+
+  /** A direct `@<user id>` in a reply (S2: `@everyone` / `@here` / roles are not expanded in a thread). */
+  private threadMentions(m: Message, userId: string): boolean {
+    return m.authorId !== userId && parseMentions(m.content).users.includes(userId.toLowerCase());
+  }
+
+  /**
+   * S2 subscriptions: an explicit choice, else auto — both DM participants, the root's author, every
+   * reply's author and every user mentioned directly in a reply.
+   */
+  private threadFollows(room: Room, rootId: string, userId: string): boolean {
+    const own = this.threadSubs.get(userId)?.get(rootId);
+    if (own !== undefined) return own;
+    if (room.type === RoomType.DM) return true;
+    const root = (this.state.messages.get(room.id) ?? []).find((m) => m.id === rootId);
+    if (root?.authorId === userId) return true;
+    return this.threadReplies(room.id, rootId).some((m) => m.authorId === userId || this.threadMentions(m, userId));
+  }
+
+  /** One user's ThreadState (S2): unread = followed with someone else's reply after the marker. */
+  private threadStateOf(room: Room, rootId: string, userId: string): ThreadState {
+    const read = this.threadReads.get(userId)?.get(rootId) ?? '';
+    const subscribed = this.threadFollows(room, rootId, userId);
+    const newer = this.threadReplies(room.id, rootId).filter((m) => m.authorId !== userId && m.id > read);
+    return create(ThreadStateSchema, {
+      roomId: room.id,
+      rootId,
+      subscribed,
+      lastReadReplyId: read,
+      unread: subscribed && newer.length > 0,
+      mentioned: subscribed && newer.some((m) => this.threadMentions(m, userId)),
+    });
+  }
+
+  private emitThreadState(room: Room, rootId: string, userId: string): void {
+    this.toUser(userId, { event: { case: 'threadStateUpdate', value: { state: this.threadStateOf(room, rootId, userId) } } });
+  }
+
+  /** The live threads (root ids with live replies) of a room, the newest last reply first. */
+  private threadRootsOf(roomId: string): { rootId: string; last: Message }[] {
+    const last = new Map<string, Message>();
+    for (const m of this.state.messages.get(roomId) ?? []) if (m.threadRootId && !m.deleted) last.set(m.threadRootId, m);
+    return [...last.entries()].map(([rootId, m]) => ({ rootId, last: m })).sort((a, b) => b.last.id.localeCompare(a.last.id));
+  }
+
+  /** READY.thread_states (S2): followed threads with unread replies, the newest first, at most 50. */
+  private readyThreadStatesIfOn(userId: string, roomIds: readonly string[]): { threadStates: ThreadState[]; threadStatesTruncated: boolean } {
+    return this.threadsEnabled ? this.readyThreadStates(userId, roomIds) : { threadStates: [], threadStatesTruncated: false };
+  }
+
+  private readyThreadStates(userId: string, roomIds: readonly string[]): { threadStates: ThreadState[]; threadStatesTruncated: boolean } {
+    const all: { st: ThreadState; at: string }[] = [];
+    for (const id of roomIds) {
+      const room = this.state.rooms.get(id);
+      if (!room) continue;
+      for (const t of this.threadRootsOf(id)) {
+        const st = this.threadStateOf(room, t.rootId, userId);
+        if (st.unread) all.push({ st, at: t.last.id });
+      }
+    }
+    all.sort((a, b) => b.at.localeCompare(a.at));
+    return { threadStates: all.slice(0, 50).map((x) => x.st), threadStatesTruncated: all.length > 50 };
+  }
+
+  /** The live replies of a thread, oldest first. */
+  private threadReplies(roomId: string, rootId: string): Message[] {
+    return (this.state.messages.get(roomId) ?? []).filter((m) => m.threadRootId === rootId);
+  }
+
+  /** A root's summary; undefined = no live replies (the thread is gone). */
+  private threadSummaryOf(roomId: string, rootId: string): ThreadSummary | undefined {
+    const r = this.threadReplies(roomId, rootId);
+    const last = r[r.length - 1];
+    if (!last) return undefined;
+    const participantIds: string[] = [];
+    for (let i = r.length - 1; i >= 0 && participantIds.length < 5; i--) {
+      const a = r[i]?.authorId ?? '';
+      if (a && !participantIds.includes(a)) participantIds.push(a);
+    }
+    return create(ThreadSummarySchema, { replyCount: r.length, lastReplyId: last.id, ...(last.createdAt ? { lastReplyAt: last.createdAt } : {}), participantIds });
+  }
+
+  /** THREAD_UPDATE to the room; a deleted root's placeholder goes with its last reply. */
+  private emitThreadUpdate(room: Room, rootId: string): void {
+    const thread = this.threadSummaryOf(room.id, rootId);
+    if (!thread) {
+      const list = this.state.messages.get(room.id) ?? [];
+      const i = list.findIndex((m) => m.id === rootId && m.deleted);
+      if (i >= 0) list.splice(i, 1);
+    }
+    this.toWorkspace(room.workspaceId, { event: { case: 'threadUpdate', value: { workspaceId: room.workspaceId, roomId: room.id, rootId, ...(thread ? { thread } : {}) } } }, room.id);
+  }
+
+  /** THREAD_MESSAGE_UPDATE / _DELETE to the sessions with the thread open. */
+  private toThread(room: Room, rootId: string, ev: EventInit): void {
+    const d = create(DispatchEventSchema, ev);
+    for (const c of this.conns) if (c.userId && c.threads.has(rootId) && this.canView(room, c.userId)) this.sendDispatch(c, d);
+  }
+
+  /** Validates a new reply's root: a feed message of this room, not itself a reply (422 like S1). */
+  private threadRootFor(room: Room, rootId: string): Message {
+    const root = (this.state.messages.get(room.id) ?? []).find((m) => m.id === rootId);
+    if (!root || root.deleted) throw invalid('threadRootId', 'message not found in this room');
+    if (root.threadRootId) throw invalid('threadRootId', 'THREAD_NESTED');
+    if (room.type === RoomType.TASK || room.type === RoomType.NOTES) throw invalid('threadRootId', 'THREADS_NOT_HERE');
+    return root;
+  }
+
+  /**
+   * A new reply's fan-out (S2): THREAD_MESSAGE_CREATE to the addressees (followers and the directly
+   * mentioned, `subscribed: true`) and to the sessions with the thread open, then MESSAGE_CREATE of a
+   * broadcast one, then THREAD_UPDATE. The author's reply reads the thread (THREAD_STATE_UPDATE).
+   */
+  private emitReply(room: Room, msg: Message): void {
+    const rootId = msg.threadRootId;
+    const reads = this.threadReads.get(msg.authorId) ?? new Map<string, string>();
+    reads.set(rootId, msg.id);
+    this.threadReads.set(msg.authorId, reads);
+    const addressed = new Map<string, boolean>();
+    for (const c of this.conns) {
+      if (!c.userId || !this.canView(room, c.userId)) continue;
+      let to = addressed.get(c.userId);
+      if (to === undefined) {
+        to = c.userId !== msg.authorId && (this.threadFollows(room, rootId, c.userId) || this.threadMentions(msg, c.userId));
+        addressed.set(c.userId, to);
+      }
+      if (to || c.threads.has(rootId)) this.sendDispatch(c, create(DispatchEventSchema, { event: { case: 'threadMessageCreate', value: { workspaceId: room.workspaceId, message: msg, subscribed: to } } }));
+    }
+    this.emitThreadState(room, rootId, msg.authorId);
+    if (msg.threadBroadcast) this.toWorkspace(room.workspaceId, { event: { case: 'messageCreate', value: { workspaceId: room.workspaceId, message: msg } } }, room.id);
+    this.emitThreadUpdate(room, msg.threadRootId);
   }
 
   /** Full-text search stand-in: case-insensitive substring over rooms, newest first (cursor `before`). */
+  /**
+   * What a search looks into in a room (ADR-0192 §6): its feed, and with `threads` (threads=1) the
+   * live replies outside it — in a DM the user cleared, only of threads rooted after the mark.
+   */
+  private searchable(me: string, roomId: string, threads: boolean): Message[] {
+    const feed = this.visibleMessages(me, roomId);
+    if (!threads || !this.threadRooms.has(roomId)) return feed;
+    const floor = this.state.rooms.get(roomId)?.type === RoomType.DM ? this.dmStateOf(me, roomId).clearedBefore : '';
+    const replies = (this.state.messages.get(roomId) ?? []).filter((m) => m.threadRootId && !m.threadBroadcast && !m.deleted && (!floor || (m.id > floor && m.threadRootId > floor)));
+    return [...feed, ...replies];
+  }
+
+  /** A search hit's message ref: a reply outside the feed names its root (ADR-0192 §6). */
+  private hitRef(m: Message): { case: 'message'; value: { messageId: string; roomId: string; threadRootId: string } } {
+    return { case: 'message', value: { messageId: m.id, roomId: m.roomId, threadRootId: m.threadRootId && !m.threadBroadcast ? m.threadRootId : '' } };
+  }
+
   private search(c: Ctx, roomIds: string[]): void {
     const me = this.uid(c);
     const q = (c.url.searchParams.get('q') ?? '').trim().toLowerCase();
@@ -3213,9 +3448,10 @@ class MockImpl {
     const limit = Math.min(50, Math.max(1, Number(c.url.searchParams.get('limit') ?? '25') || 25));
     const before = c.url.searchParams.get('before') ?? '';
     const author = c.url.searchParams.get('author_id') ?? '';
+    const threads = c.url.searchParams.get('threads') === '1';
     const words = q.split(/\s+/);
     const hits = roomIds
-      .flatMap((id) => this.visibleMessages(me, id))
+      .flatMap((id) => this.searchable(me, id, threads))
       .filter((m) => (!before || m.id < before) && (!author || m.authorId === author))
       .filter((m) => words.every((w) => m.content.toLowerCase().includes(w)))
       .sort((a, b) => (a.id < b.id ? 1 : -1));
@@ -3232,7 +3468,9 @@ class MockImpl {
     sticker?: Sticker,
     forward?: MockForward,
     via: { viaBotId: string; via: string } = { viaBotId: '', via: '' },
+    thread: { rootId: string; broadcast: boolean } = { rootId: '', broadcast: false },
   ): Message {
+    if (thread.rootId) this.threadRootFor(room, thread.rootId);
     const attachments = attachmentIds.map((id) => {
       const f = this.state.files.get(id);
       if (!f || f.meta.uploaderId !== authorId) throw invalid('attachmentIds', `unknown attachment ${id}`);
@@ -3240,6 +3478,10 @@ class MockImpl {
     });
     const list = this.state.messages.get(room.id) ?? [];
     if (replyToId && !list.some((m) => m.id === replyToId)) throw invalid('replyToId', 'reply target not found');
+    // ADR-0192 quote rules: a broadcast reply quotes only feed messages; a thread reply only its thread.
+    const quoted = replyToId ? list.find((m) => m.id === replyToId) : undefined;
+    if (thread.rootId && quoted && quoted.id !== thread.rootId && quoted.threadRootId !== thread.rootId) throw invalid('replyToId', 'QUOTE_NOT_IN_THREAD');
+    if (thread.broadcast && quoted?.threadRootId && !quoted.threadBroadcast) throw invalid('replyToId', 'QUOTE_NOT_IN_FEED');
     const msg = create(MessageSchema, {
       id: nextId(this.state, 'message'),
       roomId: room.id,
@@ -3252,9 +3494,16 @@ class MockImpl {
       ...(sticker ? { sticker } : {}),
       ...(forward ? { forward: forwardOf(forward) } : {}),
       ...via,
+      threadRootId: thread.rootId,
+      threadBroadcast: thread.rootId ? thread.broadcast : false,
     });
     list.push(msg);
     this.state.messages.set(room.id, list);
+    if (thread.rootId) {
+      this.threadRooms.add(room.id);
+      this.emitReply(room, msg);
+      return msg;
+    }
     // The author has read their own message.
     const reads = this.state.readStates.get(authorId) ?? new Map<string, string>();
     reads.set(room.id, msg.id);
@@ -3307,11 +3556,11 @@ class MockImpl {
     return true;
   }
 
-  injectMessage(a: { roomId: string; authorId: string; content: string; replyToId?: string; attachments?: string[]; stickerId?: string; forward?: MockForward; viaBotId?: string; via?: string }): Message {
+  injectMessage(a: { roomId: string; authorId: string; content: string; replyToId?: string; attachments?: string[]; stickerId?: string; forward?: MockForward; viaBotId?: string; via?: string; threadRootId?: string; threadBroadcast?: boolean }): Message {
     const room = this.state.rooms.get(a.roomId);
     if (!room) throw notFound('room not found');
     const sticker = a.stickerId ? (this.findSticker(a.stickerId)?.sticker ?? this.state.deletedStickers.get(a.stickerId)) : undefined;
-    return this.createMessage(room, a.authorId, a.content, a.replyToId ?? '', '', a.attachments ?? [], sticker, a.forward, { viaBotId: a.viaBotId ?? '', via: a.via ?? '' });
+    return this.createMessage(room, a.authorId, a.content, a.replyToId ?? '', '', a.attachments ?? [], sticker, a.forward, { viaBotId: a.viaBotId ?? '', via: a.via ?? '' }, { rootId: a.threadRootId ?? '', broadcast: !!a.threadBroadcast });
   }
 
   // ------------------------------------------------ sticker packs (ADR-0030)
@@ -3841,6 +4090,28 @@ class MockImpl {
     this.route('GET', '/api/me/push-capabilities', (c) => {
       this.auth(c);
       sendMsg(c.res, 200, PushCapabilitiesResponseSchema, { providers: [{ provider: PushProvider.WEB, environment: 'production', appId: 'web-0123456789abcdef', publicKey: MOCK_VAPID_PUBLIC_KEY }] });
+    });
+
+    // MCP OAuth consent (ADR-0158, ADR-0196): any handle binds to a fixed request of a non-loopback
+    // https client with a long self-chosen name and a long host (visual `mcp-connect-consent`).
+    this.route('POST', '/api/mcp/oauth/requests/:id/bind', (c) => {
+      const { user } = this.auth(c);
+      send(
+        c.res,
+        200,
+        JSON.stringify({
+          clientName: 'Очень длинное название MCP-клиента, которое он выбрал себе сам — Connector Platform',
+          redirectUri: 'https://connector-platform.some-long-subdomain.example.com/connector/oauth/abc123',
+          loopback: false,
+          displayName: user.user.displayName,
+          email: user.email,
+          // A minute before the visual clock (harness NOW); never expires within a run.
+          createdAt: '2026-01-15T10:29:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z',
+          csrfToken: 'calab_mx_visual',
+        }),
+        'application/json',
+      );
     });
 
     this.route('GET', '/api/me/sessions', (c) => {
@@ -5083,7 +5354,7 @@ class MockImpl {
         this.search(c, [room.id]);
         return;
       }
-      const all = this.visibleMessages(this.uid(c), room.id);
+      const all = this.visibleMessages(this.uid(c), room.id, c.url.searchParams.get('threads') === '1');
       const limit = Math.min(100, Math.max(1, Number(c.url.searchParams.get('limit') ?? '50') || 50));
       const before = c.url.searchParams.get('before') ?? '';
       const after = c.url.searchParams.get('after') ?? '';
@@ -5146,8 +5417,98 @@ class MockImpl {
           return;
         }
       }
-      const message = this.createMessage(room, me, b.content, b.replyToId, b.nonce, b.attachmentIds, sticker);
+      const message = this.createMessage(room, me, b.content, b.replyToId, b.nonce, b.attachmentIds, sticker, undefined, undefined, { rootId: b.threadRootId, broadcast: b.threadBroadcast });
       sendMsg(c.res, 201, CreateMessageResponseSchema, { message });
+    });
+
+    // ADR-0192 section 3: the root (a placeholder when deleted) and a page of replies: newest first
+    // without a cursor / with `before`, ascending with `after`.
+    this.route('GET', '/api/rooms/:id/threads/:root', (c) => {
+      const me = this.uid(c);
+      const room = this.roomOrArchivedFor(c.params[0] ?? '', me);
+      const rootId = c.params[1] ?? '';
+      const root = (s().messages.get(room.id) ?? []).find((m) => m.id === rootId && !m.threadRootId);
+      if (!root) throw notFound('thread');
+      const all = this.threadReplies(room.id, rootId);
+      const limit = Math.min(100, Math.max(1, Number(c.url.searchParams.get('limit') ?? '50') || 50));
+      const before = c.url.searchParams.get('before') ?? '';
+      const after = c.url.searchParams.get('after') ?? '';
+      let replies: Message[];
+      let hasMore: boolean;
+      if (after) {
+        const newer = all.filter((m) => m.id > after);
+        replies = newer.slice(0, limit);
+        hasMore = newer.length > limit;
+      } else {
+        const older = before ? all.filter((m) => m.id < before) : all;
+        replies = older.slice(-limit).reverse();
+        hasMore = older.length > limit;
+      }
+      sendMsg(c.res, 200, GetThreadResponseSchema, {
+        root: this.msgOut(root, me),
+        replies: replies.map((m) => this.msgOut(m, me)),
+        hasMore,
+        state: this.threadStateOf(room, rootId, me),
+      });
+    });
+
+    // S2: follow / unfollow a live thread → the caller's ThreadState (+ THREAD_STATE_UPDATE).
+    this.route('PUT', '/api/rooms/:id/threads/:root/subscription', (c) => {
+      const me = this.uid(c);
+      const room = this.roomFor(c.params[0] ?? '', me);
+      const rootId = c.params[1] ?? '';
+      if (!this.threadSummaryOf(room.id, rootId)) throw notFound('thread');
+      const b = parseBody(c, UpdateThreadSubscriptionRequestSchema);
+      const mine = this.threadSubs.get(me) ?? new Map<string, boolean>();
+      mine.set(rootId, b.subscribed);
+      this.threadSubs.set(me, mine);
+      this.emitThreadState(room, rootId, me);
+      sendMsg(c.res, 200, ThreadStateSchema, this.threadStateOf(room, rootId, me));
+    });
+
+    // S2: the caller's followed threads of one workspace (or `dm=1`: DMs), the newest last reply
+    // first; cursor `before` = last_reply.id; unread_count only for unread ones, capped at 99.
+    this.route('GET', '/api/me/threads', async (c) => {
+      const me = this.uid(c);
+      if (this.threadsListGate) await this.threadsListGate.done;
+      const wsId = c.url.searchParams.get('workspace_id') ?? '';
+      const dm = c.url.searchParams.get('dm') === '1';
+      if (!wsId && !dm) throw invalid('workspace_id', 'workspace_id or dm=1 required');
+      if (wsId) this.workspaceFor(wsId, me);
+      const limit = Math.min(50, Math.max(1, Number(c.url.searchParams.get('limit') ?? '30') || 30));
+      const before = c.url.searchParams.get('before') ?? '';
+      const rooms = [...s().rooms.values()].filter((r) => (dm ? r.type === RoomType.DM : r.workspaceId === wsId && r.type !== RoomType.DM && r.type !== RoomType.NOTES) && this.canView(r, me));
+      const items = rooms
+        .flatMap((room) => this.threadRootsOf(room.id).map((t) => ({ room, ...t })))
+        .filter((t) => (!before || t.last.id < before) && this.threadFollows(t.room, t.rootId, me))
+        .sort((a, b) => b.last.id.localeCompare(a.last.id));
+      const page = items.slice(0, limit).flatMap((t) => {
+        const root = (s().messages.get(t.room.id) ?? []).find((m) => m.id === t.rootId);
+        if (!root) return [];
+        const state = this.threadStateOf(t.room, t.rootId, me);
+        const unreadCount = state.unread ? Math.min(99, this.threadReplies(t.room.id, t.rootId).filter((m) => m.authorId !== me && m.id > state.lastReadReplyId).length) : 0;
+        return [{ root: this.msgOut(root, me), lastReply: this.msgOut(t.last, me), state, unreadCount }];
+      });
+      sendMsg(c.res, 200, ListThreadsResponseSchema, { items: page, hasMore: items.length > limit });
+    });
+
+    this.route('PUT', '/api/rooms/:id/threads/:root/read', (c) => {
+      const me = this.uid(c);
+      const room = this.roomOrArchivedFor(c.params[0] ?? '', me);
+      const b = parseBody(c, UpdateThreadReadRequestSchema);
+      const rootId = c.params[1] ?? '';
+      // S2: without a subscription a no-op 204.
+      if (!this.threadFollows(room, rootId, me)) {
+        noContent(c.res);
+        return;
+      }
+      const mine = this.threadReads.get(me) ?? new Map<string, string>();
+      if (b.replyId > (mine.get(rootId) ?? '')) {
+        mine.set(rootId, b.replyId);
+        this.threadReads.set(me, mine);
+        this.emitThreadState(room, rootId, me);
+      }
+      noContent(c.res);
     });
 
     // ADR-0033: a copy of the message in another room / DM, by the caller, with `forward`.
@@ -5193,8 +5554,10 @@ class MockImpl {
       if (!b.content.trim() && !msg.attachments.length) throw invalid('content', 'empty message');
       msg.content = b.content;
       msg.editedAt = tick(s());
-      this.toWorkspace(room.workspaceId, { event: { case: 'messageUpdate', value: { workspaceId: room.workspaceId, message: msg } } }, room.id);
-      sendMsg(c.res, 200, UpdateMessageResponseSchema, { message: msg });
+      // ADR-0192: a reply's edit goes to its thread; a broadcast one to the room as well.
+      if (msg.threadRootId) this.toThread(room, msg.threadRootId, { event: { case: 'threadMessageUpdate', value: { workspaceId: room.workspaceId, message: msg } } });
+      if (!msg.threadRootId || msg.threadBroadcast) this.toWorkspace(room.workspaceId, { event: { case: 'messageUpdate', value: { workspaceId: room.workspaceId, message: msg } } }, room.id);
+      sendMsg(c.res, 200, UpdateMessageResponseSchema, { message: this.msgOut(msg, me) });
     });
 
     // Hide / show the link previews of a message (author or MANAGE_MESSAGES); not an edit.
@@ -5217,12 +5580,23 @@ class MockImpl {
       const msg = list[index];
       if (!msg) throw notFound('message not found');
       if (msg.authorId !== me) this.requireRoomPerm(room, me, MANAGE_MESSAGES);
-      list.splice(index, 1);
-      this.toWorkspace(
-        room.workspaceId,
-        { event: { case: 'messageDelete', value: { workspaceId: room.workspaceId, roomId: room.id, messageId: msg.id } } },
-        room.id,
-      );
+      // ADR-0192 section 1: a root with live replies stays as its placeholder (`thread_kept`).
+      const kept = !msg.threadRootId && !!this.threadSummaryOf(room.id, msg.id);
+      if (kept) {
+        list[index] = create(MessageSchema, { id: msg.id, roomId: room.id, ...(msg.createdAt ? { createdAt: msg.createdAt } : {}), deleted: true });
+        // S2 keeps subscriptions in their own table: the placeholder has no author, the root's author still follows.
+        const subs = this.threadSubs.get(msg.authorId) ?? new Map<string, boolean>();
+        if (!subs.has(msg.id)) subs.set(msg.id, true);
+        this.threadSubs.set(msg.authorId, subs);
+      } else list.splice(index, 1);
+      if (msg.threadRootId) this.toThread(room, msg.threadRootId, { event: { case: 'threadMessageDelete', value: { workspaceId: room.workspaceId, roomId: room.id, rootId: msg.threadRootId, messageId: msg.id } } });
+      if (!msg.threadRootId || msg.threadBroadcast)
+        this.toWorkspace(
+          room.workspaceId,
+          { event: { case: 'messageDelete', value: { workspaceId: room.workspaceId, roomId: room.id, messageId: msg.id, threadKept: kept } } },
+          room.id,
+        );
+      if (msg.threadRootId) this.emitThreadUpdate(room, msg.threadRootId);
       if (room.type === RoomType.TASK) this.boards.onCommentDeleted(room.id);
       noContent(c.res);
     });
@@ -5347,8 +5721,12 @@ class MockImpl {
       s().reactions.set(msg.id, byEmoji);
       msg.reactions = [...byEmoji].map(([e, u]) => create(ReactionSchema, { emoji: e, count: u.size }));
       if (changed) {
-        const value = { workspaceId: room.workspaceId, roomId: room.id, messageId: msg.id, userId: me, emoji };
-        this.toWorkspace(room.workspaceId, { event: add ? { case: 'messageReactionAdd', value } : { case: 'messageReactionRemove', value } }, room.id);
+        // ADR-0192: thread_root_id only on a reply outside the feed (its thread's sessions get it).
+        const threadOnly = msg.threadRootId && !msg.threadBroadcast ? msg.threadRootId : '';
+        const value = { workspaceId: room.workspaceId, roomId: room.id, messageId: msg.id, userId: me, emoji, threadRootId: threadOnly };
+        const ev: EventInit = { event: add ? { case: 'messageReactionAdd', value } : { case: 'messageReactionRemove', value } };
+        if (threadOnly) this.toThread(room, threadOnly, ev);
+        else this.toWorkspace(room.workspaceId, ev, room.id);
       }
       noContent(c.res);
     };
@@ -6591,7 +6969,7 @@ class MockImpl {
     });
     this.route('POST', '/__mock/message', (c) => {
       const b = ctl(c);
-      const msg = this.injectMessage({ roomId: str(b['roomId']), authorId: str(b['authorId']), content: str(b['content']), replyToId: str(b['replyToId']) });
+      const msg = this.injectMessage({ roomId: str(b['roomId']), authorId: str(b['authorId']), content: str(b['content']), replyToId: str(b['replyToId']), threadRootId: str(b['threadRootId']), threadBroadcast: b['threadBroadcast'] === true });
       send(c.res, 201, JSON.stringify(toJson(MessageSchema, msg, JSON_WRITE)), 'application/json');
     });
     this.route('POST', '/__mock/read', (c) => {
@@ -6991,6 +7369,17 @@ class MockImpl {
     this.syncExtensions(wsId);
   }
 
+  setSipNumber(number: string, userId: string, description = ''): void {
+    const wsId = IDS.workspaces.main;
+    const p = this.pbxOf(wsId);
+    const m = this.pbxMembers(wsId);
+    const old = p.exts.find((e) => e.number === number);
+    if (old) pbxUpdateExtension(p, m, old.id, create(UpdateSipExtensionRequestSchema, { userId }));
+    else if (!userId) pbxAddUnassignedExtension(p, wsId, nextId(this.state, 'file'), tick(this.state), number, description);
+    else pbxCreateExtension(p, m, wsId, nextId(this.state, 'file'), tick(this.state), create(CreateSipExtensionRequestSchema, { number, userId, description }));
+    this.syncExtensions(wsId);
+  }
+
   private sipPromptHold: Promise<void> | null = null;
 
   holdSipPrompt(): () => void {
@@ -7171,12 +7560,24 @@ class MockImpl {
   }
 
   /**
-   * «Активные звонки» (ADR-0128): an inbound call in «Главное меню», one ringing «Отдел продаж»
-   * (Борис, Вера), one Вера answered 2 min ago and an outbound one talking in «Созвон» →
-   * SIP_CALLS_CHANGED.
+   * «Сейчас» (ADR-0128): an inbound call in «Главное меню», one ringing «Отдел продаж» (Борис, Вера),
+   * one Вера answered 2 min ago and an outbound one talking in «Созвон» → SIP_CALLS_CHANGED;
+   * `empty` — the live calls end (one SIP_CALLS_CHANGED).
    */
-  seedSipActiveCalls(): void {
+  seedSipActiveCalls(opts: { empty?: boolean; base?: number } = {}): void {
     const ws = IDS.workspaces.main;
+    this.sipLiveMasked = false;
+    const now = opts.base ?? Date.parse('2026-01-15T13:30:00+03:00');
+    if (opts.empty) {
+      for (const c of this.state.sipCalls.values()) {
+        if (c.workspaceId !== ws || !isLiveSipStatus(c.status)) continue;
+        c.status = SipCallStatus.ENDED;
+        c.reason = 'remote';
+        c.endedAt = timestampFromMs(Date.now());
+      }
+      this.toWorkspace(ws, { event: { case: 'sipCallsChanged', value: { workspaceId: ws } } });
+      return;
+    }
     const inbound = (number: string, agoMs: number, extra: Partial<SipCall>): void => {
       const id = nextId(this.state, 'file');
       this.state.sipCalls.set(
@@ -7187,16 +7588,24 @@ class MockImpl {
           number,
           direction: SipCallDirection.IN,
           status: SipCallStatus.RINGING,
-          startedAt: timestampFromMs(Date.now() - agoMs),
+          startedAt: timestampFromMs(now - agoMs),
           participantIdentity: `sip_${number}`,
           ...extra,
         }),
       );
     };
     inbound('+79161234567', 8_000, { route: 'menu', via: 'Главное меню' });
-    inbound('+79035550142', 21_000, { route: 'group', via: 'Отдел продаж', ringingUserIds: [IDS.users.boris, IDS.users.vera] });
-    inbound('+74957001122', 134_000, { status: SipCallStatus.ACTIVE, answeredBy: IDS.users.vera, answeredAt: timestampFromMs(Date.now() - 120_000), route: 'ext' });
-    this.placeSipCall(IDS.rooms.call, IDS.users.anna, '+79262223344', SipCallStatus.ACTIVE, 300_000);
+    inbound('+79035550142', 42_000, { route: 'group', via: 'Отдел продаж', ringingUserIds: [IDS.users.boris, IDS.users.vera] });
+    inbound('+78123334455', 404_000, { status: SipCallStatus.ACTIVE, answeredBy: IDS.users.vera, answeredAt: timestampFromMs(now - 384_000), route: 'ext' });
+    const room = this.state.sipCalls.get(this.placeSipCall(IDS.rooms.call, IDS.users.anna, '+79262223344', SipCallStatus.ACTIVE, 300_000));
+    if (room) Object.assign(room, { startedAt: timestampFromMs(now - 765_000), answeredAt: timestampFromMs(now - 760_000) });
+  }
+
+  private sipLiveMasked = false;
+
+  setSipLiveMasked(on: boolean): void {
+    this.sipLiveMasked = on;
+    this.toWorkspace(IDS.workspaces.main, { event: { case: 'sipCallsChanged', value: { workspaceId: IDS.workspaces.main } } });
   }
 
   placeSipCall(roomId: string, byUserId: string, number: string, status = SipCallStatus.DIALING, answeredAgoMs?: number, extension = ''): string {
@@ -7545,7 +7954,7 @@ class MockImpl {
       if (scope !== 'mine' && scope !== 'all') throw invalid('scope', 'scope: mine | all');
       if (scope === 'all' && !all) throw forbidden('VIEW_JOURNALS required');
       const filter = sp.get('filter') ?? '';
-      if (filter && filter !== 'missed' && filter !== 'in' && filter !== 'out') throw invalid('filter', 'filter: missed | in | out');
+      if (filter && filter !== 'missed' && filter !== 'in' && filter !== 'out' && filter !== 'recorded') throw invalid('filter', 'filter: missed | in | out | recorded');
       const user = sp.get('user') ?? '';
       if (user && scope !== 'all') throw invalid('user', 'user: with scope=all only');
       const limit = Number(sp.get('limit') || '50');
@@ -7555,7 +7964,7 @@ class MockImpl {
         ws,
         me,
         scope,
-        filter: filter as '' | 'missed' | 'in' | 'out',
+        filter: filter as '' | 'missed' | 'in' | 'out' | 'recorded',
         user,
         q: sp.get('q') ?? '',
         from: time(sp.get('from'), 'from'),
@@ -7762,18 +8171,29 @@ class MockImpl {
       sendMsg(c.res, 200, TestSipResponseSchema, { ok, message, sipStatus: 0 });
     });
 
-    // ADR-0128: the live calls with their step (sip/active.go). The mock keeps the step in the
-    // call's `route` («menu» / «group» / «ext») and its name in `via`.
+    // ADR-0128 (CBF-314 R3): the live calls with their step (sip/active.go) — MANAGE_INTEGRATIONS or
+    // VIEW_JOURNALS, never a guest; the number whole and the caller ID with VIEW_JOURNALS, else
+    // masked (setSipLiveMasked forces the masked answer). The mock keeps the step in the call's
+    // `route` («menu» / «group» / «ext») and its name in `via`.
     this.route('GET', '/api/workspaces/:id/sip/calls', (c) => {
-      const { wsId } = this.sipAdmin(c);
+      const me = this.uid(c);
+      const { ws, m } = this.workspaceFor(c.params[0] ?? '', me);
+      const perms = workspacePermissions(this.memberRoles(m));
+      if (m.role === WorkspaceRole.GUEST || !(has(perms, PERMISSION_BITS.MANAGE_INTEGRATIONS) || has(perms, PERMISSION_BITS.VIEW_JOURNALS))) {
+        throw forbidden('MANAGE_INTEGRATIONS or VIEW_JOURNALS required');
+      }
+      const full = has(perms, PERMISSION_BITS.VIEW_JOURNALS) && !this.sipLiveMasked;
       const calls = [...this.state.sipCalls.values()]
-        .filter((x) => x.workspaceId === wsId && isLiveSipStatus(x.status))
+        .filter((x) => x.workspaceId === ws.id && isLiveSipStatus(x.status))
         .map((x) => {
           const call = clone(SipCallSchema, x);
-          if (x.status === SipCallStatus.ACTIVE) return { call, step: SipActiveStep.CONNECTED };
-          if (x.direction === SipCallDirection.OUT) return { call, step: SipActiveStep.DIALING };
-          if (x.route === 'menu') return { call, step: SipActiveStep.MENU, stepName: x.via };
-          return { call, step: SipActiveStep.RINGING, stepName: x.route === 'group' ? x.via : '' };
+          if (full && (call.direction === SipCallDirection.IN || call.origin === SipCallOrigin.PERSONAL)) Object.assign(call, this.callerIdOf(ws.id, call.number));
+          if (!full) Object.assign(call, { number: maskSipNumber(call.number), participantIdentity: '', providerCallId: '', callerName: '', callerCompany: '', contactId: '', callerUserId: '' });
+          const base = { call, numberMasked: !full };
+          if (x.status === SipCallStatus.ACTIVE) return { ...base, step: SipActiveStep.CONNECTED };
+          if (x.direction === SipCallDirection.OUT) return { ...base, step: SipActiveStep.DIALING };
+          if (x.route === 'menu') return { ...base, step: SipActiveStep.MENU, stepName: x.via };
+          return { ...base, step: SipActiveStep.RINGING, stepName: x.route === 'group' ? x.via : '' };
         });
       sendMsg(c.res, 200, ListSipActiveCallsResponseSchema, { calls });
     });
@@ -7872,6 +8292,20 @@ class MockImpl {
   releaseFiles(): void {
     this.fileGate?.release();
     this.fileGate = null;
+  }
+
+  private threadsListGate: { done: Promise<void>; release: () => void } | null = null;
+
+  holdThreadsList(): void {
+    if (this.threadsListGate) return;
+    let release = (): void => undefined;
+    const done = new Promise<void>((r) => (release = r));
+    this.threadsListGate = { done, release };
+  }
+
+  releaseThreadsList(): void {
+    this.threadsListGate?.release();
+    this.threadsListGate = null;
   }
 
   setGptunnel(workspaceId: string, pairedBy: string | null): void {
@@ -8152,7 +8586,7 @@ class MockImpl {
     for (const [id, inv] of s.roomInvites) if (inv.roomId === room.id) s.roomInvites.delete(id);
     s.rooms.delete(room.id);
     room.archivedAt = timestampFromMs(this.calNow());
-    room.messageCount = (s.messages.get(room.id) ?? []).length;
+    room.messageCount = (s.messages.get(room.id) ?? []).filter((m) => !m.threadRootId || m.threadBroadcast).length; // feed messages (ADR-0192)
     this.archivedRooms.set(room.id, room);
   }
 
@@ -8420,6 +8854,23 @@ class MockImpl {
         sendMsg(c.res, 200, RetryRecordingResponseSchema, { recording: card });
       });
     }
+
+    // «Перезапустить транскрибацию и саммари» (CBF-280): DONE with its audio kept, or FAILED
+    // after the file reached GPTunneL while our copy is here → UPLOADING (a new recording in
+    // GPTunneL); the card follows the re-run by MESSAGE_UPDATE.
+    this.route('POST', '/api/rooms/:id/recordings/:rid/retranscribe', (c) => {
+      const { room } = this.recordingRoom(c);
+      const msg = (s().messages.get(room.id) ?? []).find((m) => m.system?.payload.case === 'recording' && m.system.payload.value.recordingId === c.params[1]);
+      const p = msg?.system?.payload;
+      if (!msg || p?.case !== 'recording') throw notFound('recording not found');
+      const card = p.value;
+      const busy = card.status === RecordingStatus.RECORDING || card.status === RecordingStatus.UPLOADING || card.status === RecordingStatus.PROCESSING;
+      const noAudio = (card.status === RecordingStatus.DONE && !card.audioUntil) || (card.status === RecordingStatus.FAILED && (card.notUploaded || card.fileGone));
+      if (busy) throw conflict('the recording is still being processed');
+      if (noAudio) throw new HttpError(409, ErrorCode.FILE_GONE, 'no audio left to send');
+      this.updateRecordingCard(msg.id, { status: RecordingStatus.UPLOADING, error: '' });
+      sendMsg(c.res, 200, RetryRecordingResponseSchema, { recording: card });
+    });
 
     // The transcript kept on the server (docs/09 #47): VIEW_ROOM; 404 without one.
     this.route('GET', '/api/rooms/:id/recordings/:rid/transcript', (c) => {
@@ -9244,7 +9695,7 @@ class MockImpl {
       organizerId: organizer, record: a.record ?? false, repeat: a.repeat ?? EventRepeat.UNSPECIFIED,
       holidayCalendar: a.repeat === EventRepeat.WORKDAYS ? 'ru' : '',
       ...(a.repeatUntilMs ? { repeatUntil: timestampFromMs(a.repeatUntilMs) } : {}),
-      attendees, createdAt: timestampFromMs(nowMs), updatedAt: timestampFromMs(nowMs),
+      attendees, createdAt: timestampFromMs(nowMs), updatedAt: timestampFromMs(nowMs), icalUid: a.icalUid ?? '',
     });
     const rec: CalEventRec = { ev, exceptions: new Set(), recordings: new Map() };
     this.calEvents.set(id, rec);
@@ -9354,7 +9805,7 @@ class MockImpl {
         return t ? { task: b().taskOut(t, me, true) } : {};
       }
       const g = b().getTask(id, me);
-      return { task: g.task, subtasks: g.subtasks, related: g.related, lockedRelated: g.lockedRelated, ...(g.parent ? { parent: g.parent } : {}), ...(g.room ? { room: this.roomOut(g.room) } : {}), board: g.board };
+      return { task: g.task, subtasks: g.subtasks, related: g.related, lockedRelated: g.lockedRelated, mentions: g.mentions, ...(g.parent ? { parent: g.parent } : {}), ...(g.room ? { room: this.roomOut(g.room) } : {}), board: g.board };
     };
     const filterOf = (c: Ctx): TaskFilter | undefined => {
       const raw = q(c, 'filter');
@@ -9682,6 +10133,11 @@ class MockImpl {
       const r = parseBody(c, TaskApprovalRequestSchema);
       sendMsg(c.res, 200, TaskResponseSchema, taskRes(b().vote(c.params[0] ?? '', me, r.decision, r.comment).task.id, me));
     });
+    // CBF-311, ADR-0194: the task keys of a task's texts the caller may open.
+    this.boardRoute('GET', '/api/tasks/:id/keys', (c, me) => {
+      const keys = q(c, 'keys').split(',').map((k) => k.trim().toUpperCase()).filter(Boolean);
+      sendMsg(c.res, 200, TaskKeysResponseSchema, { tasks: b().resolveKeys(c.params[0] ?? '', me, keys) });
+    });
     this.boardRoute('PUT', '/api/tasks/:id/relations', (c, me) => {
       const r = parseBody(c, SetTaskRelationRequestSchema);
       sendMsg(c.res, 200, TaskResponseSchema, taskRes(b().setRelation(c.params[0] ?? '', me, r.relatedId, r.kind, true).task.id, me, true));
@@ -9689,6 +10145,10 @@ class MockImpl {
     this.boardRoute('DELETE', '/api/tasks/:id/relations', (c, me) => {
       const kind = asEnum(TaskRelationKind, Number(q(c, 'kind')));
       sendMsg(c.res, 200, TaskResponseSchema, taskRes(b().setRelation(c.params[0] ?? '', me, q(c, 'related_id'), kind, false).task.id, me, true));
+    });
+    this.boardRoute('DELETE', '/api/tasks/:id/git-links/:link', (c, me) => {
+      b().unlinkGit(c.params[0] ?? '', me, c.params[1] ?? '');
+      c.res.writeHead(204).end();
     });
     // ADR-0076: watchers.
     this.boardRoute('PUT', '/api/tasks/:id/watchers', (c, me) => {
@@ -10211,6 +10671,13 @@ class MockImpl {
             ? { event: { case: 'wikiPageRemove', value: { workspaceId: wsId, pageId: page.id, parentId: page.parentId } } }
             : { event: { case: 'wikiPageUpsert', value: { workspaceId: wsId, page: { ...page, myBits: bits, shared: false, link: undefined } } } };
         }),
+      // CBF-303: the subscribers of a page, to its viewers (the access chain is server-internal).
+      emitSubs: (wsId, page, ids, bitsOf) =>
+        this.fanout((u) => {
+          const bits = this.member(wsId, u) ? bitsOf(u) : 0n;
+          if (!(bits & WIKI_BITS.VIEW)) return null;
+          return { event: { case: 'wikiPageSubscribersUpdate', value: { workspaceId: wsId, pageId: page.id, subscriberIds: [...ids] } } };
+        }),
     });
   }
 
@@ -10231,22 +10698,41 @@ class MockImpl {
     const coverId = nextId(this.state, 'file');
     const coverMeta = create(FileMetaSchema, fileMeta(coverId, ws, U.anna, 'cover.png', 'image/png', coverBytes, at('2026-01-10T10:00:00Z'), { width: 960, height: 240 }));
     this.state.files.set(coverId, { meta: coverMeta, bytes: coverBytes, thumbnail: { bytes: coverBytes, mime: 'image/png' } });
+    // A voice note of the page (CBF-301): the shared voice-note.ogg fixture with its waveform,
+    // and the jingle as an uploaded (titled, no waveform) audio file.
+    const voiceBytes = readFileSync(new URL('./fixtures/voice-note.ogg', import.meta.url));
+    const voiceId = this.storeFile(ws, U.anna, { name: 'voice-2026-01-14-16-00-00.ogg', mime: 'audio/ogg', bytes: voiceBytes }, { durationMs: 5010, waveform: VOICE_WAVEFORM });
+    const jingleBytes = readFileSync(new URL('./fixtures/release-jingle.mp3', import.meta.url));
+    const jingleId = this.storeFile(ws, U.anna, { name: 'Команда Calab - Джингл релиза.mp3', mime: 'audio/mpeg', bytes: jingleBytes });
+    const waveB64 = (() => {
+      let s = '';
+      for (const b of VOICE_WAVEFORM) s += String.fromCharCode(b);
+      return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    })();
     const handbookMd = [
       '## Зачем этот раздел',
       'Здесь собрано всё, что нужно знать новому человеку в команде: как мы работаем, где что лежит и к кому идти с вопросами. Страницы правят все — если видите неточность, исправьте **сразу**.',
+      `![audio](calaba-audio:${voiceId} "=5010 ${waveB64}")`,
       '## Первая неделя',
-      '- [x] Получить доступ к Calab и рабочей почте',
+      '- [x] Получить доступ к Calab и рабочую почту',
       '- [x] Познакомиться с командой на утренней планёрке',
       '- [ ] Пройти онбординг по продукту',
       '- [ ] Выбрать первую задачу с меткой `good first issue`',
       '> Не бойтесь задавать вопросы — лучше спросить дважды, чем гадать.',
       '## Полезные команды',
       '```bash\npnpm install && make gen\npnpm dev:desktop\n```',
+      `![Джингл релиза](calaba-audio:${jingleId})`,
       '## Кто за что отвечает',
       '| Область | Ответственный |\n| --- | --- |\n| Голос и видео | Борис |\n| Дизайн | Вера |\n| Релизы | Анна |',
     ].join('\n\n');
     const handbook = w.put({ workspaceId: ws, title: 'Справочник команды', icon: '📘', cover: coverMeta, ownerId: U.anna, createdAt: at('2026-01-05T09:00:00Z'), updatedAt: at('2026-01-14T16:20:00Z'), updatedBy: U.vera, preview: 'Здесь собрано всё, что нужно знать новому человеку в команде' }, handbookMd);
     w.seedLink(handbook.id, WIKI_PUBLIC_CODE, true);
+    // Comments of the handbook (CBF-302): an open thread with a reply (anna's), a resolved one
+    // (boris's) and one whose anchor points at a phrase no longer in the text («фрагмент удалён»).
+    const openRoot = w.seedComment(handbook.id, U.anna, 'Здесь стоит сослаться на онбординг-чеклист, он уже есть ниже.', { phrase: 'новому человеку', atMs: Date.parse('2026-01-12T11:00:00Z') });
+    w.seedComment(handbook.id, U.boris, 'Да, и добавить ответственных за первый день.', { parentId: openRoot.id, atMs: Date.parse('2026-01-12T11:20:00Z') });
+    w.seedComment(handbook.id, U.boris, 'Спорно: чек-лист ниже уже закрывает это.', { phrase: 'Не бойтесь задавать вопросы', resolved: true, atMs: Date.parse('2026-01-13T09:00:00Z') });
+    w.seedComment(handbook.id, U.vera, 'Старое замечание к удалённому абзацу.', { phrase: 'этого текста давно нет', atMs: Date.parse('2026-01-10T15:00:00Z') });
     const onboarding = w.put({ workspaceId: ws, parentId: handbook.id, title: 'Онбординг', icon: '🚀', ownerId: U.anna }, '## Добро пожаловать\n\nПервые шаги в команде.');
     w.put({ workspaceId: ws, parentId: onboarding.id, title: 'Первый день', ownerId: U.anna }, 'Что сделать в первый день.');
     const processes = w.put({ workspaceId: ws, parentId: handbook.id, title: 'Процессы', icon: '⚙️', ownerId: U.boris, preview: 'Как мы выпускаем релизы и смотрим код' }, 'Как мы выпускаем релизы и смотрим код.');
@@ -10257,8 +10743,17 @@ class MockImpl {
     w.put({ workspaceId: ws, parentId: meetings.id, title: 'Ретро 14.01', ownerId: U.boris }, 'Что получилось, что нет.');
     const drafts = w.put({ workspaceId: ws, title: 'Черновики', icon: '📝', ownerId: U.anna, restricted: true }, 'Наброски.');
     w.perms.set(drafts.id, [create(WikiPermissionEntrySchema, { targetType: PermissionTargetType.USER, targetId: U.boris, allow: WIKI_BITS.VIEW | WIKI_BITS.WRITE })]);
+    // Document templates (CBF-304): ordinary pages with the flag — never tree rows, offered at
+    // creation. «Протокол встречи» carries a filled document; «Отчёт по неделе» a skeleton one.
+    w.put({ workspaceId: ws, title: 'Протокол встречи', icon: '📄', ownerId: U.vera, template: true, updatedAt: at('2026-01-15T09:30:00Z') }, '## Участники\n\n- \n\n## Повестка\n\n1. \n\n## Решения\n\n| Решение | Ответственный | Срок |\n| --- | --- | --- |\n| | | |\n\n## Задачи\n\n- [ ] ');
+    w.put({ workspaceId: ws, title: 'Отчёт по неделе', icon: '📊', ownerId: U.boris, template: true, updatedAt: at('2026-01-11T17:00:00Z') }, '## Что сделано\n\n- \n\n## Цифры недели\n\n| Метрика | Значение |\n| --- | --- |\n| | |\n\n## Планы на следующую неделю\n\n1. ');
     w.put({ workspaceId: ws, title: 'Старый регламент', icon: '📄', ownerId: U.anna, trashedAt: at('2026-01-14T10:00:00Z'), trashedBy: U.anna, trashedRoot: true }, 'Устарело.');
     w.put({ workspaceId: ws, title: 'Заметки Q3', ownerId: U.vera, trashedAt: at('2026-01-13T09:00:00Z'), trashedBy: U.vera, trashedRoot: true }, 'Заметки.');
+    // CBF-303: the handbook's subscribers (its author and Борис); «Встречи» — only Анна, so the
+    // logged-in owner meets the quiet bell.
+    w.seedSubscriber(handbook.id, U.anna, U.anna);
+    w.seedSubscriber(handbook.id, U.boris, U.anna);
+    w.seedSubscriber(meetings.id, U.anna, U.boris);
     w.addVersion(handbook.id, '## Зачем этот раздел\n\nЗдесь собрано всё, что нужно знать новому человеку.\n\n## Первая неделя\n\n- [ ] Получить доступ к Calab\n- [ ] Пройти онбординг', [U.anna], at('2026-01-12T11:00:00Z'));
     w.addVersion(handbook.id, handbookMd.replace('**сразу**', 'сразу').replace('- [x] Познакомиться', '- [ ] Познакомиться'), [U.anna, U.vera], at('2026-01-14T15:40:00Z'));
   }
@@ -10287,6 +10782,10 @@ class MockImpl {
       const b = parseBody(c, CreateWikiPageRequestSchema);
       sendMsg(c.res, 201, WikiPageResponseSchema, { page: w().create(p0(c), me, b) });
     });
+    // The workspace's document templates (CBF-304): what creation offers.
+    this.wikiRoute('GET', '/api/workspaces/:id/wiki/templates', (c, me) => {
+      sendMsg(c.res, 200, ListWikiTemplatesResponseSchema, { templates: w().templates(p0(c), me) });
+    });
     // Search of the wiki / canvas section only (the one the section's tree uses): the shape of the real server's answer.
     this.wikiRoute('GET', '/api/search', (c, me) => {
       const type = q(c, 'type');
@@ -10304,7 +10803,7 @@ class MockImpl {
         if (words.length === 0) throw invalid('q', 'search query has no words');
         const start = Number(q(c, 'cursor')) || 0;
         const found = this.dmsOf(me)
-          .flatMap((d) => this.visibleMessages(me, d.room?.id ?? ''))
+          .flatMap((d) => this.searchable(me, d.room?.id ?? '', q(c, 'threads') === '1'))
           .filter((m) => words.every((x) => m.content.toLowerCase().includes(x)))
           .sort((a, b) => (a.id < b.id ? 1 : -1));
         const page = found.slice(start, start + limit);
@@ -10314,7 +10813,31 @@ class MockImpl {
               type: SearchType.MESSAGES,
               totalEstimate: found.length,
               nextCursor: start + limit < found.length ? String(start + limit) : '',
-              items: page.map((m) => ({ snippet: markHit(m.content, words[0] ?? ''), authorId: m.authorId, ...(m.createdAt ? { at: m.createdAt } : {}), ref: { case: 'message' as const, value: { messageId: m.id, roomId: m.roomId } } })),
+              items: page.map((m) => ({ snippet: markHit(m.content, words[0] ?? ''), authorId: m.authorId, ...(m.createdAt ? { at: m.createdAt } : {}), ref: this.hitRef(m) })),
+            },
+          ],
+        });
+        return;
+      }
+      if ((!type || type === 'messages') && q(c, 'threads') === '1') {
+        // The messages section over the rooms with threads only (ADR-0192 §6: the feed and the
+        // replies outside it) — the other rooms keep the old empty answer, so no other screen moves.
+        const words = q(c, 'q').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        if (words.length === 0) throw invalid('q', 'search query has no words');
+        const scope = q(c, 'scope');
+        const found = [...this.threadRooms]
+          .map((id) => this.state.rooms.get(id))
+          .filter((r): r is Room => !!r && (scope === 'all' || r.workspaceId === scope) && this.canView(r, me))
+          .flatMap((r) => this.searchable(me, r.id, true))
+          .filter((m) => words.every((x) => m.content.toLowerCase().includes(x)))
+          .sort((a, b) => (a.id < b.id ? 1 : -1));
+        const page = found.slice(0, type ? limit : 4);
+        sendMsg(c.res, 200, SearchResponseSchema, {
+          sections: [
+            {
+              type: SearchType.MESSAGES,
+              totalEstimate: found.length,
+              items: page.map((m) => ({ snippet: markHit(m.content, words[0] ?? ''), authorId: m.authorId, workspaceId: this.state.rooms.get(m.roomId)?.workspaceId ?? '', ...(m.createdAt ? { at: m.createdAt } : {}), ref: this.hitRef(m) })),
             },
           ],
         });
@@ -10353,6 +10876,10 @@ class MockImpl {
       noContent(c.res);
     });
     this.wikiRoute('GET', '/api/wiki/pages/:id/path', (c, me) => sendMsg(c.res, 200, WikiPathResponseSchema, { pages: w().path(p0(c), me) }));
+    this.wikiRoute('POST', '/api/wiki/pages/:id/template', (c, me) => {
+      const b = parseBody(c, SetWikiPageTemplateRequestSchema);
+      sendMsg(c.res, 200, WikiPageResponseSchema, { page: w().setTemplate(p0(c), me, b.template) });
+    });
     this.wikiRoute('POST', '/api/wiki/pages/:id/trash', (c, me) => sendMsg(c.res, 200, WikiPageResponseSchema, { page: w().trash(p0(c), me) }));
     this.wikiRoute('POST', '/api/wiki/pages/:id/restore', (c, me) => sendMsg(c.res, 200, WikiPageResponseSchema, { page: w().restore(p0(c), me) }));
     this.wikiRoute('GET', '/api/wiki/pages/:id/permissions', (c, me) => sendMsg(c.res, 200, WikiPermissionsResponseSchema, w().permissions(p0(c), me)));
@@ -10375,6 +10902,12 @@ class MockImpl {
       c.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(state.length) });
       c.res.end(Buffer.from(state));
     });
+    // Subscriptions (CBF-303): list / subscribe / unsubscribe, the read mark, the notice history.
+    this.wikiRoute('GET', '/api/wiki/pages/:id/subscribers', (c, me) => sendMsg(c.res, 200, WikiSubscribersResponseSchema, { subscribers: w().listSubscribers(p0(c), me) }));
+    this.wikiRoute('PUT', '/api/wiki/pages/:id/subscribers/:uid', (c, me) => sendMsg(c.res, 200, WikiSubscribersResponseSchema, { subscribers: w().setSubscriber(p0(c), c.params[1] ?? '', me) }));
+    this.wikiRoute('DELETE', '/api/wiki/pages/:id/subscribers/:uid', (c, me) => sendMsg(c.res, 200, WikiSubscribersResponseSchema, { subscribers: w().removeSubscriber(p0(c), c.params[1] ?? '', me) }));
+    this.wikiRoute('PUT', '/api/wiki/pages/:id/read', (c) => noContent(c.res));
+    this.route('GET', '/api/me/wiki-notices', (c) => sendMsg(c.res, 200, ListWikiNoticesResponseSchema, { entries: [] }));
     // Public pages (ADR-0096 §6): anonymous, no sockets.
     const pub = (h: (c: Ctx) => void): ((c: Ctx) => void) => (c) => {
       try {
@@ -10413,6 +10946,29 @@ class MockImpl {
         send(c.res, 200, f.bytes, f.meta.mime, { 'Cache-Control': 'no-store' });
       }),
     );
+    // Comments of a page (CBF-302, ADR-0189). Shapes as the server's; no event fan-out — the writer's client applies its own answer.
+    this.wikiRoute('GET', '/api/wiki/pages/:id/comments', (c, me) => {
+      const r = w().listComments(p0(c), me, q(c, 'resolved') !== 'all');
+      sendMsg(c.res, 200, ListWikiPageCommentsResponseSchema, { comments: r.comments, openThreads: r.openThreads });
+    });
+    this.wikiRoute('POST', '/api/wiki/pages/:id/comments', (c, me) => {
+      const b = parseBody(c, CreateWikiPageCommentRequestSchema);
+      sendMsg(c.res, 201, WikiPageCommentResponseSchema, { comment: w().addComment(p0(c), me, { body: b.body, parentId: b.parentId, anchor: b.anchor }) });
+    });
+    this.wikiRoute('PATCH', '/api/wiki/pages/:id/comments/:cid', (c, me) => {
+      const b = parseBody(c, UpdateWikiPageCommentRequestSchema);
+      sendMsg(c.res, 200, WikiPageCommentResponseSchema, { comment: w().updateComment(c.params[1] ?? '', me, { body: b.body }) });
+    });
+    this.wikiRoute('DELETE', '/api/wiki/pages/:id/comments/:cid', (c, me) => {
+      w().removeComment(c.params[1] ?? '', me);
+      c.res.writeHead(204).end();
+    });
+    this.wikiRoute('POST', '/api/wiki/pages/:id/comments/:cid/resolve', (c, me) => {
+      sendMsg(c.res, 200, WikiPageCommentResponseSchema, { comment: w().resolveComment(c.params[1] ?? '', me, true, () => false) });
+    });
+    this.wikiRoute('POST', '/api/wiki/pages/:id/comments/:cid/unresolve', (c, me) => {
+      sendMsg(c.res, 200, WikiPageCommentResponseSchema, { comment: w().resolveComment(c.params[1] ?? '', me, false, () => false) });
+    });
     this.wikiRoute('POST', '/api/wiki/pages/:id/files', async (c, me) => {
       const page = w().get(p0(c), me);
       w().canUpload(page.id, me);
@@ -10663,7 +11219,7 @@ class MockImpl {
       const created = this.addEvent({
         workspaceId: wsId, organizerId: me, title: b.title, description: b.description, startMs: ms(b.startsAt), endMs: ms(b.endsAt),
         allDay: b.allDay, tz: b.tz || 'UTC', record: b.record, roomId: b.roomId, repeat: b.repeat, repeatUntilMs: ms(b.repeatUntil),
-        attendees: b.attendees.map((x) => ({ userId: x.userId, email: x.email, required: x.required })),
+        attendees: b.attendees.map((x) => ({ userId: x.userId, email: x.email, required: x.required })), icalUid: b.icalUid,
       });
       const { rec, canEdit } = this.calRec(created.id, me);
       sendMsg(c.res, 201, CalendarEventResponseSchema, { event: eventOut(rec, null, 'full', me, canEdit) });
@@ -10877,6 +11433,21 @@ class MockImpl {
       rows.sort((a, b) => a.occ.startMs - b.occ.startMs);
       const events = rows.map((r) => eventOut(r.rec, r.occ, r.v.view, me, r.v.canEdit));
       sendMsg(c.res, 200, TodayCalendarEventsResponseSchema, { count: events.length, events });
+    });
+
+    // CBF-310: my live meetings made from the mail invitation with this UID, in every workspace.
+    this.route('GET', '/api/me/events/by-uid', (c) => {
+      const me = this.uid(c);
+      notBot(me);
+      const uid = c.url.searchParams.get('uid') ?? '';
+      if (!uid) throw invalid('uid', 'required');
+      const events: CalendarEvent[] = [];
+      for (const rec of this.calEvents.values()) {
+        if (rec.ev.icalUid !== uid || rec.ev.cancelledAt || !involves(rec.ev, me)) continue;
+        const v = this.calView(rec, me);
+        if (v) events.push(eventOut(rec, null, v.view, me, v.canEdit));
+      }
+      sendMsg(c.res, 200, CalendarEventsByUidResponseSchema, { events });
     });
 
     // External attendees' answer page (/e/<id>/rsvp?t=…): preview and answer, no login.

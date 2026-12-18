@@ -1,27 +1,40 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
+import { create } from '@bufbuild/protobuf';
 import { timestampFromMs } from '@bufbuild/protobuf/wkt';
 import {
   CreateWikiLinkRequestSchema,
   CreateWikiPageRequestSchema,
   EmptyWikiTrashResponseSchema,
   ListWikiPagesResponseSchema,
+  ListWikiTemplatesResponseSchema,
+  PresenceStatus,
   SearchType,
+  SetWikiPageTemplateRequestSchema,
   UpdateWikiPageRequestSchema,
   UpdateWikiPermissionsRequestSchema,
   UploadFileResponseSchema,
   WikiLinkResponseSchema,
+  WikiPageContentResponseSchema,
+  WikiNoticeKind,
   WikiPageResponseSchema,
   WikiPageInfoResponseSchema,
   WikiPathResponseSchema,
   WikiPermissionsResponseSchema,
   WikiSettingsSchema,
+  WikiSubscribersResponseSchema,
+  WikiTemplateSchema,
   WikiVersionsResponseSchema,
   type FileMeta,
   type WikiLinkResponse,
+  type ListWikiTemplatesResponse,
   type WikiPage,
+  type WikiPageContentResponse,
+  type WikiPageNotice,
   type WikiPageRemove,
+  type WikiPageSubscribersUpdate,
   type WikiPageUpsert,
   type WikiPermissionsResponse,
+  type WikiTemplate,
   type WikiVersionsResponse,
 } from '@calaba/protocol';
 import { confirmAction } from '../components/Confirm';
@@ -30,8 +43,15 @@ import { ApiError, body, call, callBytes, callEmpty, qs } from '../lib/api/clien
 import { api, uploadInto } from '../lib/api/endpoints';
 import { docHandle } from '../lib/wiki/docHandle';
 import { nextEditing } from '../lib/wiki/mode';
+import { showNotification } from '../lib/notifyHold';
+import { toSource } from '../lib/notifyClick';
 import { ancestorsOf, childKey, exportName, TOP, trashKey } from '../lib/wiki/tree';
+import { platform } from '../platform';
+import { memberName } from '../stores/workspaces';
+import { prefs } from '../stores/prefs';
+import { voiceQuery, type VoiceMeta } from '../lib/voiceNote';
 import { useWiki } from '../stores/wiki';
+import { useWikiTemplates } from '../stores/wikiTemplates';
 import { pageOf, useWikiUi } from '../stores/wikiUi';
 import { toast, useToasts } from '../stores/toasts';
 import { useUi } from '../stores/ui';
@@ -39,12 +59,13 @@ import { pushOnTab } from '../lib/phoneNav';
 import { showMode } from '../features/shell/sectionNav';
 import type { ForwardItem } from '../features/chat/forwardModel';
 import { contextWorkspaceNow } from '../stores/sections';
-import { useSession } from '../stores/session';
+import { myUserId, useSession } from '../stores/session';
 import { useWikiRefs } from '../stores/wikiRefs';
 import { HOME } from '../stores/dms';
 import { wikiPageUrl } from './links';
 import { sendLinkToChats } from './sendLink';
 import { reportPlanError } from './plan';
+import { addLiveWikiNotice } from './mentions';
 
 /**
  * Wiki REST (ADR-0096 §8, proto/calaba/v1/wiki.proto) and the section's actions: the one module
@@ -62,8 +83,16 @@ export const wikiApi = {
   list: (ws: string, p: { parent?: string; trashed?: boolean; cursor?: string }) =>
     call('GET', `${W(ws)}/pages${qs({ parent: p.parent || undefined, trashed: p.trashed ? 1 : undefined, cursor: p.cursor })}`, ListWikiPagesResponseSchema),
   get: (id: string) => call('GET', P(id), WikiPageResponseSchema),
+  /** The page's stored text and Markdown (CBF-196): what open_link reads; content_rev (CBF-276)
+   *  says an API write is ahead of the document and is imported into it (features/wiki/WikiDoc). */
+  content: (id: string): Promise<WikiPageContentResponse> => call('GET', `${P(id)}/content`, WikiPageContentResponseSchema),
   path: (id: string) => call('GET', `${P(id)}/path`, WikiPathResponseSchema),
-  create: (ws: string, parentId: string, title: string, icon = '') => call('POST', `${W(ws)}/pages`, WikiPageResponseSchema, body(CreateWikiPageRequestSchema, { parentId, title, icon })),
+  create: (ws: string, parentId: string, title: string, icon = '', templateOf = '') =>
+    call('POST', `${W(ws)}/pages`, WikiPageResponseSchema, body(CreateWikiPageRequestSchema, { parentId, title, icon, templateOf })),
+  /** The workspace's live document templates (CBF-304): what creation offers. */
+  templates: (ws: string): Promise<ListWikiTemplatesResponse> => call('GET', `${W(ws)}/templates`, ListWikiTemplatesResponseSchema),
+  /** «Сделать шаблоном» / «Убрать из шаблонов» (WIKI_WRITE on the page). */
+  setTemplate: (id: string, template: boolean) => call('POST', `${P(id)}/template`, WikiPageResponseSchema, body(SetWikiPageTemplateRequestSchema, { template })),
   update: (id: string, init: MessageInitShape<typeof UpdateWikiPageRequestSchema>) => call('PATCH', P(id), WikiPageResponseSchema, body(UpdateWikiPageRequestSchema, init)),
   trash: (id: string) => call('POST', `${P(id)}/trash`, WikiPageResponseSchema),
   restore: (id: string) => call('POST', `${P(id)}/restore`, WikiPageResponseSchema),
@@ -98,7 +127,15 @@ export const wikiApi = {
    */
   pageInfo: (ws: string, ids: string[]) => call('GET', `${W(ws)}/page-info${qs({ ids: ids.join(',') })}`, WikiPageInfoResponseSchema),
   /** A picture into the page (`wiki_page_files`): the editor's images and the cover. */
-  upload: (id: string, file: File, onProgress: (f: number) => void = () => undefined) => uploadInto(`${P(id)}/files`, UploadFileResponseSchema, (r) => r.file, file, file.name, onProgress),
+  upload: (id: string, file: File, onProgress: (f: number) => void = () => undefined, query = '') =>
+    uploadInto(`${P(id)}/files${query}`, UploadFileResponseSchema, (r) => r.file, file, file.name, onProgress),
+  /** The subscribers of a page (CBF-303), oldest first; PUT subscribes uid (oneself or a member who
+   *  sees the page), DELETE unsubscribes (oneself, or anyone for the owner / WIKI_MANAGE). */
+  subscribers: (id: string) => call('GET', `${P(id)}/subscribers`, WikiSubscribersResponseSchema),
+  subscribe: (id: string, uid: string) => call('PUT', `${P(id)}/subscribers/${uid}`, WikiSubscribersResponseSchema),
+  unsubscribe: (id: string, uid: string) => call('DELETE', `${P(id)}/subscribers/${uid}`, WikiSubscribersResponseSchema),
+  /** I opened the page: its notices become read (like a task's, ADR-0176). */
+  read: (id: string) => callEmpty('PUT', `${P(id)}/read`),
 };
 
 // ---------------------------------------------------------------- loading
@@ -156,6 +193,8 @@ export async function loadTrash(ws: string): Promise<void> {
  */
 export async function loadPage(ws: string, id: string): Promise<void> {
   if (!id) return;
+  markPageRead(id);
+  void loadSubscribers(id);
   try {
     const [r, path] = await Promise.all([wikiApi.get(id), wikiApi.path(id).catch(() => null)]);
     if (path) useWiki.getState().put(path.pages.filter((p) => p.id !== id));
@@ -170,6 +209,20 @@ export async function loadPage(ws: string, id: string): Promise<void> {
       useWiki.getState().remove(id);
       if (pageOf(useWikiUi.getState(), ws) === id) useWikiUi.getState().openPage(ws, '');
     }
+  }
+}
+
+/**
+ * The page's Markdown of an API write (CBF-276, content_rev): what the document imports. Null
+ * when the page has none stored (nothing to import — a snapshot that carried no Markdown).
+ */
+export async function fetchPageMarkdown(id: string): Promise<string | null> {
+  try {
+    const r = await wikiApi.content(id);
+    return r.markdown ?? null;
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return null; // gone or hidden: nothing to import
+    throw e;
   }
 }
 
@@ -191,6 +244,8 @@ export function openWikiPage(ws: string, id: string): void {
   ui.setEditing(nextEditing(ui.editing, { kind: 'open', id }));
   ui.openTrash(ws, false);
   ui.openPage(ws, id);
+  markPageRead(id);
+  if (useWiki.getState().subscribers[id] === undefined) void loadSubscribers(id);
   if (!useWiki.getState().pages[id]) void loadPage(ws, id);
   // The phone pushes the page as a screen over the «Вики» tab (ADR-0096 §7).
   if (useUi.getState().phone.on) useUi.getState().setPhone((n) => pushOnTab(n, 'wiki', { kind: 'wiki', pageId: id }));
@@ -263,6 +318,86 @@ export function onWikiPageRemove(e: WikiPageRemove): void {
   if (!onScreen(e.workspaceId)) useWiki.getState().forgetLists(e.workspaceId);
 }
 
+// ---------------------------------------------------------------- subscriptions (CBF-303)
+
+/** The subscriber cap of one page (the server's; the picker shows it as full). */
+export const MAX_SUBSCRIBERS = 50;
+
+/** The subscribers of a page, into the store (the open page's bell). */
+export async function loadSubscribers(pageId: string): Promise<void> {
+  try {
+    const r = await wikiApi.subscribers(pageId);
+    useWiki.getState().setSubscribers(pageId, r.subscribers.map((s) => s.userId));
+  } catch {
+    // The page may be gone already; the bell shows its quiet state.
+  }
+}
+
+/** The subscribers as the server answered (a change just made). */
+function applySubscribers(r: { subscribers: { userId: string }[] }, pageId: string): void {
+  useWiki.getState().setSubscribers(pageId, r.subscribers.map((s) => s.userId));
+}
+
+/**
+ * «Подписаться» / «Отписаться» for myself, or «Подписать…» another member: optimistic (the bell
+ * follows at once), rolled back with a toast when the server refuses (the cap, a member who does
+ * not see the page).
+ */
+export async function setSubscribed(pageId: string, uid: string, on: boolean): Promise<void> {
+  const prev = useWiki.getState().subscribers[pageId];
+  const next = prev ?? [];
+  const optimistic = on ? (next.includes(uid) ? next : [...next, uid]) : next.filter((u) => u !== uid);
+  useWiki.getState().setSubscribers(pageId, optimistic);
+  try {
+    const r = on ? await wikiApi.subscribe(pageId, uid) : await wikiApi.unsubscribe(pageId, uid);
+    applySubscribers(r, pageId);
+  } catch (e) {
+    if (prev) useWiki.getState().setSubscribers(pageId, prev);
+    toast.fail(e, t('wiki.subs.err'));
+  }
+}
+
+/** WIKI_PAGE_SUBSCRIBERS_UPDATE: the subscribers of a page changed (anywhere, anyone). */
+export function onWikiSubscribersUpdate(e: WikiPageSubscribersUpdate): void {
+  useWiki.getState().setSubscribers(e.pageId, e.subscriberIds);
+}
+
+/** Pages whose read mark was sent (opening repeats only per session). */
+const readPages = new Set<string>();
+
+/** Opening the page reads its notices (PUT /read, like a task's open). */
+export function markPageRead(pageId: string): void {
+  if (!pageId || readPages.has(pageId)) return;
+  readPages.add(pageId);
+  void wikiApi.read(pageId).catch(() => readPages.delete(pageId));
+}
+
+/**
+ * WIKI_PAGE_NOTICE: one of my wiki notices (a page changed / deleted / I was subscribed). It
+ * enters the inbox live; a system notification unless the page is open before me (canvas
+ * mentions' rule). The click opens the page.
+ */
+export function onWikiPageNotice(e: WikiPageNotice): void {
+  const entry = e.entry;
+  if (!entry) return;
+  addLiveWikiNotice(entry);
+  if (entry.actorId === myUserId()) return;
+  if (prefs().presence === PresenceStatus.DND) return;
+  const name = entry.pageTitle || t('wiki.untitled');
+  const open = pageOf(useWikiUi.getState(), entry.workspaceId) === entry.pageId;
+  const looking = open && document.hasFocus() && useWikiUi.getState().active && useUi.getState().activeWorkspaceId === entry.workspaceId;
+  if (looking) return;
+  try {
+    const title = t('notice.wiki.changed', { name });
+    const body = t('notice.wiki.actorChanged', { actor: memberName(entry.workspaceId, entry.actorId ?? ''), name });
+    const note = showNotification(title, { body: entry.kind === WikiNoticeKind.DELETED ? t('notice.wiki.deleted', { name }) : body, silent: true, tag: `wiki:${entry.pageId}` });
+    note.onclick = toSource(() => openWikiLink(entry.pageId));
+  } catch {
+    // notifications unavailable
+  }
+  platform.app.attention();
+}
+
 // ---------------------------------------------------------------- actions
 
 const fail = (e: unknown, what: string): void => toast.fail(e, what);
@@ -282,6 +417,74 @@ export async function createPage(ws: string, parentId: string): Promise<void> {
     // 409 PLAN_LIMIT: the plan's page cap (Free 10, Team 50, Business 500) -> the plan toast.
     if (reportPlanError(e, ws)) return;
     fail(e, t('wiki.err.create'));
+  }
+}
+
+/**
+ * Creation from a template (CBF-304): the server copies the template's content into a new page;
+ * the client only names it («Копия …») and opens it for reading — the copy has its text, the
+ * title needs no focus. The parent's node expands like for any new page.
+ */
+export async function createPageFromTemplate(ws: string, parentId: string, tpl: WikiTemplate): Promise<void> {
+  const title = t('wiki.template.copyOf', { name: tpl.title || t('wiki.untitled') }).slice(0, 200);
+  try {
+    const r = await wikiApi.create(ws, parentId, title, '', tpl.id);
+    if (!r.page) return;
+    useWiki.getState().upsert(r.page);
+    if (parentId) useWikiUi.getState().setExpanded(parentId, true);
+    openWikiPage(ws, r.page.id);
+  } catch (e) {
+    if (reportPlanError(e, ws)) return;
+    fail(e, t('wiki.err.create'));
+  }
+}
+
+/** The workspace's templates for creation offers; reads once per burst, the store caches. */
+const templatesInflight = new Map<string, Promise<void>>();
+
+export function loadTemplates(ws: string): Promise<void> {
+  const running = templatesInflight.get(ws);
+  if (running) return running;
+  const st = useWikiTemplates.getState();
+  if (!st.load[ws]) st.setLoad(ws, 'loading');
+  const p = wikiApi
+    .templates(ws)
+    .then(
+      (r) => useWikiTemplates.getState().setList(ws, r.templates),
+      () => useWikiTemplates.getState().setLoad(ws, 'error'),
+    )
+    .finally(() => templatesInflight.delete(ws));
+  templatesInflight.set(ws, p);
+  return p;
+}
+
+/**
+ * «Сделать шаблоном» / «Убрать из шаблонов» (WIKI_WRITE on the page): the flag rides the page
+ * (the event updates everyone), the template list follows at once, the page leaves or re-enters
+ * the tree through applyUpsert. The 51st template (409 WIKI_TEMPLATE_LIMIT) has its own text.
+ */
+export async function setPageTemplate(id: string, template: boolean): Promise<void> {
+  const prev = useWiki.getState().pages[id];
+  if (!prev) return;
+  useWiki.getState().upsert({ ...prev, template });
+  try {
+    const r = await wikiApi.setTemplate(id, template);
+    if (r.page) {
+      useWiki.getState().upsert(r.page);
+      useWikiTemplates.getState().toggle(
+        r.page.workspaceId,
+        create(WikiTemplateSchema, { id: r.page.id, title: r.page.title, icon: r.page.icon, updatedAt: r.page.updatedAt }),
+        r.page.template,
+      );
+      toast.success(t(r.page.template ? 'wiki.template.made' : 'wiki.template.unmade', { name: r.page.title || t('wiki.untitled') }));
+    }
+  } catch (e) {
+    useWiki.getState().upsert(prev);
+    if (e instanceof ApiError && e.reason === 'WIKI_TEMPLATE_LIMIT') {
+      toast.error(t('wiki.template.limit'));
+      return;
+    }
+    fail(e, t('wiki.err.update'));
   }
 }
 
@@ -450,6 +653,15 @@ export async function restoreVersion(pageId: string, versionId: string): Promise
 export async function uploadImage(pageId: string, file: File): Promise<{ fileId: string; width: number; height: number }> {
   const meta: FileMeta = await wikiApi.upload(pageId, file).promise;
   return { fileId: meta.id, width: meta.width, height: meta.height };
+}
+
+/**
+ * Audio into the page (CBF-301): a recorded note (its voice meta rides the upload query — the
+ * server marks VoiceInfo and caps it like a chat voice message) or a picked audio file.
+ */
+export async function uploadAudio(pageId: string, file: File, voice: VoiceMeta | null): Promise<{ fileId: string }> {
+  const meta: FileMeta = await wikiApi.upload(pageId, file, () => undefined, voice ? voiceQuery(voice) : '').promise;
+  return { fileId: meta.id };
 }
 
 /** Server search of page titles and text (ADR-0096 §7, `GET /api/search?type=wiki`): the tree's filter for pages not loaded yet. */

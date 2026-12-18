@@ -54,12 +54,17 @@ export const ruChat = {
   'chat.replyOpen': 'Показать исходное сообщение',
   'chat.replyDeleted': 'Сообщение удалено',
   'chat.messageGone': 'Сообщение удалено или недоступно',
+  'chat.copyLink': 'Копировать ссылку на сообщение',
+  'chat.copyLinkAddress': 'Копировать адрес ссылки',
+  'chat.linkCopied': 'Ссылка скопирована',
+  'chat.linkCopyFailed': 'Не удалось скопировать ссылку',
   'chat.rowFailed': 'Сообщение не удалось отобразить',
   'chat.historyStart': 'Начало истории комнаты',
   // plural keys: one object of Intl.PluralRules forms (one/few/many/other), picked by plural()
   'chat.unreadBanner': { one: '{n} новое сообщение с {time}', few: '{n} новых сообщения с {time}', many: '{n} новых сообщений с {time}', other: '{n} новых сообщения с {time}' },
   'chat.markRead': 'Отметить прочитанными',
   'chat.toBottomUnread': 'Вниз, непрочитанных: {n}',
+  'chat.toMention': 'К упоминанию',
   // empty room
   'chat.welcomeTitle': 'Добро пожаловать в #{name}',
   'chat.welcomeVoiceTitle': 'Это начало комнаты «{name}»',

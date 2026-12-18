@@ -56,12 +56,17 @@ export const esChat: DictShape<typeof enChat> = {
   'chat.replyOpen': 'Mostrar mensaje original',
   'chat.replyDeleted': 'Mensaje eliminado',
   'chat.messageGone': 'Mensaje eliminado o no disponible',
+  'chat.copyLink': 'Copiar enlace al mensaje',
+  'chat.copyLinkAddress': 'Copiar dirección del enlace',
+  'chat.linkCopied': 'Enlace copiado',
+  'chat.linkCopyFailed': 'No se pudo copiar el enlace',
   'chat.rowFailed': 'No se pudo mostrar este mensaje',
   'chat.historyStart': 'Inicio del historial de la sala',
   // plural keys: one object of Intl.PluralRules forms (one/other for Spanish), picked by plural()
   'chat.unreadBanner': { one: '{n} mensaje nuevo desde las {time}', many: '{n} mensajes nuevos desde las {time}', other: '{n} mensajes nuevos desde las {time}' },
   'chat.markRead': 'Marcar como leído',
   'chat.toBottomUnread': 'Ir a lo último, sin leer: {n}',
+  'chat.toMention': 'Volver a la mención',
   // empty room
   'chat.welcomeTitle': 'Bienvenido a #{name}',
   'chat.welcomeVoiceTitle': 'Este es el inicio de «{name}»',

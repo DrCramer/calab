@@ -23,6 +23,10 @@ import type {
   PttRawKey,
   PttStatus,
   RegisterArgs,
+  SoundChordCapture,
+  SoundHotkeyEntry,
+  SoundHotkeyEvent,
+  SoundHotkeyMod,
   TrayAction,
   TrayState,
   UpdateStatus,
@@ -36,6 +40,7 @@ import type { ThumbRequest } from '../shared/captureThumb';
 import type { ResumeVoice, ResumeVoiceSeat } from '../shared/resumeVoice';
 import type { FormatMenuKind, FormatMenuRequest, MenuAction, MenuState } from '../shared/menu';
 import type { AnnotOverlayEvent, AnnotOverlayTarget } from '../shared/annot';
+import type { FrameOverlayStatus, FrameOverlayTarget } from '../shared/screenFrame';
 import type { MailCall, MailEvent, MailReply } from '../shared/mail';
 
 type Unsubscribe = () => void;
@@ -173,6 +178,23 @@ export interface CalabaApi {
     /** While a capture is armed: each raw key event seen by the hook (diagnostics line in the binder). */
     onRawKey(cb: (ev: PttRawKey) => void): Unsubscribe;
   };
+  /** The soundboard's hotkeys (CBF-317): watched on the same hook as the PTT key. */
+  sounds: {
+    /** The sounds' hotkeys (`key` entries; replaces the previous list). */
+    setHotkeys(list: SoundHotkeyEntry[]): Promise<void>;
+    /** A watched chord was pressed (main → renderer). */
+    onHotkey(cb: (ev: SoundHotkeyEvent) => void): Unsubscribe;
+    /**
+     * Arms the assign UI's chord capture: modifiers accumulate, the next non-modifier key
+     * completes the chord. Resolves with it (or `remove` for a bare Backspace/Delete); rejects
+     * on Esc, `cancelChordCapture(id)`, a newer capture or after ~15 s.
+     */
+    captureChord(id: number): Promise<SoundChordCapture>;
+    /** Disarms a pending `captureChord` started with the same id (the binder closed). */
+    cancelChordCapture(id: number): void;
+    /** While a capture is armed: the modifiers held so far ([] when it ends). */
+    onChordMods(cb: (mods: SoundHotkeyMod[]) => void): Unsubscribe;
+  };
   system: {
     openPrivacySettings(pane: PrivacyPane): Promise<void>;
     metrics(): Promise<ProcessMetrics>;
@@ -204,6 +226,17 @@ export interface CalabaApi {
     open(target: AnnotOverlayTarget): Promise<boolean>;
     send(ev: AnnotOverlayEvent): void;
     close(): void;
+  };
+  /**
+   * Presenter's frame over the shared screen (CBF-275): a thin always-on-top frame marking what
+   * goes on air, out of the capture itself. Web: no overlay (show → false, the rest no-ops).
+   */
+  frameOverlay: {
+    /** Shows (or re-targets) the frame; false when this source / OS gets none. */
+    show(target: FrameOverlayTarget): Promise<boolean>;
+    hide(): void;
+    /** The overlay's state in main (diagnostics, e2e). */
+    status(): Promise<FrameOverlayStatus>;
   };
   /** This window (the caller's own BrowserWindow: the main window or a stream pop-out). */
   window: {

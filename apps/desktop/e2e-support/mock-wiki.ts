@@ -18,11 +18,14 @@ import { timestampMs, type Timestamp } from '@bufbuild/protobuf/wkt';
 import {
   ErrorCode,
   WIKI_BITS,
+  WikiPageCommentSchema,
   PublicWikiPageRefSchema,
   PublicWikiPageSchema,
   WikiLinkSchema,
   WikiPageSchema,
+  WikiSubscriberSchema,
   WikiPermissionEntrySchema,
+  WikiTemplateSchema,
   WikiVersionSchema,
   WorkspaceRole,
   treeLevel,
@@ -33,9 +36,14 @@ import {
   type Role,
   type WikiLink,
   type WikiPage,
+  type WikiPageComment,
+  type WikiSubscriber,
   type WikiPermissionEntry,
+  type WikiTemplate,
   type WikiVersion,
 } from '@calaba/protocol';
+import type { JsonObject } from '@bufbuild/protobuf';
+import { timestampFromMs } from '@bufbuild/protobuf/wkt';
 import type { WebSocket } from 'ws';
 import * as Y from 'yjs';
 import { decodeFrame, encodeCompactRequest, encodeSnapshot, encodeUpdate, encodeAwareness, FRAME_AWARENESS, FRAME_SNAPSHOT_POST, FRAME_UPDATE } from '../src/renderer/lib/wiki/frames';
@@ -55,6 +63,7 @@ export class WikiError extends Error {
 
 const notFound = (): WikiError => new WikiError(404, ErrorCode.NOT_FOUND, 'wiki page not found');
 const forbidden = (what: string): WikiError => new WikiError(403, ErrorCode.FORBIDDEN, what);
+const invalid = (field: string, what: string): WikiError => new WikiError(422, ErrorCode.ERROR_CODE_VALIDATION, what, field);
 
 export interface WikiDeps {
   state: MockState;
@@ -64,6 +73,8 @@ export interface WikiDeps {
   nextId: () => string;
   /** `bitsOf(userId)`: the recipient's wiki bits on the page (0 = not delivered); the gateway puts them in my_bits. */
   emit: (wsId: string, page: WikiPage, removed: boolean, bitsOf: (userId: string) => bigint) => void;
+  /** The subscribers of a page changed (CBF-303): WIKI_PAGE_SUBSCRIBERS_UPDATE to its viewers. */
+  emitSubs: (wsId: string, page: WikiPage, ids: readonly string[], bitsOf: (userId: string) => bigint) => void;
 }
 
 /** One page's live document: the snapshot, the updates after it, the open sockets. */
@@ -95,7 +106,8 @@ function fillFragment(parent: Y.XmlFragment | Y.XmlElement, nodes: readonly PmNo
     text = null;
     const el = new Y.XmlElement(n.type);
     parent.push([el]);
-    for (const [k, v] of Object.entries(n.attrs ?? {})) if (v !== null && v !== undefined) el.setAttribute(k, v as string);
+    // Values as they are (numbers stay numbers) — the editor's binding writes them the same way.
+    for (const [k, v] of Object.entries(n.attrs ?? {})) if (v !== null && v !== undefined) el.setAttribute(k, v);
     fillFragment(el, n.content ?? []);
   }
 }
@@ -139,7 +151,8 @@ export class WikiMock {
 
   private out(p: WikiPage, uid: string): WikiPage {
     const link = this.links.get(p.id);
-    const hasChildren = [...this.pages.values()].some((c) => c.parentId === p.id && !c.trashedAt && this.bitsOf(c, c.workspaceId, uid) & V);
+    // A template child is no tree row (CBF-304): it does not make the expander appear either.
+    const hasChildren = [...this.pages.values()].some((c) => c.parentId === p.id && !c.trashedAt && !c.template && this.bitsOf(c, c.workspaceId, uid) & V);
     return create(WikiPageSchema, { ...p, myBits: this.bitsOf(p, p.workspaceId, uid), shared: (this.perms.get(p.id)?.length ?? 0) > 0, hasChildren, ...(link ? { link } : {}) });
   }
 
@@ -207,7 +220,33 @@ export class WikiMock {
     const all = p.trashed
       ? [...this.pages.values()].filter((x) => x.workspaceId === wsId && !!x.trashedAt && x.trashedRoot).sort((a, b) => ms(b.trashedAt) - ms(a.trashedAt))
       : this.siblings(wsId, p.parent);
-    return all.filter((x) => this.bitsOf(x, wsId, uid) & V).map((x) => this.out(x, uid));
+    // Templates never show in the tree (CBF-304); the trash lists them like any trashed page.
+    return all.filter((x) => (p.trashed || !x.template) && this.bitsOf(x, wsId, uid) & V).map((x) => this.out(x, uid));
+  }
+
+  /** `GET /api/workspaces/{id}/wiki/templates` (CBF-304): the live templates I see, freshest first. */
+  templates(wsId: string, uid: string, limit = 50): WikiTemplate[] {
+    if (!(this.bitsOf(null, wsId, uid) & V)) throw notFound();
+    const ms = (t?: Timestamp): number => (t ? timestampMs(t) : 0);
+    return [...this.pages.values()]
+      .filter((x) => x.workspaceId === wsId && x.template && !x.trashedAt && this.bitsOf(x, wsId, uid) & V)
+      .sort((a, b) => ms(b.updatedAt) - ms(a.updatedAt))
+      .slice(0, limit)
+      .map((x) => create(WikiTemplateSchema, { id: x.id, title: x.title, icon: x.icon, updatedAt: x.updatedAt }));
+  }
+
+  /** `POST /api/wiki/pages/{id}/template` (CBF-304): WIKI_WRITE on the page; ≤ 50 live per workspace. */
+  setTemplate(id: string, uid: string, template: boolean): WikiPage {
+    const p = this.writable(id, uid);
+    if (p.trashedAt) throw new WikiError(409, ErrorCode.CONFLICT, 'the page is in the trash');
+    if (template && !p.template) {
+      const n = [...this.pages.values()].filter((x) => x.workspaceId === p.workspaceId && x.template && !x.trashedAt).length;
+      if (n >= 50) throw new WikiError(409, ErrorCode.CONFLICT, 'at most 50 templates per workspace');
+    }
+    const next = { ...p, template, updatedAt: this.d.tick(), updatedBy: uid };
+    this.pages.set(id, next);
+    this.emit(next);
+    return this.out(next, uid);
   }
 
   /** `GET /api/search?type=wiki&scope=<ws>&q=`: live pages whose title or text (the preview) contain q, that I see. */
@@ -249,12 +288,35 @@ export class WikiMock {
     return this.chainOf(this.visible(id, uid)).map((x) => this.out(x, uid));
   }
 
-  create(wsId: string, uid: string, b: { parentId: string; title: string; icon: string }): WikiPage {
+  create(wsId: string, uid: string, b: { parentId: string; title: string; icon: string; templateOf?: string | undefined }): WikiPage {
     if (b.parentId) {
       const parent = this.writable(b.parentId, uid);
       if (parent.workspaceId !== wsId || parent.trashedAt) throw notFound();
     } else if (!(this.bitsOf(null, wsId, uid) & (WIKI_BITS.WRITE | WIKI_BITS.MANAGE))) throw forbidden('WIKI_WRITE required');
-    const p = this.put({ workspaceId: wsId, parentId: b.parentId, title: b.title.slice(0, 200), icon: b.icon, ownerId: uid });
+    // A creation from a template (CBF-304): a live template of this workspace I see; the copy
+    // takes its title (when the request has none), icon, cover, meta and its whole document.
+    let tpl: WikiPage | undefined;
+    if (b.templateOf) {
+      tpl = this.pages.get(b.templateOf);
+      if (!tpl || tpl.workspaceId !== wsId || !tpl.template || !(this.bitsOf(tpl, wsId, uid) & V)) throw notFound();
+      if (tpl.trashedAt) throw new WikiError(409, ErrorCode.CONFLICT, 'the template page is in the trash');
+    }
+    const p = this.put(
+      {
+        workspaceId: wsId,
+        parentId: b.parentId,
+        title: (b.title || tpl?.title || '').slice(0, 200),
+        icon: b.icon || tpl?.icon || '',
+        ...(tpl?.cover ? { cover: tpl.cover } : {}),
+        ...(tpl ? { preview: tpl.preview, docSize: tpl.docSize } : {}),
+        ownerId: uid,
+      },
+      undefined,
+    );
+    if (tpl) {
+      const room = this.docs.get(tpl.id);
+      if (room) this.docs.set(p.id, { state: room.state.slice(), throughSeq: room.throughSeq, seq: room.seq, updates: room.updates.map((u) => ({ seq: u.seq, update: u.update.slice() })), sockets: new Set() });
+    }
     this.emit(p);
     return this.out(p, uid);
   }
@@ -332,9 +394,19 @@ export class WikiMock {
     return n;
   }
 
-  permissions(id: string, uid: string): { entries: WikiPermissionEntry[]; restricted: boolean } {
-    const p = this.structural(id, uid);
-    return { entries: this.perms.get(id) ?? [], restricted: p.restricted };
+  permissions(id: string, uid: string): { entries: WikiPermissionEntry[]; restricted: boolean; canManage: boolean; inherited: boolean; privateChain: boolean } {
+    const p = this.visible(id, uid);
+    const canManage = wikiStructureAllowed(this.bitsOf(p, p.workspaceId, uid), p.ownerId === uid);
+    // As the server (CBF-309): every viewer reads it; can_manage is the old condition; a guest
+    // who cannot change it gets no overrides; inherited / private_chain without naming the parent.
+    const guest = this.d.member(p.workspaceId, uid)?.role === WorkspaceRole.GUEST;
+    return {
+      entries: canManage || !guest ? (this.perms.get(id) ?? []) : [],
+      restricted: p.restricted,
+      canManage,
+      inherited: !!p.parentId && !p.restricted,
+      privateChain: this.chainOf(p).some((x) => x.restricted),
+    };
   }
 
   setPermissions(id: string, uid: string, entries: readonly WikiPermissionEntry[], restricted?: boolean): void {
@@ -399,6 +471,53 @@ export class WikiMock {
   /** An upload into the page needs WRITE on it. */
   canUpload(id: string, uid: string): void {
     this.writable(id, uid);
+  }
+
+  // ---------------------------------------------------------------- subscribers (CBF-303)
+
+  readonly subscribers = new Map<string, WikiSubscriber[]>();
+  /** The cap of the real server (409 beyond). */
+  static readonly MAX_SUBSCRIBERS = 50;
+
+  /** A fixture subscription (no rights, no events). */
+  seedSubscriber(pageId: string, userId: string, addedBy: string): void {
+    const p = this.pages.get(pageId);
+    const at = p?.createdAt ?? this.d.tick();
+    const row = create(WikiSubscriberSchema, { userId, addedBy, createdAt: at });
+    this.subscribers.set(pageId, [...(this.subscribers.get(pageId) ?? []).filter((x) => x.userId !== userId), row]);
+  }
+
+  listSubscribers(id: string, uid: string): WikiSubscriber[] {
+    this.visible(id, uid);
+    return this.subscribers.get(id) ?? [];
+  }
+
+  setSubscriber(id: string, uid: string, by: string): WikiSubscriber[] {
+    const p = this.visible(id, uid);
+    if (p.trashedAt) throw new WikiError(409, ErrorCode.CONFLICT, 'the page is in the trash');
+    if (uid !== by && !(this.bitsOf(p, p.workspaceId, uid) & V)) throw new WikiError(409, ErrorCode.CONFLICT, 'the user does not see this page');
+    const cur = this.subscribers.get(id) ?? [];
+    if (!cur.some((x) => x.userId === uid)) {
+      if (cur.length >= WikiMock.MAX_SUBSCRIBERS) throw new WikiError(409, ErrorCode.CONFLICT, 'at most 50 subscribers');
+      this.subscribers.set(id, [...cur, create(WikiSubscriberSchema, { userId: uid, addedBy: by, createdAt: this.d.tick() })]);
+    }
+    this.emitSubscribers(p);
+    return this.subscribers.get(id) ?? [];
+  }
+
+  removeSubscriber(id: string, uid: string, by: string): WikiSubscriber[] {
+    const p = this.visible(id, uid);
+    if (uid !== by && !wikiStructureAllowed(this.bitsOf(p, p.workspaceId, by), p.ownerId === by)) throw forbidden('the owner or WIKI_MANAGE');
+    const cur = this.subscribers.get(id) ?? [];
+    if (!cur.some((x) => x.userId === uid)) throw notFound();
+    this.subscribers.set(id, cur.filter((x) => x.userId !== uid));
+    this.emitSubscribers(p);
+    return this.subscribers.get(id) ?? [];
+  }
+
+  private emitSubscribers(p: WikiPage): void {
+    const ids = (this.subscribers.get(p.id) ?? []).map((x) => x.userId);
+    this.d.emitSubs(p.workspaceId, p, ids, (u) => this.bitsOf(p, p.workspaceId, u));
   }
 
   // ---------------------------------------------------------------- public pages (/w/{code})
@@ -548,6 +667,131 @@ export class WikiMock {
     ws.on('close', () => {
       if (sock) this.docs.get(pageId)?.sockets.delete(sock);
     });
+  }
+
+  // ---------------------------------------------------------------- comments (CBF-302, ADR-0189)
+
+  /** Page → its comments in writing order (roots and replies). No WIKI_PAGE_COMMENTS_UPDATE fan-out: the writer's client applies its own answer. */
+  readonly comments = new Map<string, WikiPageComment[]>();
+
+  private commentById(id: string): WikiPageComment {
+    for (const list of this.comments.values()) {
+      const c = list.find((x) => x.id === id);
+      if (c) return c;
+    }
+    throw notFound();
+  }
+
+  /**
+   * A thread's anchor for the page's current document: the phrase's first occurrence as a pair of
+   * Yjs RelativePositions (what the commenting client would serialize). `phrase` absent from the
+   * text — the anchor is garbage, the thread reads «фрагмент удалён».
+   */
+  anchorOf(pageId: string, phrase: string): JsonObject {
+    const room = this.room(pageId);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, room.state);
+    for (const u of room.updates) Y.applyUpdate(doc, u.update);
+    const b64 = (b: Uint8Array): string => Buffer.from(b).toString('base64');
+    const find = (t: unknown): { start: string; end: string } | null => {
+      if (t instanceof Y.XmlText) {
+        const text = t.toString();
+        const at = text.indexOf(phrase);
+        if (at >= 0) {
+          return {
+            start: b64(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(t, at, -1))),
+            end: b64(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(t, at + phrase.length, 1))),
+          };
+        }
+      }
+      if (t instanceof Y.XmlElement || t instanceof Y.XmlFragment) {
+        for (const child of t.toArray()) {
+          const hit = find(child);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+    const found = find(doc.getXmlFragment('default'));
+    doc.destroy();
+    return { v: '1', start: found?.start ?? '!', end: found?.end ?? '!' };
+  }
+
+  /** A comment as a fixture: `phrase` anchors a root to the page's document. */
+  seedComment(pageId: string, authorId: string, body: string, opts: { parentId?: string; phrase?: string; resolved?: boolean; atMs?: number } = {}): WikiPageComment {
+    const c = create(WikiPageCommentSchema, {
+      id: this.d.nextId(),
+      pageId,
+      authorId,
+      body,
+      parentId: opts.parentId ?? '',
+      anchor: opts.parentId ? undefined : this.anchorOf(pageId, opts.phrase ?? body),
+      resolved: opts.resolved ?? false,
+      mentions: [...body.matchAll(/@([0-9a-f-]{36})/gi)].map((m) => (m[1] ?? '').toLowerCase()),
+      createdAt: opts.atMs !== undefined ? timestampFromMs(opts.atMs) : this.d.tick(),
+    });
+    const list = this.comments.get(pageId) ?? [];
+    list.push(c);
+    this.comments.set(pageId, list);
+    return c;
+  }
+
+  /** Roots in order, each followed by its replies (the server's page shape); `open` leaves resolved roots out. */
+  listComments(pageId: string, uid: string, open: boolean): { comments: WikiPageComment[]; openThreads: number } {
+    this.visible(pageId, uid);
+    const list = this.comments.get(pageId) ?? [];
+    const roots = list.filter((c) => !c.parentId).filter((c) => !open || !c.resolved);
+    return { comments: roots.flatMap((r) => [r, ...list.filter((c) => c.parentId === r.id)]), openThreads: list.filter((c) => !c.parentId && !c.resolved).length };
+  }
+
+  addComment(pageId: string, uid: string, b: { body: string; parentId: string; anchor?: JsonObject | undefined }): WikiPageComment {
+    const p = this.visible(pageId, uid);
+    if ((this.bitsOf(p, p.workspaceId, uid) & WIKI_BITS.VIEW) === 0n) throw forbidden('WIKI_VIEW required');
+    if (b.parentId) {
+      const parent = this.commentById(b.parentId);
+      return this.seedComment(pageId, uid, b.body, { parentId: parent.parentId || parent.id });
+    }
+    // A root carries the client's own anchor (what the real server stores as is).
+    if (!b.anchor) throw invalid('anchor', 'a new thread needs the anchor of its range');
+    const c = create(WikiPageCommentSchema, {
+      id: this.d.nextId(), pageId, authorId: uid, body: b.body, anchor: b.anchor,
+      mentions: [...b.body.matchAll(/@([0-9a-f-]{36})/gi)].map((m) => (m[1] ?? '').toLowerCase()),
+      createdAt: this.d.tick(),
+    });
+    const list = this.comments.get(pageId) ?? [];
+    list.push(c);
+    this.comments.set(pageId, list);
+    return c;
+  }
+
+  updateComment(id: string, uid: string, b: { body?: string | undefined }): WikiPageComment {
+    const c = this.commentById(id);
+    this.visible(c.pageId, uid);
+    if (b.body !== undefined) {
+      if (c.authorId !== uid) throw forbidden('not the author');
+      c.body = b.body;
+      c.editedAt = this.d.tick();
+    }
+    return c;
+  }
+
+  removeComment(id: string, uid: string): void {
+    const c = this.commentById(id);
+    this.visible(c.pageId, uid);
+    if (c.authorId !== uid) throw forbidden('not the author');
+    const list = this.comments.get(c.pageId) ?? [];
+    this.comments.set(c.pageId, list.filter((x) => x.id !== id && x.parentId !== id));
+  }
+
+  resolveComment(id: string, uid: string, on: boolean, manageOf: (pageId: string, uid: string) => boolean): WikiPageComment {
+    const c = this.commentById(id);
+    const p = this.visible(c.pageId, uid);
+    if (c.parentId) throw invalid('resolved', 'only a thread (its first comment) is resolved');
+    const manage = manageOf(c.pageId, uid) || (this.bitsOf(p, p.workspaceId, uid) & WIKI_BITS.MANAGE) !== 0n;
+    if (c.authorId !== uid && !manage) throw forbidden('only the author of the thread or WIKI_MANAGE may resolve it');
+    c.resolved = on;
+    c.resolvedBy = on ? uid : '';
+    return c;
   }
 
   private room(pageId: string): DocRoom {

@@ -1,6 +1,6 @@
 import * as Popover from '../../components/radix/popover';
-import { AtSign, CheckCheck, Hash, Inbox, SquareCheckBig, Volume2 } from 'lucide-react';
-import { TaskPriority, type Message, type Task, type TaskNoticeEntry } from '@calaba/protocol';
+import { AtSign, CheckCheck, FileText, Hash, Inbox, SquareCheckBig, Volume2 } from 'lucide-react';
+import { TaskPriority, WikiNoticeKind, type Message, type Task, type TaskNoticeEntry, type WikiNoticeEntry } from '@calaba/protocol';
 import { memo, useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Avatar } from '../../components/Avatar';
@@ -10,16 +10,16 @@ import { plural, t } from '../../i18n';
 import { fmt, toDate } from '../../lib/format';
 import { systemPreview } from '../../lib/recording';
 import { noticeText } from '../../services/boards';
-import { openTaskOrTab } from '../../services/taskTab';
-import { dismissInboxItem, loadMentions, markReadUpTo, readAllInboxTasks } from '../../services/mentions';
+import { openTaskOrTab, wantsTab } from '../../services/taskTab';
+import { dismissInboxItem, loadMentions, openInboxMention, openInboxNotice, readAllInboxTasks } from '../../services/mentions';
+import { markPageRead, openWikiLink } from '../../services/wiki';
 import { useBoards } from '../../stores/boards';
 import { useInbox } from '../../stores/inbox';
-import { inboxBadgeCount, inboxRows, taskUnread, unreadInboxItems, unreadNoticeCount, type InboxRow } from '../../stores/inboxUnread';
+import { inboxBadgeCount, inboxRows, taskUnread, unreadInboxItems, unreadNoticeCount, unreadWikiCount, type InboxRow, type ThreadMarkers } from '../../stores/inboxUnread';
 import { idAfter, isVoice, useRooms } from '../../stores/rooms';
 import { useSession } from '../../stores/session';
-import { useUi } from '../../stores/ui';
+import { useThreads } from '../../stores/threads';
 import { useMemberName, useWorkspaces } from '../../stores/workspaces';
-import { useChatView } from '../chat/chatView';
 import { usePreviewText } from '../chat/mentionText';
 import { popoverBox } from './menu';
 
@@ -67,24 +67,37 @@ export function InboxButton(): ReactNode {
   );
 }
 
-/** The badge count: chat mentions plus unread task notices (they count like mentions, bug #146). */
+/**
+ * The thread read markers of the inbox's mentions in replies outside the feed (ADR-0192): re-renders
+ * only when one of those markers moves, not on every thread state change.
+ */
+function useInboxThreadMarkers(items: readonly Message[]): ThreadMarkers {
+  const roots = useMemo(() => [...new Set(items.filter((m) => m.threadRootId && !m.threadBroadcast).map((m) => m.threadRootId))], [items]);
+  const marks = useThreads(useShallow((s) => roots.map((r) => s.state[r]?.lastReadReplyId ?? '')));
+  return useMemo(() => Object.fromEntries(roots.map((r, i) => [r, { lastReadReplyId: marks[i] ?? '' }])), [roots, marks]);
+}
+
+/** The badge count: chat mentions plus unread task and wiki notices (they count like mentions, bug #146). */
 function useInboxTotal(): number {
   const items = useInbox((s) => s.items);
   const loaded = useInbox((s) => s.loaded);
   const hasMore = useInbox((s) => s.hasMore);
   const notices = useInbox((s) => s.notices);
-  const chats = useRooms((s) => inboxBadgeCount({ items, loaded, hasMore }, s.readState, s.mentions, s.byId));
+  const wiki = useInbox((s) => s.wiki);
+  const threads = useInboxThreadMarkers(items);
+  const chats = useRooms((s) => inboxBadgeCount({ items, loaded, hasMore }, s.readState, s.mentions, s.byId, threads));
   const tasks = useBoards((s) => unreadNoticeCount(notices, s.unread));
-  return chats + tasks;
+  return chats + tasks + unreadWikiCount(wiki);
 }
 
 function InboxList(): ReactNode {
   const all = useInbox((s) => s.items);
   const notices = useInbox((s) => s.notices);
+  const wikiAll = useInbox((s) => s.wiki);
   const loaded = useInbox((s) => s.loaded);
   const loading = useInbox((s) => s.loading);
-  const more = useInbox((s) => s.hasMore || s.noticesHasMore);
-  // Mentions of rooms (and workspaces) this client still knows, task notices of known
+  const more = useInbox((s) => s.hasMore || s.noticesHasMore || s.wikiHasMore);
+  // Mentions of rooms (and workspaces) this client still knows, task and wiki notices of known
   // workspaces: access may have changed (the server rechecks on every load).
   const mentions = useRooms(
     useShallow((s) =>
@@ -95,10 +108,12 @@ function InboxList(): ReactNode {
     ),
   );
   const tasks = useWorkspaces(useShallow((s) => notices.filter((e) => !!s.byId[e.workspaceId])));
-  const unread = useRooms(useShallow((s) => unreadInboxItems(mentions, s.readState)));
+  const pages = useWorkspaces(useShallow((s) => wikiAll.filter((e) => !!s.byId[e.workspaceId])));
+  const threads = useInboxThreadMarkers(mentions);
+  const unread = useRooms(useShallow((s) => unreadInboxItems(mentions, s.readState, undefined, threads)));
   const unreadTasks = useBoards((s) => unreadNoticeCount(tasks, s.unread));
   const unreadOnly = useInbox((s) => s.unreadOnly);
-  const allRows = useMemo(() => inboxRows(mentions, tasks), [mentions, tasks]);
+  const allRows = useMemo(() => inboxRows(mentions, tasks, pages), [mentions, tasks, pages]);
   // «Непрочитанные»: a task's row is unread by its notices' marks or the boards' unread set (taskUnread).
   const boardsUnread = useBoards((s) => s.unread);
   const rows = useMemo(() => (unreadOnly ? allRows.filter((r) => rowUnread(r, unread, boardsUnread)) : allRows), [allRows, unreadOnly, unread, boardsUnread]);
@@ -147,7 +162,7 @@ function InboxList(): ReactNode {
         )
       ) : (
         <ul className="min-h-0 flex-1 overflow-y-auto p-1">
-          {rows.map((r) => (r.m ? <InboxItem key={r.id} m={r.m} /> : r.group?.length ? <NoticeItem key={r.id} group={r.group} /> : null))}
+          {rows.map((r) => (r.m ? <InboxItem key={r.id} m={r.m} /> : r.group?.length ? <NoticeItem key={r.id} group={r.group} /> : r.pages?.length ? <WikiItem key={r.id} group={r.pages} /> : null))}
           {more ? (
             <li className="flex justify-center py-1">
               <button
@@ -168,9 +183,10 @@ function InboxList(): ReactNode {
 
 type Filter = 'all' | 'unread';
 
-/** A row of «Непрочитанные»: an unread mention (in `unread`), or a task shown as unread. */
+/** A row of «Непрочитанные»: an unread mention (in `unread`), a task shown as unread, or a wiki page with an unread notice. */
 function rowUnread(r: InboxRow, unread: readonly Message[], boardsUnread: Readonly<Record<string, string>>): boolean {
   if (r.m) return unread.includes(r.m);
+  if (r.pages) return (r.pages[0] ? r.pages.some((e) => e.unread) : false);
   const e = r.group?.[0];
   return !!e && taskUnread(r.group ?? [], e.taskId, boardsUnread);
 }
@@ -185,7 +201,11 @@ const ROW_BTN = 'flex w-full items-start gap-2.5 rounded-[var(--radius-row)] py-
 
 const InboxItem = memo(function InboxItem({ m }: { m: Message }): ReactNode {
   const room = useRooms((s) => s.byId[m.roomId]);
-  const unread = useRooms((s) => idAfter(m.id, s.readState[m.roomId]));
+  // A mention in a reply outside the feed (ADR-0192): read by its thread's marker too.
+  const roomUnread = useRooms((s) => idAfter(m.id, s.readState[m.roomId]));
+  const inThread = !!m.threadRootId && !m.threadBroadcast;
+  const threadUnread = useThreads((s) => !inThread || idAfter(m.id, s.state[m.threadRootId]?.lastReadReplyId));
+  const unread = roomUnread && threadUnread;
   const wsId = room?.workspaceId ?? null;
   const wsName = useWorkspaces((s) => (wsId ? s.byId[wsId]?.ws.name : undefined));
   const author = useMemberName(wsId, m.authorId);
@@ -193,7 +213,6 @@ const InboxItem = memo(function InboxItem({ m }: { m: Message }): ReactNode {
   // Re-renders on nickname changes of mentioned people only.
   const preview = usePreviewText(wsId, m.content);
   const text = systemPreview(m) || preview || t('chat.attachment');
-  const openRoom = useUi((s) => s.openRoom);
   const dismiss = useCallback(() => void dismissInboxItem({ m }), [m]);
   if (!room) return null;
   const Icon = isVoice(room) ? Volume2 : Hash;
@@ -203,12 +222,8 @@ const InboxItem = memo(function InboxItem({ m }: { m: Message }): ReactNode {
       <Popover.Close asChild>
         <button
           type="button"
-          onClick={() => {
-            // Opening the message reads it: the marker moves to it.
-            markReadUpTo(m.roomId, m.id);
-            openRoom(room.workspaceId, room.id);
-            useChatView.getState().requestJump(room.id, m.id);
-          }}
+          // Opening reads it: the room's marker, or — a reply outside the feed — its thread's panel (ADR-0192).
+          onClick={() => openInboxMention(m)}
           className={ROW_BTN}
         >
           <Avatar userId={m.authorId} name={author} fileId={avatar || undefined} size={28} />
@@ -266,7 +281,13 @@ const NoticeItem = memo(function NoticeItem({ group }: { group: readonly TaskNot
           type="button"
           onClick={(ev) => {
             // Ctrl/⌘-click: a background tab; the preventDefault keeps the popover open (Popover.Close honours it).
-            if (openTaskOrTab({ id: e.taskId, workspaceId: e.workspaceId, boardId: e.boardId }, ev)) ev.preventDefault();
+            if (wantsTab(ev)) {
+              openTaskOrTab({ id: e.taskId, workspaceId: e.workspaceId, boardId: e.boardId }, ev);
+              ev.preventDefault();
+              return;
+            }
+            // CBF-322: the newest notice's comment, highlighted (else the task as before).
+            openInboxNotice(group);
           }}
           className={ROW_BTN}
         >
@@ -303,3 +324,79 @@ const NoticeItem = memo(function NoticeItem({ group }: { group: readonly TaskNot
     </li>
   );
 });
+
+
+/**
+ * A wiki page's row (CBF-303): its newest notice — who, the page (its title — the source) and
+ * what happened — and «ещё N» for the older ones. Unread while one of its notices is; a new notice
+ * lifts the row to the top. The click opens the page (a deleted one shows «Страница недоступна»).
+ */
+const WikiItem = memo(function WikiItem({ group }: { group: readonly WikiNoticeEntry[] }): ReactNode {
+  const e = group[0] as WikiNoticeEntry;
+  const actorId = e.actorId ?? '';
+  const unread = group.some((x) => x.unread);
+  const more = group.length - 1;
+  const actor = useMemberName(e.workspaceId, actorId);
+  const avatar = useWorkspaces((s) => (actorId ? s.users[actorId]?.avatarFileId : undefined));
+  const wsName = useWorkspaces((s) => s.byId[e.workspaceId]?.ws.name);
+  const title = e.pageTitle || t('wiki.untitled');
+  const text = wikiNoticeText(e, actor);
+  const d = toDate(e.createdAt);
+  const dismiss = useCallback(() => void dismissInboxItem({ pages: group }), [group]);
+  return (
+    <li className="relative">
+      <Popover.Close asChild>
+        <button
+          type="button"
+          onClick={() => {
+            if (e.kind !== WikiNoticeKind.DELETED) markPageRead(e.pageId);
+            openWikiLink(e.pageId);
+          }}
+          className={ROW_BTN}
+        >
+          {actorId ? (
+            <Avatar userId={actorId} name={actor} fileId={avatar || undefined} size={28} />
+          ) : (
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-hover text-muted">
+              <FileText className="size-4" aria-hidden />
+            </span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="flex items-baseline gap-1.5">
+              <span className="min-w-0 truncate text-body font-semibold" title={actorId ? actor : t('wiki.section')}>
+                {actorId ? actor : t('wiki.section')}
+              </span>
+              <span className="ml-auto flex shrink-0 items-center gap-1.5 text-micro text-muted">
+                {unread ? <UnreadDot /> : null}
+                {fmt.dayLabel(d)}, {fmt.time(d)}
+              </span>
+            </span>
+            <span className="flex min-w-0 items-center gap-1 text-caption text-muted">
+              <FileText className="size-3 shrink-0" aria-hidden />
+              <span className="min-w-0 truncate" title={`${title} · ${wsName ?? ''}`}>
+                {title}
+              </span>
+              {wsName ? <span className="max-w-[40%] shrink-0 truncate">· {wsName}</span> : null}
+            </span>
+            <span className="mt-0.5 line-clamp-2 break-words text-body text-fg">{text}</span>
+            {more > 0 ? <span className="mt-0.5 block text-caption text-muted">{plural('shell.inboxMore', more)}</span> : null}
+          </span>
+        </button>
+      </Popover.Close>
+      <DismissButton onClick={dismiss} />
+    </li>
+  );
+});
+
+/** The row's body: what happened, with who when the notice has an actor. */
+function wikiNoticeText(e: WikiNoticeEntry, actor: string): string {
+  const name = e.pageTitle || t('wiki.untitled');
+  switch (e.kind) {
+    case WikiNoticeKind.DELETED:
+      return t('notice.wiki.deleted', { name });
+    case WikiNoticeKind.SUBSCRIBED:
+      return t('notice.wiki.subscribed', { name });
+    default:
+      return e.actorId ? t('notice.wiki.edited') : t('notice.wiki.changed', { name });
+  }
+}

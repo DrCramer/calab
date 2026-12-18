@@ -380,4 +380,7 @@ export const ruCalendar = {
   'ext.rsvpReadOnly': "Календарь только для чтения — ответить нельзя",
   'ext.create': "Создать встречу в Calab",
   'ext.outside': "Не в пространстве: {list}",
+  'cal.fromMessage': 'Назначить встречу',
+  'cal.fromFragment': 'Встреча по фрагменту',
+  'cal.fromMessage.title': 'Встреча: {title}',
 };

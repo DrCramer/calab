@@ -55,6 +55,8 @@ import { ApiError } from '../lib/api/client';
 import { api } from '../lib/api/endpoints';
 import { approvedCount, blockedStatusIds, quorumOf, rejecters, statusPick } from '../lib/boards/approvals';
 import { planMissing, type PlanField } from '../lib/boards/plan';
+import { boardVisible } from '../lib/boards/access';
+import { parseKeyJump } from '../lib/boards/keyJump';
 import { MAX_BOARD_TASKS } from '../lib/plan';
 import { fmt } from '../lib/format';
 import { confirmAction } from '../components/Confirm';
@@ -109,6 +111,11 @@ export interface TaskDetail {
   locked: Readonly<Record<string, LockedTask>>;
   /** The relation sides the last full answer resolved (in `related`, in `locked` or hidden), joined by ",". */
   resolved: string;
+  /**
+   * «Упоминания» (CBF-311, ADR-0194): the other tasks of mention relations I see, joined by ","
+   * (a primitive for selectors); only the full answer carries them.
+   */
+  mentions: string;
   parentId: string;
   roomId: string;
   loaded: boolean;
@@ -645,6 +652,7 @@ function applyTaskResponse(r: TaskResponse, full = false): void {
     // Only the full answer (GET) carries them; another keeps what it had.
     locked: full || !prev ? Object.fromEntries(r.lockedRelated.map((x) => [x.id, x])) : prev.locked,
     resolved: full || !prev ? task.relations.map((x) => (x.taskId === task.id ? x.relatedId : x.taskId)).join(',') : prev.resolved,
+    mentions: full || !prev ? [...new Set(r.mentions.map((x) => (x.taskId === task.id ? x.relatedId : x.taskId)))].join(',') : prev.mentions,
     parentId: task.parentId,
     roomId: r.room?.id ?? prev?.roomId ?? task.roomId,
     loaded: prev?.loaded || !!r.room,
@@ -879,6 +887,34 @@ function takePendingLink(): void {
       holdBoardsAddress(false);
     }
   })();
+}
+
+/**
+ * The breadcrumb's key field (CBF-313): «CBF-312» opens that task, a bare queue key («DEV») opens
+ * the queue among the boards I see in `workspaceId`. False when there is nothing to open: no such
+ * key, or no access (the server answers the same, so does this). `origins` lets a pasted task link
+ * of ours through; `alive` is asked once the server has answered: false (the field was closed, the
+ * panel left) means the answer is dropped and nothing is opened.
+ */
+export async function jumpToKey(workspaceId: string, input: string, opts: { origins?: readonly string[]; alive?: () => boolean } = {}): Promise<boolean> {
+  const j = parseKeyJump(input, opts.origins);
+  if (!j) return false;
+  if (j.kind === 'queue') {
+    const b = Object.values(useBoards.getState().boards).find((x) => x.workspaceId === workspaceId && x.key === j.prefix && boardVisible(x));
+    if (!b) return false;
+    openBoard(b.workspaceId, b.id);
+    return true;
+  }
+  try {
+    const r = await boardsApi.tasks.byKey(j.key);
+    applyTaskResponse(r, true);
+    if (!r.task || (opts.alive && !opts.alive())) return false;
+    openTaskAnywhere(r.task);
+    return true;
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) log.warn('task key jump failed', e);
+    return false;
+  }
 }
 
 // ------------------------------------------------------------------ task mutations
@@ -1572,8 +1608,9 @@ export async function removeBoard(boardId: string, purge: boolean): Promise<bool
 
 // ------------------------------------------------------------------ views
 
-// A view saved while on the «Проекты» page opens as the kanban (a saved view is a task view).
-const KIND: Record<ViewKind, BoardViewKind> = { kanban: BoardViewKind.KANBAN, list: BoardViewKind.LIST, timeline: BoardViewKind.TIMELINE, projects: BoardViewKind.KANBAN };
+// A view saved while on the «Проекты» page or the calendar opens as the kanban (a saved view is a
+// task view; the view contract has no calendar kind — the server is untouched, CBF-274).
+const KIND: Record<ViewKind, BoardViewKind> = { kanban: BoardViewKind.KANBAN, list: BoardViewKind.LIST, timeline: BoardViewKind.TIMELINE, calendar: BoardViewKind.KANBAN, projects: BoardViewKind.KANBAN };
 const KIND_BACK: Record<number, ViewKind> = { [BoardViewKind.KANBAN]: 'kanban', [BoardViewKind.LIST]: 'list', [BoardViewKind.TIMELINE]: 'timeline' };
 
 /** «Сохранить как вид»: the current filter, view, grouping and sort under a name. */
@@ -1691,8 +1728,6 @@ function applyFavItems(workspaceId: string, items: readonly FavItem[], extra?: B
     const f = id === extra?.id ? extra : s.favFolders[id];
     if (f) list.push({ ...f, position });
   }
-  // My top-level folders are not part of «Избранное»: they stay as they are.
-  list.push(...workspaceFavFolders(s.favFolders, workspaceId).filter((f) => f.topLevel));
   s.setFavoriteLayout(workspaceId, list, boards);
   for (const id of boards.keys()) s.setHidden(id, false);
 }
@@ -1704,8 +1739,11 @@ function favFail(e: unknown): void {
 
 /**
  * Stars / unstars a board for me — optimistic, rolled back on a failure; a new star goes to the
- * end of the root of «Избранное» and shows a hidden board again (ADR-0180). My other devices get
- * BOARD_FAVORITE_UPDATE.
+ * end of the root of «Избранное» (favStarOn, ADR-0180) and shows a hidden board again, an unstar
+ * takes the board out of its folder or the root (favStarOff, CBF-265: the star is what holds a
+ * board in a folder). One board only: the whole-layout apply would rewrite boards whose folder
+ * this client does not know yet, and the request persists the toggle alone (the layout PUT never
+ * unstars an unlisted board). My other devices get BOARD_FAVORITE_UPDATE.
  */
 export async function setBoardFavorite(boardId: string, on: boolean): Promise<void> {
   const s = useBoards.getState();
@@ -1745,20 +1783,15 @@ export async function setFavoriteItems(workspaceId: string, items: readonly FavI
 }
 
 /**
- * A new folder of mine (ADR-0180): at the end of «Избранное» (`boardId` — star that board into it),
- * or `topLevel` — a group of the column after the categories (`boardId` — put that board into it).
+ * A new folder of mine (ADR-0180): at the end of «Избранное» (`boardId` — star that board into it,
+ * CBF-265: a folder holds starred boards only).
  */
-export async function createFavFolder(workspaceId: string, name: string, boardId = '', topLevel = false): Promise<boolean> {
+export async function createFavFolder(workspaceId: string, name: string, boardId = ''): Promise<boolean> {
   try {
-    const r = await boardsApi.favoriteFolders.create(workspaceId, name, boardId, topLevel);
+    const r = await boardsApi.favoriteFolders.create(workspaceId, name, boardId);
     const f = r.folder;
     if (!f) return false;
-    if (topLevel) {
-      // The events follow; show it at once.
-      const s = useBoards.getState();
-      if (!s.favFolders[f.id]) s.setWorkspaceFavFolders(workspaceId, [...workspaceFavFolders(s.favFolders, workspaceId), f]);
-      if (boardId) s.setPlacements(workspaceId, [...placementsOf(workspaceId).filter((p) => p.boardId !== boardId), createMsg(BoardPlacementSchema, { boardId, folderId: f.id, position: 0 })]);
-    } else if (!useBoards.getState().favFolders[f.id]) {
+    if (!useBoards.getState().favFolders[f.id]) {
       // The server's layout: the new folder last, the board (if any) moved into it.
       const items: FavItem[] = [...favItemsOf(workspaceId), { kind: 'folder', id: f.id, boards: [] }];
       applyFavItems(workspaceId, boardId ? favMove(items, { board: boardId }, { folder: f.id, index: 0 }) : items, f);
@@ -1785,21 +1818,13 @@ export async function renameFavFolder(workspaceId: string, folderId: string, nam
 
 /** Deletes my folder: its boards stay starred, at the end of the root — optimistic, rolled back on a failure. */
 export async function deleteFavFolder(workspaceId: string, folderId: string): Promise<void> {
-  const folder = useBoards.getState().favFolders[folderId];
-  if (!folder) return;
+  if (!useBoards.getState().favFolders[folderId]) return;
   const undo = marksOf(workspaceId);
-  const placedBefore = placementsOf(workspaceId);
-  if (folder.topLevel) {
-    // Its boards follow the shared layout again (the server drops their placements).
-    const s = useBoards.getState();
-    s.setWorkspaceFavFolders(workspaceId, workspaceFavFolders(s.favFolders, workspaceId).filter((f) => f.id !== folderId));
-    s.setPlacements(workspaceId, placedBefore.filter((p) => p.folderId !== folderId));
-  } else applyFavItems(workspaceId, favWithoutFolder(favItemsOf(workspaceId), folderId));
+  applyFavItems(workspaceId, favWithoutFolder(favItemsOf(workspaceId), folderId));
   try {
     await boardsApi.favoriteFolders.remove(workspaceId, folderId);
   } catch (e) {
     undo();
-    useBoards.getState().setPlacements(workspaceId, placedBefore);
     toast.fail(e, t('boards.err.save'));
   }
 }
@@ -1999,30 +2024,23 @@ function placementsOf(workspaceId: string): BoardPlacement[] {
 
 /**
  * Where I put boards in my own column — a drop (every board of the touched groups at its new
- * place), top-level folder places, or `reset` («Сбросить к общему виду») — optimistic, rolled back
- * on a failure; one request.
+ * place) or `reset` («Сбросить к общему виду») — optimistic, rolled back on a failure; one
+ * request. The groups are the shared categories and the boards without a category (CBF-265:
+ * folders are not groups, a board follows its star into a folder of «Избранное»).
  */
 export async function placeBoards(
   workspaceId: string,
-  boards: ReadonlyArray<{ boardId: string; categoryId: string; folderId: string; position: number }>,
-  o: { folders?: ReadonlyArray<{ folderId: string; position: number }>; reset?: boolean } = {},
+  boards: ReadonlyArray<{ boardId: string; categoryId: string; position: number }>,
+  o: { reset?: boolean } = {},
 ): Promise<void> {
-  const s = useBoards.getState();
   const before = placementsOf(workspaceId);
-  const foldersBefore = workspaceFavFolders(s.favFolders, workspaceId);
   const at = new Map((o.reset ? [] : before).map((p) => [p.boardId, p]));
   for (const p of boards) at.set(p.boardId, createMsg(BoardPlacementSchema, p));
-  s.setPlacements(workspaceId, [...at.values()]);
-  if (o.folders?.length) {
-    const pos = new Map(o.folders.map((f) => [f.folderId, f.position]));
-    s.setWorkspaceFavFolders(workspaceId, foldersBefore.map((f) => (pos.has(f.id) ? { ...f, position: pos.get(f.id) ?? f.position } : f)));
-  }
+  useBoards.getState().setPlacements(workspaceId, [...at.values()]);
   try {
-    await boardsApi.placements(workspaceId, { boards: [...boards], folders: [...(o.folders ?? [])], resetToShared: !!o.reset });
+    await boardsApi.placements(workspaceId, { boards: [...boards], resetToShared: !!o.reset });
   } catch (e) {
-    const after = useBoards.getState();
-    after.setPlacements(workspaceId, before);
-    after.setWorkspaceFavFolders(workspaceId, foldersBefore);
+    useBoards.getState().setPlacements(workspaceId, before);
     toast.fail(e, t('boards.err.save'));
   }
 }

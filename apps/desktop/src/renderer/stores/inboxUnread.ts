@@ -1,4 +1,4 @@
-import type { Message, Room, TaskNoticeEntry } from '@calaba/protocol';
+import type { Message, Room, TaskNoticeEntry, WikiNoticeEntry } from '@calaba/protocol';
 import { isDm } from './dms';
 import { idAfter } from './rooms';
 
@@ -8,18 +8,34 @@ import { idAfter } from './rooms';
  * message id is after the room's marker. No extra server state.
  */
 interface InboxSlice {
-  items: ReadonlyArray<{ id: string; roomId: string }>;
+  items: ReadonlyArray<{ id: string; roomId: string; threadRootId?: string; threadBroadcast?: boolean }>;
   loaded: boolean;
   hasMore: boolean;
 }
 
-/** Inbox items (newest first) of known non-DM rooms still after the room's read marker. */
-export function unreadInboxItems<T extends { id: string; roomId: string }>(
+/** A thread's read marker by its root (stores/threads `state`). */
+export type ThreadMarkers = Readonly<Record<string, { lastReadReplyId: string } | undefined>>;
+
+const NO_THREADS: ThreadMarkers = {};
+
+/**
+ * Inbox items (newest first) of known non-DM rooms still after the room's read marker. A mention in
+ * a reply outside the feed (ADR-0192) is read also once its thread's marker passes it (the room's
+ * marker never stops on such a reply).
+ */
+export function unreadInboxItems<T extends { id: string; roomId: string; threadRootId?: string; threadBroadcast?: boolean }>(
   items: ReadonlyArray<T>,
   readState: Record<string, string>,
   known: (roomId: string) => boolean = () => true,
+  threads: ThreadMarkers = NO_THREADS,
 ): T[] {
-  return items.filter((m) => known(m.roomId) && idAfter(m.id, readState[m.roomId]));
+  return items.filter((m) => known(m.roomId) && inboxItemUnread(m, readState[m.roomId], threads));
+}
+
+/** One inbox mention unread: after its room's marker and — a reply outside the feed — its thread's. */
+export function inboxItemUnread(m: { id: string; threadRootId?: string; threadBroadcast?: boolean }, roomMarker: string | undefined, threads: ThreadMarkers): boolean {
+  if (!idAfter(m.id, roomMarker)) return false;
+  return !m.threadRootId || !!m.threadBroadcast || idAfter(m.id, threads[m.threadRootId]?.lastReadReplyId);
 }
 
 /**
@@ -33,10 +49,11 @@ export function inboxBadgeCount(
   readState: Record<string, string>,
   mentions: Record<string, number>,
   byId: Record<string, Room>,
+  threads: ThreadMarkers = NO_THREADS,
 ): number {
   const known = (id: string): boolean => !!byId[id] && !isDm(byId[id]);
   const perRoom: Record<string, number> = {};
-  if (inbox.loaded) for (const m of unreadInboxItems(inbox.items, readState, known)) perRoom[m.roomId] = (perRoom[m.roomId] ?? 0) + 1;
+  if (inbox.loaded) for (const m of unreadInboxItems(inbox.items, readState, known, threads)) perRoom[m.roomId] = (perRoom[m.roomId] ?? 0) + 1;
   const oldest = inbox.items.at(-1)?.id;
   let total = 0;
   const rooms = new Set([...Object.keys(perRoom), ...Object.keys(mentions)]);
@@ -51,20 +68,23 @@ export function inboxBadgeCount(
 }
 
 /**
- * A row of the inbox (ADR-0141, ADR-0176): a chat mention, or a task — its notices newest first
- * (`group[0]` is the one shown, the rest fold into «ещё N»), placed by the newest one.
+ * A row of the inbox (ADR-0141, ADR-0176): a chat mention, a task — its notices newest first
+ * (`group[0]` is the one shown, the rest fold into «ещё N»), or a wiki page the same way
+ * (CBF-303), placed by the newest one.
  */
 export interface InboxRow {
   id: string;
   m?: Message;
   group?: TaskNoticeEntry[];
+  pages?: WikiNoticeEntry[];
 }
 
 /**
- * Mentions and tasks in one list, newest first: both ids are uuidv7, so they interleave by id. A
- * task's notices make one row, at the place of its newest notice: a new notice lifts the row.
+ * Mentions, tasks and wiki pages in one list, newest first: the ids are uuidv7, so they interleave
+ * by id. A task's (page's) notices make one row, at the place of its newest notice: a new notice
+ * lifts the row.
  */
-export function inboxRows(mentions: ReadonlyArray<Message>, notices: ReadonlyArray<TaskNoticeEntry>): InboxRow[] {
+export function inboxRows(mentions: ReadonlyArray<Message>, notices: ReadonlyArray<TaskNoticeEntry>, wiki: ReadonlyArray<WikiNoticeEntry> = []): InboxRow[] {
   const rows: InboxRow[] = mentions.map((m) => ({ id: m.id, m }));
   const byTask = new Map<string, TaskNoticeEntry[]>();
   // Notices come newest first: the first one of a task is its newest.
@@ -75,6 +95,16 @@ export function inboxRows(mentions: ReadonlyArray<Message>, notices: ReadonlyArr
       const group = [e];
       byTask.set(e.taskId, group);
       rows.push({ id: e.id, group });
+    }
+  }
+  const byPage = new Map<string, WikiNoticeEntry[]>();
+  for (const e of wiki) {
+    const g = byPage.get(e.pageId);
+    if (g) g.push(e);
+    else {
+      const group = [e];
+      byPage.set(e.pageId, group);
+      rows.push({ id: e.id, pages: group });
     }
   }
   return rows.sort((x, y) => (x.id < y.id ? 1 : x.id > y.id ? -1 : 0));
@@ -95,5 +125,15 @@ export function taskUnread(group: ReadonlyArray<{ unread: boolean }>, taskId: st
 export function unreadNoticeCount(notices: ReadonlyArray<{ taskId: string; unread: boolean }>, unread: Readonly<Record<string, string>>): number {
   const seen = new Set<string>();
   for (const e of notices) if (unread[e.taskId] !== undefined || e.unread) seen.add(e.taskId);
+  return seen.size;
+}
+
+/**
+ * Unread wiki pages for the title badge (CBF-303), one per page like the row dot: a page's row is
+ * unread while one of its notices is.
+ */
+export function unreadWikiCount(wiki: ReadonlyArray<{ pageId: string; unread: boolean }>): number {
+  const seen = new Set<string>();
+  for (const e of wiki) if (e.unread) seen.add(e.pageId);
   return seen.size;
 }

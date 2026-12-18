@@ -1,0 +1,38 @@
+import type { ruThreads } from '../ru/threads';
+import type { DictShape } from '../types';
+
+/** Simplified Chinese UI strings — message threads (ADR-0192). */
+export const zhThreads: DictShape<typeof ruThreads> = {
+  'thread.title': '话题',
+  'thread.replies': { other: '{n} 条回复' },
+  'thread.open': '打开话题',
+  'thread.reply': '在话题中回复',
+  'thread.close': '关闭话题',
+  'thread.alsoRoom': '同时发送到 {room}',
+  'thread.alsoDm': '同时发送到聊天',
+  'thread.alsoQuoteBlocked': '话题中的引用不能发送到房间',
+  'thread.empty': '还没有回复',
+  'thread.emptyHint': '打开话题的人都会看到你的回复',
+  'thread.deleted': '消息已删除',
+  'thread.loadFailed': '无法加载话题',
+  'thread.placeholder': '在话题中回复…',
+  'thread.inThread': '话题中的回复',
+  'thread.lastReply': '最后回复 {time}',
+  'thread.err.unavailable': '话题不可用',
+  'thread.err.full': '话题已有 10,000 条回复',
+  'thread.err.quote': '只能引用本话题中的消息',
+  'thread.noticeTag': '话题',
+  'thread.menu': '话题操作',
+  'thread.follow': '开启回复通知',
+  'thread.unfollow': '关闭回复通知',
+  'thread.followFailed': '无法开启回复通知',
+  'thread.unfollowFailed': '无法关闭回复通知',
+  'threads.title': '话题',
+  'threads.unread': { other: '{n} 个话题有新回复' },
+  'threads.empty': '还没有话题',
+  'threads.emptyHint': '你回复过的、由你的消息开始的或提到你的话题会显示在这里',
+  'threads.loadFailed': '无法加载话题',
+  'threads.loadMore': '显示更多',
+  'threads.mentioned': '有人提到了你',
+  'threads.newReplies': { other: '{n} 条新回复' },
+};

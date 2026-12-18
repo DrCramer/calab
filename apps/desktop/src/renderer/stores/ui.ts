@@ -98,6 +98,8 @@ export interface EventDraftInit {
   /** «Создать встречу в Calab» from an external event (ADR-0045 §3): its title, and the addresses of its attendees who are not members here. */
   title?: string;
   outside?: readonly string[];
+  /** «Назначить встречу» from a message (CBF-312): the message quoted with its link. */
+  description?: string;
 }
 
 interface UiState {
@@ -116,9 +118,28 @@ interface UiState {
    */
   phone: PhoneNav;
   setPhone: (update: (nav: PhoneNav) => PhoneNav) => void;
-  /** Reply target per room. */
+  /** Reply target per composer: a room id, or `room:root` of a thread's composer (threadDraftKey). */
   replyTo: Record<string, string | undefined>;
   editing: string | null;
+  /**
+   * The composer that edits `editing`: a room id or `room:root` (a root and a broadcast reply are in
+   * both the feed and the thread); null = the room's own composer, whichever room holds it.
+   */
+  editPlace: string | null;
+  /**
+   * The open thread panel (ADR-0192 §8; desktop: the right slot, phone: a pushed screen); not
+   * persisted. `jumpTo`: a reply to scroll to and highlight ('' = the newest). Opened through
+   * services/threads.ts `openThread`.
+   */
+  thread: OpenThread | null;
+  setThread: (thread: OpenThread | null) => void;
+  /**
+   * «Треды» (ADR-0192 §8) shown in the content slot instead of the room: its scope (a workspace id,
+   * or HOME for «Личные»), null = not shown; not persisted. Opening a room (a thread opens its room)
+   * and switching the workspace close it. On the phone it is the pushed screen `threads`.
+   */
+  threadsList: string | null;
+  openThreadsList: (scope: string | null) => void;
   /** Room column width (docs/08: 256 px by default, 200–320, resizable). */
   sidebarWidth: number;
   setSidebarWidth: (w: number) => void;
@@ -129,17 +150,19 @@ interface UiState {
    * mail, a web app…), expand the room's category, and ask the list to scroll to the row and flash
    * it. Unlike openRoom it keeps the open room: looking at who sits where is not reading its chat
    * (a room hidden by «Скрыть заглушённые» is opened, so that it shows in the list).
+   * `quiet`: scroll only, no flash (a mentions-list jump highlights the message instead, CBF-322).
    */
-  revealRoom: (workspaceId: string, roomId: string) => void;
+  revealRoom: (workspaceId: string, roomId: string, opts?: { quiet?: boolean }) => void;
   /** The pending reveal for the room list (a counter so the same room can be asked twice); not persisted. */
-  roomReveal: { roomId: string; n: number } | null;
+  roomReveal: { roomId: string; n: number; quiet?: boolean } | null;
   clearRoomReveal: () => void;
   /** Initial room of a workspace (last or first text room) — not a navigation step. */
   selectDefaultRoom: (workspaceId: string, roomId: string) => void;
   openDialog: (d: Dialog | null) => void;
   toggleMembers: () => void;
   setReply: (roomId: string, messageId: string | undefined) => void;
-  setEditing: (id: string | null) => void;
+  /** `place`: the composer that edits it (a room id or `room:root`); omitted = the room's. */
+  setEditing: (id: string | null, place?: string | null) => void;
   /**
    * Navigation history (title bar ‹ ›, board #113): recorded and replayed by services/navHistory.ts
    * from the section stores; not persisted.
@@ -183,6 +206,19 @@ interface UiState {
 
 export type CalView = 'day' | 'week';
 
+/** The open thread: its room and root; `jumpTo` a reply to show ('' = the newest). */
+export interface OpenThread {
+  roomId: string;
+  rootId: string;
+  jumpTo: string;
+}
+
+/** The draft / reply / edit key of a thread's composer (ADR-0192 §8): never a room's. */
+export const threadDraftKey = (roomId: string, rootId: string): string => `${roomId}:${rootId}`;
+
+/** Window width from which the thread panel is a 380 px column next to the chat; narrower it floats (ADR-0192 §8). */
+export const THREAD_COLUMN_MIN = 1280;
+
 /** Window width from which the members list is a column instead of a floating panel (docs/08: chat keeps ≥ ~600 px). */
 export const MEMBERS_COLUMN_MIN = 1200;
 
@@ -205,6 +241,12 @@ export const useUi = create<UiState>()(
         }),
       replyTo: {},
       editing: null,
+      editPlace: null,
+      thread: null,
+      setThread: (thread) => set({ thread }),
+      threadsList: null,
+      openThreadsList: (threadsList) =>
+        set((s) => (threadsList === s.threadsList ? {} : threadsList ? { threadsList, thread: null, editing: null, editPlace: null, membersOverlay: false } : { threadsList })),
       sidebarWidth: SIDEBAR_DEFAULT,
       setSidebarWidth: (w) => set({ sidebarWidth: Math.round(Math.max(200, Math.min(320, w))) }),
       history: emptyHistory(),
@@ -227,7 +269,7 @@ export const useUi = create<UiState>()(
           leaveWiki();
           leaveCanvas();
           leaveTelephony();
-          return { calDay: day, calEvent: eventKey === undefined ? s.calEvent : eventKey, calMonth: day.slice(0, 7), membersOverlay: false, editing: null };
+          return { calDay: day, calEvent: eventKey === undefined ? s.calEvent : eventKey, calMonth: day.slice(0, 7), membersOverlay: false, editing: null, threadsList: null };
         }),
       selectCalEvent: (calEvent) => set({ calEvent }),
       closeCalendar: () => set({ calDay: null, calEvent: null }),
@@ -242,6 +284,7 @@ export const useUi = create<UiState>()(
           calDay: null,
           calEvent: null,
           activeWorkspaceId: id,
+          threadsList: null,
           };
         }),
       openRoom: (wsId, roomId) =>
@@ -261,14 +304,18 @@ export const useUi = create<UiState>()(
           activeWorkspaceId: wsId,
           lastRoom: { ...s.lastRoom, [wsId]: roomId },
           editing: null,
+          editPlace: null,
           membersOverlay: false,
+          // A thread belongs to its room (openThread sets it again after opening the room).
+          thread: null,
+          threadsList: null,
           // Phone (ADR-0073 §1): the room / DM is pushed over its tab's root.
           phone: s.phone.on ? openChat(s.phone, wsId === HOME ? { kind: 'dm', room: roomId } : { kind: 'room', ws: wsId, room: roomId }) : s.phone,
           };
         }),
       roomReveal: null,
       clearRoomReveal: () => set({ roomReveal: null }),
-      revealRoom: (wsId, roomId) =>
+      revealRoom: (wsId, roomId, opts) =>
         set((s) => {
           if (useBoardsUi.getState().active) useBoardsUi.getState().setActive(false);
           if (useWebApps.getState().open) useWebApps.getState().setOpen(null);
@@ -288,7 +335,8 @@ export const useUi = create<UiState>()(
             calEvent: null,
             activeWorkspaceId: wsId,
             collapsed,
-            roomReveal: { roomId, n: (s.roomReveal?.n ?? 0) + 1 },
+            threadsList: null,
+            roomReveal: { roomId, n: (s.roomReveal?.n ?? 0) + 1, ...(opts?.quiet ? { quiet: true } : {}) },
           };
         }),
       selectDefaultRoom: (wsId, roomId) => set((s) => ({ lastRoom: { ...s.lastRoom, [wsId]: roomId } })),
@@ -303,7 +351,7 @@ export const useUi = create<UiState>()(
       toggleMembers: () => set((s) => ({ membersPanel: !s.membersPanel })),
       setMembersOverlay: (membersOverlay) => set({ membersOverlay }),
       setReply: (roomId, messageId) => set((s) => ({ replyTo: { ...s.replyTo, [roomId]: messageId } })),
-      setEditing: (editing) => set({ editing }),
+      setEditing: (editing, place = null) => set({ editing, editPlace: editing ? place : null }),
     }),
     {
       name: 'calaba-ui',
@@ -339,6 +387,8 @@ export const canGoForward = (s: UiState): boolean => s.history.forward.length > 
 export function activeRoomId(): string | null {
   const s = useUi.getState();
   if (s.phone.on) return visibleRoom(s.phone);
+  // «Треды» covers the room (ADR-0192 §8): nothing of it is on screen.
+  if (s.threadsList !== null && s.threadsList === s.activeWorkspaceId) return null;
   return s.activeWorkspaceId ? (s.lastRoom[s.activeWorkspaceId] ?? null) : null;
 }
 

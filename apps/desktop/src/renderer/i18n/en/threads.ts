@@ -1,0 +1,38 @@
+import type { ruThreads } from '../ru/threads';
+import type { DictShape } from '../types';
+
+/** English UI strings — message threads (ADR-0192). */
+export const enThreads: DictShape<typeof ruThreads> = {
+  'thread.title': 'Thread',
+  'thread.replies': { one: '{n} reply', other: '{n} replies' },
+  'thread.open': 'Open thread',
+  'thread.reply': 'Reply in thread',
+  'thread.close': 'Close thread',
+  'thread.alsoRoom': 'Also send to {room}',
+  'thread.alsoDm': 'Also send to the chat',
+  'thread.alsoQuoteBlocked': 'A quote from the thread cannot go to the room',
+  'thread.empty': 'No replies yet',
+  'thread.emptyHint': 'Everyone who opens the thread will see your reply',
+  'thread.deleted': 'Message deleted',
+  'thread.loadFailed': 'Could not load the thread',
+  'thread.placeholder': 'Reply in thread…',
+  'thread.inThread': 'Reply in thread',
+  'thread.lastReply': 'Last reply {time}',
+  'thread.err.unavailable': 'The thread is unavailable',
+  'thread.err.full': 'The thread already has 10,000 replies',
+  'thread.err.quote': 'Only messages of this thread can be quoted',
+  'thread.noticeTag': 'thread',
+  'thread.menu': 'Thread actions',
+  'thread.follow': 'Turn on reply notifications',
+  'thread.unfollow': 'Turn off reply notifications',
+  'thread.followFailed': 'Could not turn on reply notifications',
+  'thread.unfollowFailed': 'Could not turn off reply notifications',
+  'threads.title': 'Threads',
+  'threads.unread': { one: '{n} thread with new replies', other: '{n} threads with new replies' },
+  'threads.empty': 'No threads yet',
+  'threads.emptyHint': 'Threads you replied in, that started from your message or mention you will show up here',
+  'threads.loadFailed': 'Could not load threads',
+  'threads.loadMore': 'Show more',
+  'threads.mentioned': 'You were mentioned',
+  'threads.newReplies': { one: '{n} new reply', other: '{n} new replies' },
+};

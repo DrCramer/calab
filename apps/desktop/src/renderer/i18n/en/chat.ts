@@ -56,12 +56,17 @@ export const enChat: DictShape<typeof ruChat> = {
   'chat.replyOpen': 'Show original message',
   'chat.replyDeleted': 'Message deleted',
   'chat.messageGone': 'Message deleted or unavailable',
+  'chat.copyLink': 'Copy message link',
+  'chat.copyLinkAddress': 'Copy link address',
+  'chat.linkCopied': 'Link copied',
+  'chat.linkCopyFailed': 'Couldn’t copy the link',
   'chat.rowFailed': 'This message couldn’t be displayed',
   'chat.historyStart': 'Start of room history',
   // plural keys: one object of Intl.PluralRules forms (one/other for English), picked by plural()
   'chat.unreadBanner': { one: '{n} new message since {time}', other: '{n} new messages since {time}' },
   'chat.markRead': 'Mark as read',
   'chat.toBottomUnread': 'Jump to latest, unread: {n}',
+  'chat.toMention': 'Back to the mention',
   // empty room
   'chat.welcomeTitle': 'Welcome to #{name}',
   'chat.welcomeVoiceTitle': 'This is the start of “{name}”',

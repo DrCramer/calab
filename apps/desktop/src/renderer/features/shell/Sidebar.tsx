@@ -40,6 +40,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  ShieldCheck,
   SlidersHorizontal,
   SquareKanban,
   Trash2,
@@ -101,6 +102,7 @@ import { categoryDropAt, roomDropAt, stepTarget, type RoomTarget, type Slot } fr
 import { createCategoryFirst, moveCategoryTo, moveRoomTo, workspaceCategories, workspaceLayout } from '../../services/roomOrder';
 import { useLocalTimeTag } from '../../services/timezone';
 import { roomMenuGroups, type RoomMenuItem } from '../../lib/roomMenu';
+import { hasAccessView } from '../../lib/roomAccess';
 import { RoomRecBadge } from '../voice/Recording';
 import { useRecordings } from '../../stores/recordings';
 import { useSipCalls } from '../../stores/sipCalls';
@@ -122,6 +124,7 @@ import { newEvent } from '../calendar/actions';
 import { DRAG_ROOM, dropRoomAt, hoverRoomAt } from '../calendar/dragState';
 import { TempArchiveButton, useArchiveCount } from '../workspace/TempArchive';
 import { ROOM_ROW_BOX, ROOM_ROW_BUTTON, ROOM_UNREAD_DOT } from './roomRowStyle';
+import { ThreadsRow } from '../chat/thread/ThreadsRow';
 import { PlanBadge } from '../workspace/billing/PlanBadge';
 
 export { menuBox, menuItem };
@@ -222,6 +225,8 @@ export function Sidebar({ workspaceId }: { workspaceId: string }): ReactNode {
             style={{ paddingBottom: 'calc(var(--island-height, 0px) + 20px)' }}
             data-testid="room-list"
           >
+            {/* «Треды» (ADR-0192 §8): on top of the list, nothing without READY.threads_enabled. */}
+            <ThreadsRow scope={workspaceId} />
             {empty ? (
               <Empty
                 action={
@@ -866,6 +871,7 @@ export function RoomMenu({
     inviteRoom,
     dial,
     canManage,
+    viewAccess: hasAccessView(room),
     canOrder,
     hasCategories: canOrder && workspaceCategories(room.workspaceId).length > 0,
     temp,
@@ -942,6 +948,12 @@ export function RoomMenu({
         return (
           <ContextMenu.Item key={id} className={menuItem} onSelect={() => open({ kind: 'room-settings', roomId: room.id })}>
             <SlidersHorizontal className="size-4" /> {t('roomMenu.settings')}
+          </ContextMenu.Item>
+        );
+      case 'access':
+        return (
+          <ContextMenu.Item key={id} className={menuItem} data-testid="room-menu-access" onSelect={() => open({ kind: 'room-settings', roomId: room.id, tab: 'perms' })}>
+            <ShieldCheck className="size-4" /> {t('roomMenu.access')}
           </ContextMenu.Item>
         );
       case 'markRead':
@@ -1223,10 +1235,11 @@ const JoinButton = memo(function JoinButton({ name, onJoin, always }: { name: st
  * replace it on hover / keyboard focus. Without `edge` (a voice row with its call timer / N of M at
  * the edge) it stays a plain badge before them.
  */
-export function MentionBadge({ n, edge = false }: { n: number; edge?: boolean }): ReactNode {
+export function MentionBadge({ n, edge = false, label, keep = false }: { n: number; edge?: boolean; label?: string; keep?: boolean }): ReactNode {
   if (n <= 0) return null;
-  const badge = <CountBadge count={n} className={edge ? undefined : 'group-hover/row:hidden'} aria-label={plural('shell.unreadMentions', n)} />;
-  return edge ? <span className={cx(COUNT_SLOT, '-mr-2.5 group-has-[:focus-visible]/row:hidden group-hover/row:hidden group-data-[state=open]/row:hidden')}>{badge}</span> : badge;
+  const badge = <CountBadge count={n} className={edge || keep ? undefined : 'group-hover/row:hidden'} aria-label={label ?? plural('shell.unreadMentions', n)} />;
+  // `keep`: a row without hover actions (the «Треды» row) keeps its count on hover.
+  return edge ? <span className={cx(COUNT_SLOT, '-mr-2.5', !keep && 'group-has-[:focus-visible]/row:hidden group-hover/row:hidden group-data-[state=open]/row:hidden')}>{badge}</span> : badge;
 }
 
 /** A row under a dragged message it would be forwarded to (the accent tint, as the shelves). */
@@ -1256,7 +1269,8 @@ const TextRoomRow = memo(function TextRoomRow({
   canDrag,
 }: { room: Room; workspaceId: string; me: string; role: readonly Role[]; admin: boolean } & RowOrder): ReactNode {
   useLocale();
-  const active = useUi((s) => s.lastRoom[workspaceId] === room.id && s.activeWorkspaceId === workspaceId);
+  // «Треды» on screen covers the room: its row is not the selected one then (ADR-0192 §8).
+  const active = useUi((s) => s.lastRoom[workspaceId] === room.id && s.activeWorkspaceId === workspaceId && s.threadsList !== workspaceId);
   const openRoom = useUi((s) => s.openRoom);
   const unread = useRooms((s) => showsUnread(room.id, s));
   const mentions = useRooms((s) => s.mentions[room.id] ?? 0);
@@ -1317,7 +1331,7 @@ function VoiceRoomRow({
   admin: boolean;
   voiceStates: Record<string, VoiceState>;
 } & RowOrder): ReactNode {
-  const active = useUi((s) => s.lastRoom[workspaceId] === room.id && s.activeWorkspaceId === workspaceId);
+  const active = useUi((s) => s.lastRoom[workspaceId] === room.id && s.activeWorkspaceId === workspaceId && s.threadsList !== workspaceId);
   const openRoom = useUi((s) => s.openRoom);
   const mobile = useMobile();
   const inRoom = useVoice((s) => s.roomId === room.id);

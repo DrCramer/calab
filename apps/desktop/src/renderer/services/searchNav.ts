@@ -1,18 +1,22 @@
 import { timestampMs } from '@bufbuild/protobuf/wkt';
-import { RoomType, type SearchFileRef, type SearchHit, type SearchTranscriptRef } from '@calaba/protocol';
+import { RoomType, type SearchFileRef, type SearchHit, type SearchTranscriptRef, type Task } from '@calaba/protocol';
 import { t } from '../i18n';
-import { useChatView } from '../features/chat/chatView';
+import { isLatestJump, useChatView } from '../features/chat/chatView';
+import { descriptionScope, historyScope } from '../features/chat/mentionJump';
 import { useBoards } from '../stores/boards';
 import { HOME } from '../stores/dms';
 import { useRooms } from '../stores/rooms';
+import { useSession } from '../stores/session';
 import { toast } from '../stores/toasts';
-import { useUi } from '../stores/ui';
+import { threadDraftKey, useUi } from '../stores/ui';
+import { isMobileNow } from '../lib/mobile';
 import { loadTask, openTaskAnywhere } from './boards';
 import { openInTab, wantsTab, type TabClickEvent } from './taskTab';
 import { WEB_BUILD, openInBrowserTab, taskPath } from '../lib/newTab';
 import { openEventOccurrence } from './calendar';
 import { openCanvasHit } from './canvas';
 import { openDiskHit } from './disk';
+import { openThread } from './threads';
 import { openWikiHit } from './wiki';
 
 /**
@@ -50,11 +54,14 @@ export function openHit(h: SearchHit): void {
   const r = h.ref;
   switch (r.case) {
     case 'message':
+      openMessage(r.value.roomId, r.value.messageId, r.value.threadRootId);
+      return;
     case 'note':
       openMessage(r.value.roomId, r.value.messageId);
       return;
     case 'taskComment':
-      void openTaskComment(r.value.taskId, r.value.roomId, r.value.messageId);
+      // The last jump wins (CBF-322), as for a message.
+      void openTaskComment(r.value.taskId, r.value.messageId, useChatView.getState().cancelJumps());
       return;
     case 'task':
       openTaskAnywhere({ id: r.value.taskId, workspaceId: h.workspaceId, boardId: r.value.boardId });
@@ -84,13 +91,24 @@ export function openHit(h: SearchHit): void {
   }
 }
 
-/** A message of any room: a task room's comment opens its task, a DM / notes shelf opens in «Личные». */
-export function openMessage(roomId: string, messageId: string): void {
+/**
+ * A message of any room: a task room's comment opens its task, a DM / notes shelf opens in «Личные».
+ * A reply outside the feed (`threadRootId`, ADR-0192 §6) opens the room with its thread's panel on
+ * it — `openThread`, which leaves the search panel's `seq` alone (the results stay under the thread
+ * and come back when it closes).
+ *
+ * The last call wins (CBF-322): it makes every jump still loading stale. `mention` (the mentions
+ * list): the feed offers «К упоминанию» once it landed, and the room list scrolls to the room
+ * (its category expanded) — never touching the call.
+ */
+export function openMessage(roomId: string, messageId: string, threadRootId = '', opts: { mention?: boolean } = {}): void {
+  const seq = useChatView.getState().cancelJumps();
+  const mention = !!opts.mention;
   const room = useRooms.getState().byId[roomId];
   if (room?.type === RoomType.TASK) {
     const taskId = useBoards.getState().roomTask[roomId];
     if (taskId) {
-      void openTaskComment(taskId, roomId, messageId);
+      void openTaskComment(taskId, messageId, seq, mention);
       return;
     }
   }
@@ -99,8 +117,16 @@ export function openMessage(roomId: string, messageId: string): void {
     return;
   }
   const dm = room.type === RoomType.DM || room.type === RoomType.NOTES;
-  useUi.getState().openRoom(dm ? HOME : room.workspaceId, roomId);
-  useChatView.getState().requestJump(roomId, messageId);
+  if (threadRootId && useSession.getState().threadsEnabled) {
+    openThread(roomId, threadRootId, messageId);
+    // The panel shows the reply itself; a mention also takes the jump (the last click wins, «К упоминанию»).
+    if (mention) useChatView.getState().requestJump(threadDraftKey(roomId, threadRootId), messageId, { mention });
+  } else {
+    useUi.getState().openRoom(dm ? HOME : room.workspaceId, roomId);
+    useChatView.getState().requestJump(roomId, messageId, { mention });
+  }
+  // The room list scrolls to the room, its category expanded (no flash: the message is highlighted).
+  if (mention && !dm && !isMobileNow()) useUi.getState().revealRoom(room.workspaceId, roomId, { quiet: true });
 }
 
 /** A task's tab by id alone (a comment hit): loads the task when the store has not got it. */
@@ -113,15 +139,42 @@ async function openTaskTab(taskId: string): Promise<void> {
   openInTab(task.id, task.workspaceId, task.boardId);
 }
 
-async function openTaskComment(taskId: string, roomId: string, messageId: string): Promise<void> {
+/**
+ * A task's comment: the task opens on «Комментарии» and its activity (features/boards/TaskPanel.tsx)
+ * takes the jump. `seq` (cancelJumps): a task still loading when another jump was asked is dropped.
+ */
+export async function openTaskComment(taskId: string, messageId: string, seq: number, mention = false): Promise<void> {
+  await openTaskAt(taskId, seq, (task) => (task.roomId ? task.roomId : null), messageId, mention);
+}
+
+/**
+ * A task's history entry from the mentions list (a status / assignee notice, CBF-322): the task
+ * opens on «История» (features/boards/TaskHistory.tsx pages to the entry, or reports it gone —
+ * `activityId` "" included).
+ */
+export async function openTaskHistory(taskId: string, activityId: string, seq: number): Promise<void> {
+  await openTaskAt(taskId, seq, (task) => historyScope(task.id), activityId, true);
+}
+
+/**
+ * A mention of `userId` in a task's description (CBF-322): the task opens and its description
+ * (DescriptionEditor in features/boards/TaskPanel.tsx) shows the first mention of the user.
+ */
+export async function openTaskDescription(taskId: string, userId: string, seq: number): Promise<void> {
+  await openTaskAt(taskId, seq, (task) => descriptionScope(task.id), userId, true);
+}
+
+/** Loads the task if needed, opens it and asks the jump in its `scope` — unless a later jump was asked meanwhile. */
+async function openTaskAt(taskId: string, seq: number, scope: (task: Task) => string | null, target: string, mention: boolean): Promise<void> {
   const task = useBoards.getState().tasks[taskId] ?? (await loadTask(taskId));
+  if (!isLatestJump(seq)) return;
   if (!task) {
     toast.info(t('boards.err.notFound'));
     return;
   }
   openTaskAnywhere(task);
-  // The task panel's activity takes the request (features/boards/TaskPanel.tsx).
-  useChatView.getState().requestJump(roomId, messageId);
+  const s = scope(task);
+  if (s) useChatView.getState().requestJump(s, target, { mention });
 }
 
 function isImage(mime: string): boolean {
@@ -129,8 +182,9 @@ function isImage(mime: string): boolean {
 }
 
 function openFile(f: SearchFileRef, name: string): void {
-  if (!isImage(f.mime)) {
-    openMessage(f.roomId, f.messageId);
+  // A file of a thread reply: the reply in its thread (the viewer's «Показать в чате» knows the feed only).
+  if (!isImage(f.mime) || f.threadRootId) {
+    openMessage(f.roomId, f.messageId, f.threadRootId);
     return;
   }
   useUi.getState().openDialog({

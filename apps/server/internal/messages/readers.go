@@ -42,7 +42,8 @@ func (h *Handlers) readersOf(ctx context.Context, acc perm.RoomAccess, room, aut
 	}
 	var mine []sqlc.Message
 	for _, m := range ms {
-		if m.AuthorID == author && m.RoomID == room && bytes.Compare(m.ID[:], from[:]) >= 0 {
+		// A reply outside the feed has no readers (ADR-0192 §9): the room's markers pass over it.
+		if m.AuthorID == author && m.RoomID == room && InFeed(m) && bytes.Compare(m.ID[:], from[:]) >= 0 {
 			mine = append(mine, m)
 		}
 	}
@@ -122,9 +123,16 @@ func (h *Handlers) withReadBy(r *http.Request, acc perm.RoomAccess, room uuid.UU
 	if err != nil {
 		return err
 	}
-	for i, m := range ms {
-		if rs, ok := by[m.ID]; ok && i < len(out) {
-			out[i].ReadBy = rs
+	// By id: a page may hold placeholders of deleted roots (ADR-0192) and one row more than out.
+	byID := make(map[string]*v1.Message, len(out))
+	for _, o := range out {
+		byID[o.GetId()] = o
+	}
+	for _, m := range ms {
+		if rs, ok := by[m.ID]; ok {
+			if o := byID[m.ID.String()]; o != nil {
+				o.ReadBy = rs
+			}
 		}
 	}
 	return nil

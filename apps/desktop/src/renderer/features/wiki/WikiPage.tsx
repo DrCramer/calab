@@ -26,7 +26,9 @@ import { useWikiUi } from '../../stores/wikiUi';
 import { EmojiPicker } from '../chat/EmojiPicker';
 import { menuBox } from '../shell/menu';
 import { EditToggle, useEditMode } from './EditToggle';
+import { CommentsHeaderButton } from './comments/CommentsPanel';
 import { DROP, PageMenuEntries, focusTitle } from './PageMenu';
+import { SubscriberBell } from './Subscribers';
 import { WikiDocLazy } from './lazy';
 
 /**
@@ -107,6 +109,8 @@ function WikiBar({ workspaceId, pageId }: { workspaceId: string; pageId: string 
       ) : null}
       {pageId ? (
         <span className={BAR_GROUP}>
+          <CommentsHeaderButton workspaceId={workspaceId} pageId={pageId} />
+          {!trashed ? <SubscriberBell pageId={pageId} /> : null}
           <EditToggle pageId={pageId} />
           {structure && !trashed ? (
             <Button variant="secondary" size="sm" onClick={() => useWikiUi.getState().openDialog({ kind: 'share', pageId, tab: 'access' })} data-testid="wiki-share">
@@ -156,10 +160,17 @@ function CrumbButton({ workspaceId, id }: { workspaceId: string; id: string }): 
 function CrumbTitle({ id }: { id: string }): ReactNode {
   const title = useWiki((s) => s.pages[id]?.title ?? '');
   const icon = useWiki((s) => s.pages[id]?.icon ?? '');
+  // A template says so in the header (CBF-304): it looks like a page everywhere else.
+  const template = useWiki((s) => !!s.pages[id]?.template);
   return (
     <h1 className="flex min-w-0 items-center gap-1.5 truncate px-1.5 text-body font-semibold" aria-current="page">
       {icon ? <span aria-hidden>{icon}</span> : null}
       <span className="truncate">{title || t('wiki.untitled')}</span>
+      {template ? (
+        <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-[var(--color-fill)] px-2 text-caption font-normal text-muted" data-testid="wiki-template-badge">
+          {t('wiki.template.badge')}
+        </span>
+      ) : null}
     </h1>
   );
 }

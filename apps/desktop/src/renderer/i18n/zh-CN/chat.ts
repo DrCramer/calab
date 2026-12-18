@@ -56,12 +56,17 @@ export const zhChat: DictShape<typeof enChat> = {
   'chat.replyOpen': '显示原消息',
   'chat.replyDeleted': '消息已删除',
   'chat.messageGone': '消息已删除或不可用',
+  'chat.copyLink': '复制消息链接',
+  'chat.copyLinkAddress': '复制链接地址',
+  'chat.linkCopied': '链接已复制',
+  'chat.linkCopyFailed': '无法复制链接',
   'chat.rowFailed': '无法显示此消息',
   'chat.historyStart': '房间历史记录开始',
   // plural keys: zh only uses the "other" category
   'chat.unreadBanner': { other: '{time}以来有{n}条新消息' },
   'chat.markRead': '标为已读',
   'chat.toBottomUnread': '跳至最新，未读{n}条',
+  'chat.toMention': '回到提及',
   // empty room
   'chat.welcomeTitle': '欢迎来到 #{name}',
   'chat.welcomeVoiceTitle': '这是"{name}"的开始',

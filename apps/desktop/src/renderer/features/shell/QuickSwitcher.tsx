@@ -1,6 +1,6 @@
 import * as DialogP from '../../components/radix/dialog';
 import { RoomType, type Message, type Room, type WorkspaceMember } from '@calaba/protocol';
-import { ArrowRight, MessageCircle, MessageSquare, NotebookText, Phone, Search, X } from 'lucide-react';
+import { ArrowRight, MessageCircle, MessageSquare, NotebookText, Phone, Radio, Search, UsersRound, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Avatar } from '../../components/Avatar';
 import { RoomIcon } from '../../components/RoomIcon';
@@ -39,10 +39,13 @@ import type { SectionName } from '../../lib/search/sections';
 import { summaryRows, type SummaryRow } from '../../lib/search/summary';
 import { useSearchSummary } from '../search/useSearch';
 import { HitIcon, HitTitle, hitPlace, sectionTitle, totalText } from '../search/hitParts';
-import { openHit, openHitInTab } from '../../services/searchNav';
+import { openHit, openHitInTab, openMessage } from '../../services/searchNav';
 import type { TabClickEvent } from '../../services/taskTab';
 import { useSearchPanel } from '../../stores/searchPanel';
-import { telephonyVisibleNow } from '../telephony/access';
+import { mayWatchLiveNow, placeCallsNow, telephonyVisibleNow } from '../telephony/access';
+import { telQuickItems, type TelQuickAct } from '../telephony/quickActions';
+import { useTelephonyUi } from '../../stores/telephonyUi';
+import { placePersonalCall } from '../../services/sipOutbound';
 import { openSection } from './sectionNav';
 import { openTab } from '../../services/phoneNav';
 import { PhoneIdleIcon } from '../../assets/nav/icons';
@@ -60,6 +63,8 @@ type Item =
   | { kind: 'message'; id: string; msg: Message }
   /** A section of the app found by its name («Телефония», ADR-0137 §5). */
   | { kind: 'section'; id: string; section: 'telephony'; name: string }
+  /** A «Телефония» action (ADR-0193): «Позвонить: …», «Позвонить…», «Телефония: Сотрудники / Сейчас». */
+  | { kind: 'tel'; id: string; name: string; act: TelQuickAct }
   /** Unified search (ADR-0062): a hit, «Все: N →», a timed-out section (lib/search/summary.ts). */
   | SummaryRow;
 
@@ -163,6 +168,23 @@ export function QuickSwitcher({ onClose, initialQuery = '' }: { onClose: () => v
     return words.some((w) => w.trim().startsWith(needle) || (needle.length >= 3 && w.includes(needle))) ? [{ kind: 'section', id: 's-telephony', section: 'telephony', name }] : [];
   }, [needle, author, activeWs]);
 
+  const telItems = useMemo((): Item[] => {
+    if (!needle || author || !activeWs || !telephonyVisibleNow(activeWs)) return [];
+    const entry = workspaces[activeWs];
+    const me = useSession.getState().me?.user?.id ?? '';
+    return telQuickItems({
+      text,
+      needle,
+      phone: useUi.getState().phone.on,
+      connected: !!entry?.ws.sipEnabled,
+      live: mayWatchLiveNow(activeWs),
+      place: placeCallsNow(activeWs),
+      members: Object.values(entry?.members ?? {}),
+      callable: (u) => canCallNow(u, activeWs),
+      me,
+    }).map((x): Item => ({ kind: 'tel', ...x }));
+  }, [needle, text, author, activeWs, workspaces]);
+
   const memberItems = useMemo(() => {
     if (!needle || author || !activeWs) return [];
     const ms = Object.values(workspaces[activeWs]?.members ?? {});
@@ -190,7 +212,12 @@ export function QuickSwitcher({ onClose, initialQuery = '' }: { onClose: () => v
     const ctl = new AbortController();
     const timer = window.setTimeout(() => {
       api.messages
-        .searchWorkspace(activeWs, { q: text, limit: 20, ...(author.user ? { author_id: author.user.id } : {}) }, ctl.signal)
+        .searchWorkspace(
+          activeWs,
+          // Thread replies too (ADR-0192 §6), as GET /api/search does — only with READY.threads_enabled.
+          { q: text, limit: 20, ...(author.user ? { author_id: author.user.id } : {}), ...(useSession.getState().threadsEnabled ? { threads: 1 as const } : {}) },
+          ctl.signal,
+        )
         .then(
           (r) => setFound({ key: searchKey, list: r.messages }),
           () => {
@@ -212,6 +239,7 @@ export function QuickSwitcher({ onClose, initialQuery = '' }: { onClose: () => v
     () => [
       ...serverItems.byKey,
       ...sectionItems,
+      ...telItems,
       ...shelfItems.map((e): Item => ({ kind: 'notes', id: `n-${e.roomId}`, roomId: e.roomId, name: e.name, emoji: e.emoji })),
       ...dmItems.map((e): Item => ({ kind: 'dm', id: `d-${e.roomId}`, roomId: e.roomId, peerId: e.peerId, name: e.name })),
       ...roomItems.map((room): Item => ({ kind: 'room', id: `r-${room.id}`, room })),
@@ -219,7 +247,7 @@ export function QuickSwitcher({ onClose, initialQuery = '' }: { onClose: () => v
       ...(messages ?? []).map((msg): Item => ({ kind: 'message', id: `m-${msg.id}`, msg })),
       ...serverItems.rows,
     ],
-    [serverItems, sectionItems, shelfItems, dmItems, roomItems, memberItems, messages],
+    [serverItems, sectionItems, telItems, shelfItems, dmItems, roomItems, memberItems, messages],
   );
   const groups = useMemo(() => items.map(groupOf), [items]);
   const cur = Math.min(sel, Math.max(0, items.length - 1));
@@ -273,6 +301,11 @@ export function QuickSwitcher({ onClose, initialQuery = '' }: { onClose: () => v
       else openSection(it.section);
       return;
     }
+    if (it.kind === 'tel') {
+      onClose();
+      if (activeWs) runTel(activeWs, it.act);
+      return;
+    }
     const act = action ?? rowActions(rowKindNow(it))[0];
     if (act === 'call') {
       const peer = it.kind === 'dm' ? it.peerId : it.kind === 'member' ? (it.member.user?.id ?? '') : '';
@@ -302,8 +335,12 @@ export function QuickSwitcher({ onClose, initialQuery = '' }: { onClose: () => v
     } else {
       const r = rooms[it.msg.roomId];
       if (!r) return;
-      openRoom(r.workspaceId, r.id);
-      useChatView.getState().requestJump(r.id, it.msg.id);
+      // A reply outside the feed opens in its thread (ADR-0192 §6), like a hit of GET /api/search.
+      if (it.msg.threadRootId && !it.msg.threadBroadcast) openMessage(r.id, it.msg.id, it.msg.threadRootId);
+      else {
+        openRoom(r.workspaceId, r.id);
+        useChatView.getState().requestJump(r.id, it.msg.id);
+      }
       onClose();
     }
   };
@@ -349,6 +386,7 @@ export function QuickSwitcher({ onClose, initialQuery = '' }: { onClose: () => v
     if (it.kind === 'hit' && it.byKey) return t('search.byKey');
     if (it.kind === 'hit' || it.kind === 'more' || it.kind === 'timeout') return sectionTitle(it.section);
     if (it.kind === 'section') return t('search.sections');
+    if (it.kind === 'tel') return t('tel.section');
     return it.kind === 'notes' ? t('search.notes') : it.kind === 'dm' ? t('search.dms') : it.kind === 'room' ? t('search.rooms') : it.kind === 'member' ? t('search.members') : t('search.messages');
   };
 
@@ -519,6 +557,7 @@ function rowKind(it: Item, canConnect: boolean, canDm: boolean, canCall: boolean
   if (it.kind === 'dm') return { kind: 'dm', canCall };
   if (it.kind === 'notes') return { kind: 'room' };
   if (it.kind === 'section') return { kind: 'section' };
+  if (it.kind === 'tel') return { kind: 'number' in it.act || 'userId' in it.act ? 'dial' : 'section' };
   return { kind: 'message' };
 }
 
@@ -636,7 +675,7 @@ const SwitcherActions = memo(function SwitcherActions({
     >
       {actions.map((a) => {
         const label = actionLabel(a);
-        const Icon = a === 'join' || a === 'call' ? Phone : a === 'chat' ? MessageSquare : a === 'write' ? MessageCircle : null;
+        const Icon = a === 'join' || a === 'call' || a === 'dial' ? Phone : a === 'chat' ? MessageSquare : a === 'write' ? MessageCircle : null;
         return (
           <Button
             key={a}
@@ -659,7 +698,7 @@ function actionLabel(a: SwitcherAction): string {
   if (a === 'join') return t('search.join');
   if (a === 'chat') return t('search.chat');
   if (a === 'write') return t('dm.write');
-  if (a === 'call') return t('call.call');
+  if (a === 'call' || a === 'dial') return t('call.call');
   if (a === 'filter') return t('search.filter');
   return t('search.open');
 }
@@ -672,7 +711,7 @@ function useCanConnect(room: Room | null): boolean {
 
 /** The row's subject for the buttons' names («Подключиться: Созвон»). */
 function rowName(it: Item): string {
-  if (it.kind === 'dm' || it.kind === 'notes' || it.kind === 'section') return it.name;
+  if (it.kind === 'dm' || it.kind === 'notes' || it.kind === 'section' || it.kind === 'tel') return it.name;
   if (it.kind === 'room') return it.room.name;
   if (it.kind === 'member') return it.member.nickname || it.member.user?.displayName || '';
   if (it.kind === 'hit') return it.hit.title || sectionTitle(it.section);
@@ -706,6 +745,16 @@ function RowBody({ it, q, workspaceName, activeWs, rooms }: { it: Item; q: strin
   }
   if (it.kind === 'timeout') {
     return <span className="min-w-0 flex-1 truncate pl-6 text-caption text-muted">{t('search.timedOut')}</span>;
+  }
+  if (it.kind === 'tel') {
+    const Icon = 'page' in it.act ? (it.act.page === 'people' ? UsersRound : Radio) : Phone;
+    return (
+      <>
+        <Icon className={cx('size-4 shrink-0', 'number' in it.act || 'userId' in it.act ? 'text-ok' : 'text-muted')} aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{it.name}</span>
+        <span className={sub}>{t('tel.section')}</span>
+      </>
+    );
   }
   if (it.kind === 'section') {
     return (
@@ -787,6 +836,7 @@ function RowBody({ it, q, workspaceName, activeWs, rooms }: { it: Item; q: strin
           <span className="truncate font-semibold">{author}</span>
           <span className="shrink-0 truncate text-caption text-muted">
             {room ? `${roomLabel(room)} · ` : ''}
+            {m.threadRootId && !m.threadBroadcast ? `${t('search.inThread')} · ` : ''}
             {fmt.dayLabel(d)}, {fmt.time(d)}
           </span>
         </span>
@@ -819,4 +869,28 @@ function Highlight({ text, q }: { text: string; q: string }): ReactNode {
       part
     ),
   );
+}
+
+/** A «Телефония» action of ⌘K (ADR-0193): a call through the usual paths, the column's field, a page. */
+function runTel(ws: string, act: TelQuickAct): void {
+  if ('number' in act) {
+    void placePersonalCall({ workspaceId: ws, number: act.number });
+    return;
+  }
+  if ('userId' in act) {
+    void startCall(act.userId);
+    return;
+  }
+  const tel = useTelephonyUi.getState();
+  if (useUi.getState().phone.on) {
+    openTab('telephony');
+    if ('page' in act) tel.setPage(act.page);
+    return;
+  }
+  openSection('telephony');
+  if ('page' in act) tel.setPage(act.page);
+  else {
+    tel.setPage('calls');
+    tel.focusCall();
+  }
 }

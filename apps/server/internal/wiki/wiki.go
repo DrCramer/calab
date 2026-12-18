@@ -63,6 +63,8 @@ type Service struct {
 	// LinkReadLimit: anonymous page metadata and state per client IP; LinkFileLimit: anonymous
 	// pictures per client IP. nil = none.
 	LinkReadLimit, LinkFileLimit Limiter
+	// CommentLimit: a per-user budget of comment writes (CBF-302); nil = unlimited.
+	CommentLimit Limiter
 	// Now is the clock (tests move it).
 	Now func() time.Time
 
@@ -93,6 +95,7 @@ func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler)
 	}
 	h("GET /api/workspaces/{id}/wiki/pages", s.list)
 	h("POST /api/workspaces/{id}/wiki/pages", s.create)
+	h("GET /api/workspaces/{id}/wiki/templates", s.templates)
 	h("POST /api/workspaces/{id}/wiki/trash/empty", s.emptyTrash)
 	h("GET /api/workspaces/{id}/wiki/activity", s.workspaceActivity)
 	h("GET /api/workspaces/{id}/wiki/settings", s.settings)
@@ -100,10 +103,12 @@ func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler)
 	h("GET /api/workspaces/{id}/wiki/page-info", s.pageInfo)
 	h("GET /api/wiki/pages/{id}", s.get)
 	h("PATCH /api/wiki/pages/{id}", s.update)
+	h("POST /api/wiki/pages/{id}/template", s.setTemplate)
 	h("DELETE /api/wiki/pages/{id}", s.deleteForever)
 	h("POST /api/wiki/pages/{id}/trash", s.trash)
 	h("POST /api/wiki/pages/{id}/restore", s.restore)
 	h("GET /api/wiki/pages/{id}/content", s.content)
+	h("PUT /api/wiki/pages/{id}/content", s.setContent)
 	h("GET /api/wiki/pages/{id}/path", s.path)
 	h("GET /api/wiki/pages/{id}/activity", s.pageActivity)
 	h("GET /api/wiki/pages/{id}/permissions", s.getPermissions)
@@ -114,12 +119,24 @@ func (s *Service) Routes(mux httpx.Router, wrap func(http.Handler) http.Handler)
 	h("GET /api/wiki/pages/{id}/versions", s.versions)
 	h("GET /api/wiki/pages/{id}/versions/{vid}", s.version)
 	h("POST /api/wiki/pages/{id}/files", s.upload)
+	h("GET /api/wiki/pages/{id}/comments", s.listComments)
+	h("POST /api/wiki/pages/{id}/comments", s.createComment)
+	h("PATCH /api/wiki/pages/{id}/comments/{cid}", s.updateComment)
+	h("DELETE /api/wiki/pages/{id}/comments/{cid}", s.deleteComment)
+	h("POST /api/wiki/pages/{id}/comments/{cid}/resolve", s.resolveOn)
+	h("POST /api/wiki/pages/{id}/comments/{cid}/unresolve", s.resolveOff)
+	h("GET /api/wiki/pages/{id}/subscribers", s.listSubscribers)
+	h("PUT /api/wiki/pages/{id}/subscribers/{uid}", s.addSubscriber)
+	h("DELETE /api/wiki/pages/{id}/subscribers/{uid}", s.removeSubscriber)
+	h("PUT /api/wiki/pages/{id}/read", s.seenPage)
+	h("GET /api/me/wiki-notices", s.listWikiNotices)
 	if s.sync != nil {
 		mux.Handle("GET /api/wiki/pages/{id}/sync", http.HandlerFunc(s.sync.Serve))
 	}
 	mux.Handle("GET /api/public/wiki/{code}", httpx.HandlerFunc(s.publicPage))
 	mux.Handle("GET /api/public/wiki/{code}/state", httpx.HandlerFunc(s.publicState))
 	mux.Handle("GET /api/public/wiki/{code}/files/{fileId}", httpx.HandlerFunc(s.publicFile))
+	mux.Handle("GET /api/public/wiki/{code}/comments", httpx.HandlerFunc(s.publicComments))
 }
 
 // ---- callers and access ----

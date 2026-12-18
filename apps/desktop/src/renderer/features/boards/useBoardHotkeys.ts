@@ -8,6 +8,7 @@ import { taskPermsOf, useBoards } from '../../stores/boards';
 import { MY_TASKS, prefsOf, useBoardsUi, type ViewKind } from '../../stores/boardsUi';
 import { myUserId } from '../../stores/session';
 import { useUi } from '../../stores/ui';
+import { useChatSelect } from '../chat/chatSelect';
 import { hotkeyOf, type BoardHotkeyId } from './hotkeys';
 import { hasBit, mayArchiveTask, mayEditTask, CREATE_TASKS } from './model';
 import { escStep, taskNav } from './taskOrder';
@@ -89,7 +90,7 @@ function reveal(id: string): void {
   (document.querySelector(`[data-card="${id}"], [data-task="${id}"]:not([data-context])`) ?? document.querySelector(`[data-task="${id}"]`))?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-const VIEWS: ViewKind[] = ['kanban', 'list', 'timeline']; // V cycles the task views; «Проекты» has its own key (4)
+const VIEWS: ViewKind[] = ['kanban', 'list', 'timeline', 'calendar']; // V cycles the task views; «Проекты» has its own key (4)
 
 const MENU_FEATURE: Partial<Record<string, BoardFeature>> = {
   priority: BoardFeature.PRIORITY,
@@ -117,11 +118,12 @@ export function useBoardHotkeys(workspaceId: string, boardId: string): void {
       // The full-screen task (desktop): it is what the keys act on; ↑/↓ step through the board's order.
       const view = ui.taskId ? taskNav.get() : null;
       if (h.id === 'close') {
-        const step = escStep({ inField, layer: layerOpen(), taskOpen: !!ui.taskId, fieldInTask: !!view?.contains(document.activeElement), selected: Object.keys(ui.selected).length > 0, focused: !!ui.focused });
+        const step = escStep({ inField, layer: layerOpen(), taskOpen: !!ui.taskId, fieldInTask: !!view?.contains(document.activeElement), messagesSelected: useChatSelect.getState().roomId !== null, selected: Object.keys(ui.selected).length > 0, focused: !!ui.focused });
         if (step === 'none') return;
         e.preventDefault();
         e.stopPropagation();
         if (step === 'blur') (document.activeElement as HTMLElement | null)?.blur();
+        else if (step === 'clearMessages') useChatSelect.getState().clear();
         else if (step === 'closeTask') ui.openTask(null);
         else if (step === 'clearSelection') ui.clearSelection();
         else if (step === 'unfocus') ui.setFocused(null);
@@ -157,20 +159,22 @@ export function useBoardHotkeys(workspaceId: string, boardId: string): void {
           case 'cycleView': {
             if (!board) return false;
             const cur = prefsOf(ui, boardId).kind;
-            // TIMELINE off (ADR-0058 §3): V cycles kanban ↔ list.
-            const views = featureOn(board.disabledFeatures, BoardFeature.TIMELINE) ? VIEWS : VIEWS.filter((v) => v !== 'timeline');
+            // A view of a switched-off feature is skipped (ADR-0058 §3): V cycles what is left.
+            const views = VIEWS.filter((v) => (v !== 'timeline' || featureOn(board.disabledFeatures, BoardFeature.TIMELINE)) && (v !== 'calendar' || featureOn(board.disabledFeatures, BoardFeature.DUE_DATE)));
             ui.setPrefs(boardId, { kind: views[(views.indexOf(cur) + 1) % views.length] ?? 'kanban' });
             return true;
           }
           case 'viewKanban':
           case 'viewList':
           case 'viewTimeline':
+          case 'viewCalendar':
           case 'viewProjects':
             if (!board || (id === 'viewTimeline' && !featureOn(board.disabledFeatures, BoardFeature.TIMELINE))) return false;
+            if (id === 'viewCalendar' && !featureOn(board.disabledFeatures, BoardFeature.DUE_DATE)) return false;
             if (id === 'viewProjects' && !featureOn(board.disabledFeatures, BoardFeature.PROJECTS)) return false;
             // The «Проекты» page replaces the project screen too (CBF-263): its fixed condition goes.
             if (id === 'viewProjects' && ui.projectOf[workspaceId]) closeProjectScreen(workspaceId, boardId);
-            ui.setPrefs(boardId, { kind: id === 'viewKanban' ? 'kanban' : id === 'viewList' ? 'list' : id === 'viewTimeline' ? 'timeline' : 'projects' });
+            ui.setPrefs(boardId, { kind: id === 'viewKanban' ? 'kanban' : id === 'viewList' ? 'list' : id === 'viewTimeline' ? 'timeline' : id === 'viewCalendar' ? 'calendar' : 'projects' });
             return true;
           case 'up':
           case 'down':

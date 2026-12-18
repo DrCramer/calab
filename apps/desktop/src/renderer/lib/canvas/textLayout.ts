@@ -24,6 +24,12 @@ export const STICKY_FONT: Readonly<Record<FontToken, number>> = { s: 14, m: STIC
 export const SHAPE_FONT: Readonly<Record<FontToken, number>> = { s: 12, m: SHAPE_TEXT_SIZE, l: 24, xl: 34 };
 export const TEXT_FONT: Readonly<Record<FontToken, number>> = { s: 14, m: 20, l: 32, xl: 48 };
 
+/**
+ * A sticky whose text size is not picked by hand (CBF-308): no `fontSize` and no `fontPx` in the doc. Its size is computed
+ * from the text and the box (stickyFit.ts), never stored. An explicit M is therefore stored as `fontSize: 'm'` for stickies.
+ */
+export const isAutoSize = (o: TextBoxRec): boolean => o.kind === 'sticky' && o.fontSize === undefined && o.fontPx === undefined;
+
 /** The size of an object's text in world units: a sticky's or shape's exact `fontPx` when it has one, else its token's preset. */
 export function boxFontSize(o: TextBoxRec): number {
   switch (o.kind) {
@@ -56,9 +62,10 @@ export function nearestFontToken(kind: SizedKind, px: number): FontToken {
 export function fontFields(kind: 'sticky' | 'shape', px: number): { fontSize?: FontToken; fontPx?: number } {
   const table = FONT_TABLE[kind];
   const exact = FONT_TOKENS.find((t) => table[t] === px);
-  if (exact) return exact === 'm' ? {} : { fontSize: exact };
+  // A sticky's M is spelled out: for a sticky, absence means auto size.
+  if (exact) return exact === 'm' && kind === 'shape' ? {} : { fontSize: exact };
   const token = nearestFontToken(kind, px);
-  return token === 'm' ? { fontPx: px } : { fontSize: token, fontPx: px };
+  return token === 'm' && kind === 'shape' ? { fontPx: px } : { fontSize: token, fontPx: px };
 }
 
 /**
@@ -121,10 +128,30 @@ export class TextLayouter {
   setMeasure(fn: MeasureFn): void {
     this.measure = fn;
     this.cache.clear();
+    this.fits.clear();
+  }
+
+  /** Auto-size results (stickyFit.ts), keyed by text, formatting, box and base size; they depend on the measure, so they go with it. */
+  readonly fits = new Map<string, number>();
+
+  /** Width of one line of `text` in the font of the style `flags` (the measuring function, for callers that clip). */
+  width(text: string, size: number, flags = 0): number {
+    return this.measure(text, size, flags);
   }
 
   get size(): number {
     return this.cache.size;
+  }
+
+  /**
+   * A layout for a one-off question (does the text fit at this size?): from the cache when it is there, else computed
+   * and not stored, so the probes of an auto size (stickyFit.ts) do not crowd out the layouts being drawn.
+   */
+  peek(text: string, fmt: Fmt | undefined, size: number, maxWidth: number): TextLayout {
+    const w = Math.max(1, Math.round(maxWidth));
+    const hit = this.cache.get(fmt ? `r|${size}|${w}|${fmt.key}|${text}` : `${size}|${w}|${text}`);
+    if (hit) return hit;
+    return fmt ? this.computeRich(text, fmt, size, w) : this.compute(text, size, w);
   }
 
   layout(text: string, size: number, maxWidth: number): TextLayout {

@@ -1,8 +1,8 @@
 -- Workspace calendar (ADR-0038).
 
 -- name: InsertEvent :one
-INSERT INTO events (workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, temp_room)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, sqlc.arg('temp_room'))
+INSERT INTO events (workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, temp_room, ical_uid)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, sqlc.arg('temp_room'), sqlc.narg('ical_uid'))
 RETURNING *;
 
 -- name: GetEvent :one
@@ -43,6 +43,18 @@ WHERE e.cancelled_at IS NULL
   AND (e.organizer_id = sqlc.arg('user_id')
        OR EXISTS (SELECT 1 FROM event_attendees a WHERE a.event_id = e.id AND a.user_id = sqlc.arg('user_id')))
 ORDER BY e.starts_at, e.id;
+
+-- name: ListUserEventsByICalUID :many
+-- Live series the user organizes or attends (not declined) in workspaces where they are a member
+-- (not a guest) with this iCalendar UID (CBF-310; overrides are one-off rows without it). The
+-- user's own meetings come first: a colleague's meeting with the same UID never hides them.
+SELECT e.* FROM events e
+JOIN workspace_members m ON m.workspace_id = e.workspace_id AND m.user_id = sqlc.arg('user_id') AND m.role <> 'guest'
+WHERE e.ical_uid = sqlc.arg('ical_uid') AND e.cancelled_at IS NULL
+  AND (e.organizer_id = sqlc.arg('user_id')
+       OR EXISTS (SELECT 1 FROM event_attendees a WHERE a.event_id = e.id AND a.user_id = sqlc.arg('user_id') AND a.status <> 'declined'))
+ORDER BY (e.organizer_id = sqlc.arg('user_id')) DESC, e.created_at, e.id
+LIMIT 20;
 
 -- name: ListWidgetEvents :many
 -- Live events the user organizes or attends in workspaces where they are a member (not a
@@ -136,13 +148,19 @@ DELETE FROM event_room_signals WHERE event_room_signals.sent_at < sqlc.arg('befo
 -- name: ListReminderTargets :many
 -- Attendees and organizers of the events who are still non-guest members of the event's
 -- workspace, with their reminder settings and answer (an organizer not on the list: accepted).
+-- The people of an event come from its own rows: an OR in the join to users ran the attendee
+-- subquery once per (event, member) pair.
 SELECT e.id AS event_id, u.id AS user_id, u.event_reminders, u.event_reminders_dnd,
-       coalesce(a.status, 'accepted')::text AS status
+       p.status::text AS status
 FROM events e
-JOIN users u ON (u.id = e.organizer_id
-                 OR u.id IN (SELECT ea.user_id FROM event_attendees ea WHERE ea.event_id = e.id AND ea.user_id IS NOT NULL))
+CROSS JOIN LATERAL (
+    SELECT ea.user_id, ea.status FROM event_attendees ea WHERE ea.event_id = e.id AND ea.user_id IS NOT NULL
+    UNION ALL
+    SELECT e.organizer_id, 'accepted'
+    WHERE NOT EXISTS (SELECT 1 FROM event_attendees o WHERE o.event_id = e.id AND o.user_id = e.organizer_id)
+) p
+JOIN users u ON u.id = p.user_id
 JOIN workspace_members m ON m.workspace_id = e.workspace_id AND m.user_id = u.id AND m.role <> 'guest'
-LEFT JOIN event_attendees a ON a.event_id = e.id AND a.user_id = u.id
 WHERE e.id = ANY(sqlc.arg('event_ids')::uuid[]) AND u.disabled_at IS NULL AND NOT u.is_bot;
 
 -- name: ListEventUsers :many

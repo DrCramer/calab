@@ -23,6 +23,7 @@ import (
 	"github.com/calaba/calaba/server/internal/db/sqlc"
 	"github.com/calaba/calaba/server/internal/httpx"
 	"github.com/calaba/calaba/server/internal/messages"
+	"github.com/calaba/calaba/server/internal/msglink"
 	"github.com/calaba/calaba/server/internal/notifications"
 	"github.com/calaba/calaba/server/internal/perm"
 	"github.com/calaba/calaba/server/internal/rooms"
@@ -98,6 +99,10 @@ func (c *change) recordAs(ctx context.Context, q *sqlc.Queries, t taskRow, actor
 	if merged {
 		stored = first
 		if noOp(kind, first, a) { // back to where it was: no entry at all
+			// The notices about the merged entry have nothing to show any more (CBF-322).
+			if err := q.RelinkNoticeActivity(ctx, sqlc.RelinkNoticeActivityParams{TaskID: t.ID, FromID: replaced}); err != nil {
+				return err
+			}
 			c.journal = append(c.journal, journalEntry{task: t.ID, board: t.BoardID, replaced: replaced})
 			c.acts = append(c.acts, sqlc.TaskActivity{ID: replaced, TaskID: t.ID, BoardID: t.BoardID, ActorID: actor, Kind: kind,
 				Before: b, After: a, CreatedAt: time.Now(), ViaBotID: via, Via: channel})
@@ -110,6 +115,12 @@ func (c *change) recordAs(ctx context.Context, q *sqlc.Queries, t taskRow, actor
 	})
 	if err != nil {
 		return err
+	}
+	if merged {
+		// The notices about the merged entry follow it into the new one (CBF-322).
+		if err := q.RelinkNoticeActivity(ctx, sqlc.RelinkNoticeActivityParams{TaskID: t.ID, FromID: replaced, ToID: &row.ID}); err != nil {
+			return err
+		}
 	}
 	c.journal = append(c.journal, journalEntry{task: t.ID, board: t.BoardID, row: &row, replaced: replaced})
 	act := row
@@ -131,6 +142,7 @@ func (s *Service) publish(ctx context.Context, taskID uuid.UUID, c *change, crea
 		}
 	}
 	s.publishJournal(ctx, c.journal)
+	c.linkActivities(taskID)
 	s.sendNotices(ctx, taskID, c.notices)
 }
 
@@ -768,29 +780,40 @@ func (s *Service) env(r *http.Request) FilterEnv {
 	return FilterEnv{Viewer: uid(r), Today: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)}
 }
 
-// quoteMessage builds the description of «Создать задачу из сообщения»: the message quoted and
-// a link to it.
-func (s *Service) quoteMessage(r *http.Request, raw, desc string) (string, *uuid.UUID, error) {
+// sourceMessage is the message of «Создать задачу из сообщения» if the caller sees it (404
+// otherwise, the same for a missing, deleted or hidden one).
+func (s *Service) sourceMessage(r *http.Request, raw string) (sqlc.Message, error) {
 	mid, err := uuid.Parse(raw)
 	if err != nil {
-		return "", nil, httpx.Validation("fromMessageId", "invalid message id")
+		return sqlc.Message{}, httpx.Validation("fromMessageId", "invalid message id")
 	}
 	m, err := s.db.Q.GetMessage(r.Context(), mid)
 	if db.IsNotFound(err) || (err == nil && m.DeletedAt != nil) {
-		return "", nil, httpx.NotFound("message")
+		return sqlc.Message{}, httpx.NotFound("message")
 	}
 	if err != nil {
-		return "", nil, err
+		return sqlc.Message{}, err
 	}
 	// The author must see the message (ADR-0042, security review): the room's VIEW_ROOM.
 	if _, err := rooms.Access(r, m.RoomID); err != nil {
-		return "", nil, httpx.NotFound("message")
+		return sqlc.Message{}, httpx.NotFound("message")
 	}
+	return m, nil
+}
+
+// quoteMessage builds the description of «Создать задачу из сообщения»: the message quoted and
+// a link to it.
+func (s *Service) quoteMessage(r *http.Request, raw, desc string) (string, *uuid.UUID, error) {
+	m, err := s.sourceMessage(r, raw)
+	if err != nil {
+		return "", nil, err
+	}
+	mid := m.ID
 	var b strings.Builder
 	for _, line := range strings.Split(strings.TrimSpace(m.Content), "\n") {
 		b.WriteString("> " + line + "\n")
 	}
-	b.WriteString("\n[Сообщение](" + strings.TrimRight(s.PublicURL, "/") + "/m/" + m.RoomID.String() + "/" + m.ID.String() + ")")
+	b.WriteString("\n[Сообщение](" + msglink.Of(s.PublicURL, m) + ")") // a thread reply: through its thread (ADR-0192 §3)
 	if d := strings.TrimSpace(desc); d != "" {
 		b.WriteString("\n\n" + d)
 	}
@@ -857,7 +880,22 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 		own = *ownText
 	}
 	var fromMsg *uuid.UUID
-	if req.GetFromMessageId() != "" {
+	// The source message's own @mentions (CBF-312): in a description the client prefilled with
+	// the message they are quoted, not the author's, and invite nobody.
+	var quoted map[uuid.UUID]bool
+	switch {
+	case req.GetFromMessageId() != "" && req.GetFromMessageInDescription():
+		m, err := s.sourceMessage(r, req.GetFromMessageId())
+		if err != nil {
+			return err
+		}
+		fromMsg = &m.ID
+		ids, _ := messages.ParseMentions(m.Content)
+		quoted = make(map[uuid.UUID]bool, len(ids))
+		for _, id := range ids {
+			quoted[id] = true
+		}
+	case req.GetFromMessageId() != "":
 		if desc, fromMsg, err = s.quoteMessage(r, req.GetFromMessageId(), desc); err != nil {
 			return err
 		}
@@ -1056,6 +1094,10 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 		if err := c.record(r.Context(), q, t, me, "created", nil, after); err != nil {
 			return err
 		}
+		// Task keys of the description relate the tasks as «Упоминания» (ADR-0194).
+		if err := s.syncMentions(r.Context(), q, tx, t, taskID, desc, me); err != nil {
+			return err
+		}
 		// The author subscribes; the approvers (first: their notice is mandatory), the assignees
 		// and the users @mentioned in the description are subscribed and notified. The author
 		// edits their new task: those they @mention themselves become watchers (ADR-0076 §5).
@@ -1067,6 +1109,9 @@ func (s *Service) insertTask(r *http.Request, boardID uuid.UUID, acc perm.BoardA
 		}
 		mentioned, _ := messages.ParseMentions(desc)
 		invited, _ := messages.ParseMentions(own)
+		if len(quoted) > 0 {
+			invited = slices.DeleteFunc(invited, func(id uuid.UUID) bool { return quoted[id] })
+		}
 		if _, err := mentionWatchers(r.Context(), q, t, me, invited, &c); err != nil {
 			return err
 		}
@@ -1390,6 +1435,12 @@ func (s *Service) taskResponse(r *http.Request, id uuid.UUID, full bool) (*v1.Ta
 		if out.LockedRelated, err = lockedRelated(ctx, s.db.Q, rows, visible, t.ParentID); err != nil {
 			return nil, err
 		}
+	}
+	mentionRows := func(ids []uuid.UUID) ([]taskRow, error) {
+		return queryTasks(ctx, s.db.Pool, "WHERE t.id = ANY($1)", ids)
+	}
+	if err := taskMentions(ctx, s.db.Q, mentionRows, t, me, out); err != nil { // ADR-0194
+		return nil, err
 	}
 	room, err := s.db.Q.GetRoom(ctx, t.RoomID)
 	if err == nil {
@@ -1777,6 +1828,10 @@ func (s *Service) updateTask(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if t.Description != old.Description {
+			// Task keys of the description: «Упоминания» rewritten (ADR-0194).
+			if err := s.syncMentions(r.Context(), q, tx, t, t.ID, t.Description, me); err != nil {
+				return err
+			}
 			now, _ := messages.ParseMentions(t.Description)
 			was, _ := messages.ParseMentions(old.Description)
 			var added []uuid.UUID
@@ -2176,6 +2231,7 @@ func (s *Service) setArchived(w http.ResponseWriter, r *http.Request, archived b
 		for _, id := range c.tasks {
 			s.publishTaskEvent(r.Context(), id, false)
 		}
+		c.linkActivities(t.ID)
 		s.sendNotices(r.Context(), t.ID, c.notices)
 	} else {
 		s.publish(r.Context(), t.ID, &c, true)

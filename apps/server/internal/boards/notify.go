@@ -31,6 +31,36 @@ type notice struct {
 	// dueOn / daysLeft: DUE_SOON, OVERDUE and DUE_CHANGED (ADR-0089).
 	dueOn    string
 	daysLeft int32
+	// activity: the history entry the notice is about (STATUS, ASSIGNED, UNASSIGNED; CBF-322),
+	// set by linkActivities after the change.
+	activity uuid.UUID
+}
+
+// noticeActivity: the journal kinds of the entry a notice kind is about (CBF-322: the inbox
+// opens «История» on it). An assignee added with a new task is in its "created" entry.
+var noticeActivity = map[notifications.TaskKind][]string{
+	notifications.TaskStatus:     {"status"},
+	notifications.TaskAssigned:   {"assignees", "created"},
+	notifications.TaskUnassigned: {"assignees"},
+}
+
+// linkActivities points the notices of taskID at the stored journal entries of the change they
+// are about: the last entry of the task of a matching kind (one change writes one entry of a
+// kind). A no-op change (merged back to where it was) stores none: the notice has no entry.
+func (c *change) linkActivities(taskID uuid.UUID) {
+	for i := range c.notices {
+		n := &c.notices[i]
+		kinds := noticeActivity[n.kind]
+		if len(kinds) == 0 || n.activity != uuid.Nil {
+			continue
+		}
+		for _, j := range slices.Backward(c.journal) {
+			if j.task == taskID && j.row != nil && slices.Contains(kinds, j.row.Kind) {
+				n.activity = j.row.ID
+				break
+			}
+		}
+	}
 }
 
 func actsOf(acts []sqlc.TaskActivity, taskID uuid.UUID) []sqlc.TaskActivity {
@@ -231,6 +261,9 @@ func (s *Service) sendNotices(ctx context.Context, taskID uuid.UUID, ns []notice
 		}
 		tn.ReRequested = n.reRequested
 		tn.DueOn, tn.DaysLeft = n.dueOn, n.daysLeft
+		if n.activity != uuid.Nil {
+			tn.ActivityId = n.activity.String()
+		}
 		if n.text != "" && n.rule == uuid.Nil { // the details of an ADR-0089 notice
 			tn.Text = n.text
 		}
@@ -304,6 +337,10 @@ func (s *Service) TaskHook(ctx context.Context, acc perm.RoomAccess, msg sqlc.Me
 		}
 		after["forwarded"] = msg.ForwardedFrom != nil
 		if err := c.record(ctx, q, t, msg.AuthorID, kindComment, nil, after); err != nil {
+			return err
+		}
+		// Task keys of the comment relate the tasks as «Упоминания» (ADR-0194).
+		if err := s.syncMentions(ctx, q, tx, t, msg.ID, msg.Content, msg.AuthorID); err != nil {
 			return err
 		}
 		// A comment is activity: the list's «updated» age and the sort by it follow it.

@@ -308,7 +308,11 @@ function LiveTip({ label, shortcut, children, side = 'top', block = false, wake 
     });
   }, []);
   return (
-    <TooltipP.Root delayDuration={150} disableHoverableContent={appOpen}>
+    // CBF-306: no per-Root delay — the app's one Provider (App.tsx, 400 ms open / 300 ms skip)
+    // rules every tip alike: a deliberate pause before the first card, and moving to a
+    // neighbouring row flips it at once instead of paying the pause again. The old 150 ms
+    // override is what made the previews pop mid-sweep.
+    <TooltipP.Root disableHoverableContent={appOpen}>
       <TooltipP.Trigger asChild ref={trigger}>
         {children}
       </TooltipP.Trigger>
@@ -540,6 +544,19 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
     >
       <SwitchP.Thumb className="block size-[18px] translate-x-[2px] rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/30%)] transition-transform duration-[var(--motion-fast)] data-[state=checked]:translate-x-[18px]" />
     </SwitchP.Root>
+  );
+}
+
+/**
+ * A labelled native checkbox (the system control in the accent colour): an option of an action,
+ * e.g. «Также отправить в #комната» under a thread's composer. `title`: why it is disabled.
+ */
+export function Checkbox({ checked, onChange, label, disabled, title, className, testId }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; disabled?: boolean | undefined; title?: string | undefined; className?: string | undefined; testId?: string | undefined }): ReactNode {
+  return (
+    <label className={cx('inline-flex min-w-0 cursor-pointer items-center gap-2 text-body text-muted mobile:min-h-11', disabled && 'cursor-default opacity-50', className)} title={title}>
+      <input type="checkbox" className="size-4 shrink-0 accent-[var(--color-accent)]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />
+      <span className="truncate">{label}</span>
+    </label>
   );
 }
 

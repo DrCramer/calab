@@ -69,6 +69,7 @@ import {
   TaskStatusSpansResponseSchema,
   TaskResponseSchema,
   TaskMentionAccessResponseSchema,
+  TaskKeysResponseSchema,
   UpdateBoardLabelRequestSchema,
   UpdateBoardMilestoneRequestSchema,
   UpdateBoardRequestSchema,
@@ -121,15 +122,15 @@ export const boardsApi = {
   /** My whole «Избранное» of a workspace (ADR-0180): root items in order, each a board or a folder with its boards; 204. */
   favoriteLayout: (workspaceId: string, items: Array<{ boardId: string } | { folderId: string; boardIds: string[] }>) =>
     callEmpty('PUT', `/api/workspaces/${workspaceId}/boards/favorites`, body(SetBoardFavoritesRequestSchema, { items })),
-  /** My folders in «Избранное» (ADR-0180): `boardId` — star that board into the new folder. */
+  /** My folders in «Избранное» (ADR-0180, CBF-265: the only kind): `boardId` — star that board into the new folder. */
   favoriteFolders: {
-    create: (workspaceId: string, name: string, boardId = '', topLevel = false) =>
-      call('POST', `/api/workspaces/${workspaceId}/boards/favorite-folders`, BoardFavoriteFolderResponseSchema, body(CreateBoardFavoriteFolderRequestSchema, { name, boardId, topLevel })),
+    create: (workspaceId: string, name: string, boardId = '') =>
+      call('POST', `/api/workspaces/${workspaceId}/boards/favorite-folders`, BoardFavoriteFolderResponseSchema, body(CreateBoardFavoriteFolderRequestSchema, { name, boardId })),
     rename: (workspaceId: string, folderId: string, name: string) =>
       call('PATCH', `/api/workspaces/${workspaceId}/boards/favorite-folders/${folderId}`, BoardFavoriteFolderResponseSchema, body(UpdateBoardFavoriteFolderRequestSchema, { name })),
     remove: (workspaceId: string, folderId: string) => callEmpty('DELETE', `/api/workspaces/${workspaceId}/boards/favorite-folders/${folderId}`),
   },
-  /** Where I put boards in my own column (ADR-0180): one drop, top-level folder places, or «Сбросить к общему виду»; 204. */
+  /** Where I put boards in my own column (ADR-0180): one drop into a category or «Сбросить к общему виду»; 204. */
   placements: (workspaceId: string, init: MessageInitShape<typeof SetBoardPlacementsRequestSchema>) =>
     callEmpty('PUT', `/api/workspaces/${workspaceId}/boards/placements`, body(SetBoardPlacementsRequestSchema, init)),
   /** Hide a board from my sidebar or show it again (ADR-0180); idempotent, 204. */
@@ -297,6 +298,9 @@ export const boardsApi = {
     /** ADR-0076 §5: which of the members see the board / would get only this card if @mentioned (any viewer of the task). */
     mentionAccess: (taskId: string, userIds: string[]) =>
       call('GET', `/api/tasks/${taskId}/mention-access${qs({ user_ids: userIds.join(',') })}`, TaskMentionAccessResponseSchema),
+    /** CBF-311, ADR-0194: the task keys of this task's texts I may open (others are absent); ≤ 50. */
+    keys: (taskId: string, keys: readonly string[]) =>
+      call('GET', `/api/tasks/${taskId}/keys${qs({ keys: keys.join(',') })}`, TaskKeysResponseSchema),
     /** muted false = subscribed with notifications, true = «Отписаться». */
     setSubscription: (taskId: string, muted: boolean) =>
       call('PUT', `/api/tasks/${taskId}/subscription`, TaskResponseSchema, body(SetTaskSubscriptionRequestSchema, { muted })),
