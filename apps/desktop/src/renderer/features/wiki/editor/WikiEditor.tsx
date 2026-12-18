@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { t } from '../../../i18n';
 import { cx } from '../../../components/ui';
 import type { BlockDef } from './blocks';
+import type { CommentMarkSource } from './commentsMarks';
 import { createEnv, type EditorEnv } from './env';
 import { buildExtensions } from './extensions';
 import { BubbleBar, SuggestionMenu, TableBar } from './Menus';
@@ -19,10 +20,11 @@ import type { WikiEditorProps } from './types';
 import './prose.css';
 import './wiki.css';
 
-type EnvProps = Pick<WikiEditorProps, 'onUploadImage' | 'mentionSource' | 'pageSource' | 'mentionDocs' | 'imagePath' | 'onError' | 'blocks' | 'highlight' | 'onKey'>;
+type EnvProps = Pick<WikiEditorProps, 'onUploadImage' | 'onUploadAudio' | 'mentionSource' | 'pageSource' | 'mentionDocs' | 'imagePath' | 'audioSrc' | 'onError' | 'blocks' | 'highlight' | 'onKey' | 'comments'>;
 
 function assignEnv(env: EditorEnv, p: EnvProps): EditorEnv {
   env.upload = p.onUploadImage ?? null;
+  env.uploadAudio = p.onUploadAudio ?? null;
   // A new array each render is fine: the set is rebuilt only when the ids change.
   const ids = p.blocks?.join(',') ?? null;
   if (ids !== (env.blocks ? [...env.blocks].join(',') : null)) env.blocks = p.blocks ? new Set(p.blocks) : null;
@@ -32,7 +34,9 @@ function assignEnv(env: EditorEnv, p: EnvProps): EditorEnv {
   env.pages = p.pageSource ?? null;
   env.mentionDocs = p.mentionDocs === true;
   env.imagePath = p.imagePath ?? ((id) => `/api/files/${id}`);
+  env.audioSrc = p.audioSrc ?? null;
   env.onError = p.onError ?? ((m) => console.warn(m));
+  env.comments = p.comments ?? null;
   return env;
 }
 
@@ -52,8 +56,8 @@ function focusAt(editor: Editor, at: FocusPosition = null): void {
   editor.view.focus();
 }
 
-export default function WikiEditor({ doc, content, awareness, editable, me, onUploadImage, mentionSource, pageSource, mentionDocs, imagePath, onError, onReady, phone, blocks, highlight, placeholder, label, onKey, compact, className }: WikiEditorProps): ReactNode {
-  const props: EnvProps = { onUploadImage, mentionSource, pageSource, mentionDocs, imagePath, onError, blocks, highlight, onKey };
+export default function WikiEditor({ doc, content, awareness, editable, me, onUploadImage, onUploadAudio, mentionSource, pageSource, mentionDocs, imagePath, audioSrc, onError, onReady, phone, blocks, highlight, placeholder, label, onKey, compact, className, comments }: WikiEditorProps): ReactNode {
+  const props: EnvProps = { onUploadImage, onUploadAudio, mentionSource, pageSource, mentionDocs, imagePath, audioSrc, onError, blocks, highlight, onKey, comments };
   // Filled from the first props (node views read it while the editor is created), then kept fresh
   // without rebuilding the editor: the extensions read it at event time.
   const [env] = useState<EditorEnv>(() => assignEnv(createEnv(), props));
@@ -65,7 +69,7 @@ export default function WikiEditor({ doc, content, awareness, editable, me, onUp
   const meName = me.name;
   const meColor = me.color;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the name/colour follow via updateUser below; the placeholder is read once
-  const extensions = useMemo(() => buildExtensions({ doc, awareness: aw, me: { id: me.id, name: meName, color: meColor }, env, placeholder }), [doc, aw, me.id, env]);
+  const extensions = useMemo(() => buildExtensions({ doc, awareness: aw, me: { id: me.id, name: meName, color: meColor }, env, placeholder, comments }), [doc, aw, me.id, env, comments]);
   // A standalone editor's content is its initial value only (later props never reset what is typed).
   const [initial] = useState(() => (doc ? undefined : (content as object | undefined)));
 

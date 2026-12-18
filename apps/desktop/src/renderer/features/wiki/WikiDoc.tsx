@@ -7,11 +7,13 @@
  * «Экспорт в Markdown» and «Восстановить» (lib/wiki/docHandle).
  */
 import { timestampMs } from '@bufbuild/protobuf/wkt';
+import { WIKI_BITS } from '@calaba/protocol';
+import type { Editor } from '@tiptap/core';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
-import { docSnapshotMeta } from '@calaba/wiki-doc/ydoc';
+import { docSnapshotMeta, setDocMarkdown } from '@calaba/wiki-doc/ydoc';
 import { avatarColor } from '../../components/Avatar';
 import { Tip } from '../../components/ui';
 import { t, useLocale } from '../../i18n';
@@ -19,10 +21,14 @@ import { fmt } from '../../lib/format';
 import { setDocHandle } from '../../lib/wiki/docHandle';
 import { toMarkdown, type PmNode } from '../../lib/wiki/markdown';
 import { docPlainText, WIKI_FIELD } from '../../lib/wiki/plainText';
+import type { VoiceMeta } from '../../lib/voiceNote';
 import { createWikiSync, type WikiSyncProvider } from '../../lib/wikiSync';
+import { anchorOfPositions, anchorToStruct } from '../../lib/wiki/commentAnchor';
+import { loadComments } from '../../services/wikiComments';
+import { useWikiComments } from '../../stores/wikiComments';
 import { platform } from '../../platform';
 import { ownWikiPageId, wikiPageUrl } from '../../services/links';
-import { ensureWikiPage, loadPage, openWikiLink, searchPages, uploadImage } from '../../services/wiki';
+import { ensureWikiPage, fetchPageMarkdown, loadPage, openWikiLink, searchPages, uploadAudio as wikiUploadAudio, uploadImage } from '../../services/wiki';
 import { refView, useWikiRefs } from '../../stores/wikiRefs';
 import { useSession } from '../../stores/session';
 import { toast } from '../../stores/toasts';
@@ -32,6 +38,8 @@ import { memberName, useWorkspaces } from '../../stores/workspaces';
 import { MemberAvatar } from '../boards/menus';
 import WikiEditor from './editor/WikiEditor';
 import { PhoneToolbar } from './editor/PhoneToolbar';
+import type { CommentMarkSource } from './editor/commentsMarks';
+import { CommentsLayer } from './comments/CommentsLayer';
 import type { PageCandidate, PageSource, WikiEditorApi } from './editor/types';
 import { workspaceMentions } from './workspaceMentions';
 
@@ -119,6 +127,9 @@ export default function WikiDoc({ workspaceId, pageId, editable, editing, phone 
   );
 
   const provider = useRef<WikiSyncProvider | null>(null);
+  // True once this page's catch-up has arrived (the first SNAPSHOT): only then may an API-written
+  // Markdown be imported — before it the server's state and the import would merge into a double.
+  const [synced, setSynced] = useState(false);
   useEffect(() => {
     const p = createWikiSync(doc, awareness, {
       url: () => syncUrl(pageId),
@@ -138,21 +149,55 @@ export default function WikiDoc({ workspaceId, pageId, editable, editing, phone 
     provider.current = p;
     const ui = useWikiUi.getState();
     ui.setSync(p.getStatus());
-    const unsub = p.subscribe((s) => useWikiUi.getState().setSync(s));
+    const unsub = p.subscribe((s) => {
+      useWikiUi.getState().setSync(s);
+      setSynced((was) => was || p.isSynced);
+    });
     return () => {
       unsub();
       p.destroy();
       provider.current = null;
+      setSynced(false);
       useWikiUi.getState().setSync('online');
     };
   }, [doc, awareness, pageId, workspaceId, editable]);
 
+  // An API write (the MCP tools, CBF-276) put the page's Markdown ahead of the document
+  // (content_rev): import it with the editor's own conversion (@calaba/wiki-doc setDocMarkdown —
+  // a diff, unchanged blocks keep their identity, so it is also how an append lands). With
+  // WIKI_WRITE the provider then carries the result to the server as any edit; a read-only viewer
+  // keeps it locally. Last writes win: typing in flight at the moment of the import is overwritten.
+  const contentRev = useWiki((s) => s.pages[pageId]?.contentRev ?? 0);
+  const importedRev = useRef(0);
+  useEffect(() => {
+    if (!synced || contentRev <= importedRev.current) return;
+    let dead = false;
+    void fetchPageMarkdown(pageId).then(
+      (md) => {
+        if (dead || md === null) return;
+        setDocMarkdown(doc, md, { mentionLabel: (id) => memberName(workspaceId, id) });
+        importedRev.current = contentRev;
+      },
+      () => undefined,
+    );
+    return () => {
+      dead = true;
+    };
+  }, [synced, contentRev, doc, pageId, workspaceId]);
+
+  // The page's comment threads (CBF-302): read once per open page, kept fresh by the events.
+  useEffect(() => {
+    void loadComments(pageId);
+  }, [pageId]);
+
   // The handle for the main chunk (export, restore).
   const api = useRef<WikiEditorApi | null>(null);
   const [phoneApi, setPhoneApi] = useState<WikiEditorApi | null>(null);
+  const [ed, setEd] = useState<Editor | null>(null);
   const onReady = useCallback(
     (a: WikiEditorApi | null) => {
       api.current = a;
+      setEd(a?.editor ?? null);
       if (phone) setPhoneApi(a);
     },
     [phone],
@@ -184,13 +229,78 @@ export default function WikiDoc({ workspaceId, pageId, editable, editing, phone 
   const mentions = useMemo(() => workspaceMentions(workspaceId, me), [workspaceId, me]);
   const pages = useMemo(() => pageSource(workspaceId, pageId), [workspaceId, pageId]);
   const upload = useCallback((f: File) => uploadImage(pageId, f), [pageId]);
+  const uploadAudio = useCallback((f: File, voice: VoiceMeta | null) => wikiUploadAudio(pageId, f, voice), [pageId]);
   const onError = useCallback((m: string) => toast.error(m), []);
+
+  // The comments of this page (CBF-302): what the marks decorate, what a click opens, how a new
+  // thread captures the selection. The editor instance arrives later — the closures read a ref.
+  const edRef = useRef<Editor | null>(null);
+  const comments = useMemo<CommentMarkSource>(
+    () => ({
+      anchors: () => {
+        const st = useWikiComments.getState();
+        return (st.threads[pageId] ?? []).flatMap((id) => {
+          const c = st.byId[id];
+          return c ? [{ id, anchor: c.anchor, resolved: c.resolved }] : [];
+        });
+      },
+      open: (id) => useWikiComments.getState().setActive(id),
+      draft: () => {
+        const ed = edRef.current;
+        if (!ed || ed.isDestroyed || !ed.isEditable) return;
+        const sel = ed.state.selection;
+        if (sel.empty) return;
+        const a = anchorOfPositions(ed, sel.from, sel.to);
+        if (a) useWikiComments.getState().setDraft({ pageId, anchor: anchorToStruct(a) });
+      },
+    }),
+    [pageId],
+  );
+  edRef.current = ed;
+
+  // A notice / a list click asked for a thread: once its range is resolved, open it there. The
+  // plugin writes `ranges` a moment after the document mounts — `resolved` re-runs this then.
+  const focus = useWikiComments((s) => s.focus);
+  const resolved = useWikiComments((s) => (focus ? s.ranges[focus.threadId] !== undefined : false));
+  useEffect(() => {
+    if (!focus || focus.pageId !== pageId || !ed || ed.isDestroyed) return;
+    const range = useWikiComments.getState().ranges[focus.threadId];
+    if (range === undefined) return; // not resolved against the document yet
+    useWikiComments.getState().setFocus(null);
+    useWikiComments.getState().setActive(focus.threadId);
+    if (range) {
+      try {
+        const at = ed.view.domAtPos(range.from);
+        (at.node instanceof HTMLElement ? at.node : (at.node.parentElement ?? null))?.scrollIntoView({ block: 'center' });
+      } catch {
+        // the position left the document meanwhile
+      }
+    }
+  }, [focus, resolved, pageId, ed]);
+
+  const canManage = useWiki((s) => ((s.pages[pageId]?.myBits ?? 0n) & WIKI_BITS.MANAGE) !== 0n);
+  const trashed = useWiki((s) => !!s.pages[pageId]?.trashedAt);
 
   return (
     <>
       {phone ? <PeersReporter awareness={awareness} me={me} /> : <MetaLine workspaceId={workspaceId} pageId={pageId} awareness={awareness} me={me} />}
-      <WikiEditor doc={doc} awareness={awareness} editable={editable && editing} me={user} onUploadImage={upload} mentionSource={mentions} pageSource={pages} onError={onError} onReady={onReady} phone={phone} className={phone ? 'mt-2' : 'mt-4'} />
-      {phone && editable && editing && toolbarHost && phoneApi ? createPortal(<PhoneToolbar pages={pages} editor={phoneApi.editor} onBlocks={() => phoneApi.openBlocks()} />, toolbarHost) : null}
+      <WikiEditor
+        doc={doc}
+        awareness={awareness}
+        editable={editable && editing}
+        me={user}
+        onUploadImage={upload}
+        onUploadAudio={uploadAudio}
+        mentionSource={mentions}
+        pageSource={pages}
+        onError={onError}
+        onReady={onReady}
+        phone={phone}
+        comments={comments}
+        className={phone ? 'mt-2' : 'mt-4'}
+      />
+      {phone && editable && editing && toolbarHost && phoneApi ? createPortal(<PhoneToolbar pages={pages} editor={phoneApi.editor} onComment={comments.draft} onBlocks={() => phoneApi.openBlocks()} />, toolbarHost) : null}
+      {ed ? <CommentsLayer editor={ed} pageId={pageId} workspaceId={workspaceId} phone={phone} canComment={!trashed} canManage={canManage} /> : null}
     </>
   );
 }
@@ -220,7 +330,7 @@ const MetaLine = memo(function MetaLine({ workspaceId, pageId, awareness, me }: 
       {online.length ? (
         <>
           <span aria-hidden>·</span>
-          <span className="flex items-center -space-x-1.5" aria-label={t('wiki.online', { n: online.length })} data-testid="wiki-coauthors">
+          <span role="group" className="flex items-center -space-x-1.5" aria-label={t('wiki.online', { n: online.length })} data-testid="wiki-coauthors">
             {online.slice(0, 5).map((id) => (
               <Tip key={id} label={memberName(workspaceId, id)}>
                 <span className="rounded-full ring-2 ring-[var(--color-bg)]">

@@ -1,13 +1,16 @@
 import { confirmAction } from '../../components/Confirm';
+import * as ContextMenu from '../../components/radix/context-menu';
 import * as Dropdown from '../../components/radix/dropdown-menu';
-import { BoardFeature, MessageKind, Permission, TaskPriority, TaskRelationKind, WorkspaceRole, taskRoomPermissions, type Board, type FileMeta, type Room, type Task, type LockedTask, BoardStatusType } from '@calaba/protocol';
+import { BoardFeature, MessageKind, Permission, TaskPriority, TaskRelationKind, WorkspaceRole, taskRoomPermissions, type Board, type BoardMilestone, type FileMeta, type Room, type Task, type LockedTask, BoardStatusType } from '@calaba/protocol';
 import {
   Archive,
   ArchiveRestore,
+  ArrowRight,
   Bell,
   BellOff,
   Check,
   ChevronRight,
+  CircleSlash,
   Copy,
   CopyPlus,
   Crown,
@@ -25,7 +28,7 @@ import {
 } from 'lucide-react';
 import { timestampMs } from '@bufbuild/protobuf/wkt';
 import { fmt } from '../../lib/format';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react';
 import { ProfileTarget } from '../../components/ProfileTarget';
 import { Bar } from '../../components/Bar';
 import { PhoneBack } from '../../components/PhoneHeader';
@@ -35,10 +38,13 @@ import { Choice as ChoiceSwitch } from '../../components/Choice';
 import { t, type MessageKey } from '../../i18n';
 import type { ActivityTab } from '../../lib/boards/activity';
 import { approvalsWouldReset, blockedStatusIds, decidedApprovers, gateReason } from '../../lib/boards/approvals';
+import { useMobile } from '../../lib/mobile';
 import { addAssignee, draftsOf, removeAssignee, replaceAssignee, setLead, setNote, toggleAssignee, MAX_NOTE } from '../../lib/boards/assignees';
 import { thumbnailPath, uploadFile } from '../../lib/api/endpoints';
 import { loadOlder, markRead, openRoom, revealOlder, type OutgoingFile } from '../../services/chat';
-import { useChatView } from '../chat/chatView';
+import { isLatestJump, landJump, useChatView } from '../chat/chatView';
+import { descriptionScope, historyScope, jumpTargetGone, taskMarkOf } from '../chat/mentionJump';
+import { MentionReturn } from '../chat/MentionReturn';
 import { subscribeRooms } from '../../services/gateway';
 import {
   archiveTask,
@@ -63,7 +69,7 @@ import { boardsApi } from '../../services/boardsApi';
 import { taskMilestonesOf, useBoards, workspaceBoards } from '../../stores/boards';
 import { milestoneState } from '../../lib/boards/milestones';
 import { useBoardsUi } from '../../stores/boardsUi';
-import { EMPTY_ROOM_MESSAGES, useMessages } from '../../stores/messages';
+import { EMPTY_ROOM_MESSAGES, useMessages, type RoomMessages } from '../../stores/messages';
 import { useRooms } from '../../stores/rooms';
 import { myUserId, useSession } from '../../stores/session';
 import { toast } from '../../stores/toasts';
@@ -74,6 +80,8 @@ import { Composer, toOutgoing } from '../chat/Composer';
 import { buildMetas, dayKey, type RowMeta } from '../chat/grouping';
 import { orderComments, reverseMetas, type CommentOrder } from '../../lib/boards/commentOrder';
 import { MessageRow, SystemRow } from '../chat/MessageBubble';
+import { useChatSelect } from '../chat/chatSelect';
+import { SelectionBar } from '../chat/SelectionBar';
 import { useFileDrop } from '../chat/useFileDrop';
 import { menuBox, menuItem, menuSeparator } from '../shell/menu';
 import { DRAG_USER, dragKind } from '../calendar/dragState';
@@ -88,6 +96,9 @@ import { ProjectProp, openProjectFrom } from './ProjectProp';
 import { AttachmentTile } from './AttachmentTile';
 import { SectionHeading } from './SectionHeading';
 import { DescriptionView } from './DescriptionView';
+import { taskKeyRenderer } from './TaskKeyLink';
+import { mentionKeys } from '../../lib/boards/taskKeys';
+import { linkOrigins } from '../../services/links';
 import { descriptionToDoc, docToDescription } from './descriptionDoc';
 import { RichDescription } from './RichDescription';
 import { preloadWikiEditor, type UploadedImage, type WikiEditorApi } from '../wiki/editor';
@@ -96,6 +107,7 @@ import { AttachmentImg } from '../../components/AttachmentImg';
 import { THUMB_LARGE, thumbWidthPath } from '../../lib/thumbs';
 import { openAttachment } from '../../services/files';
 import { TaskDates } from './TaskDates';
+import { TaskKeyJump } from './TaskKeyJump';
 import { Checklists } from './Checklists';
 import { MilestoneDiamond, TaskMilestones } from './TaskMilestones';
 import { TaskHistory } from './TaskHistory';
@@ -148,7 +160,8 @@ export function TaskPanel({ taskId }: { taskId: string }): ReactNode {
   }, [taskId]);
   useRefetchLostFiles(taskId, lacksFiles(task));
   const close = (): void => useBoardsUi.getState().openTask(null);
-  const shell = 'mat-content fixed inset-0 z-[var(--z-modal)] flex min-w-0 flex-col pt-[var(--safe-top)]';
+  // Ends above the phone keyboard (--kb-inset, lib/mobile.ts), so the comment box stays visible.
+  const shell = 'mat-content fixed inset-x-0 top-0 bottom-[var(--kb-inset,0px)] z-[var(--z-modal)] flex min-w-0 flex-col pt-[var(--safe-top)]';
   if (!task) {
     return (
       <aside className={shell} aria-label={t('boards.task')} data-testid="task-panel">
@@ -184,20 +197,24 @@ function PanelBody({ task, onClose }: { task: Task; onClose: () => void }): Reac
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
+  const scrollerEl = useCallback(() => scroller.current, []);
+  const composerOnTop = useComposerOnTop();
   return (
     <>
       <PanelHeader task={task} boardName={boardName} perms={perms} scoped={scoped} onClose={onClose} />
       <ArchivedBanner task={task} />
       <div ref={scroller} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto" data-testid="task-scroll">
-        <div className="flex flex-col gap-5 px-5 pb-6 pt-4">
+        <TaskMentionReturn taskId={task.id} roomId={room?.id ?? ''} scroller={scrollerEl} at="top" />
+        {/* No dock under the scroller when the composer is on top: the list itself clears the phone's home indicator. */}
+        <div className={cx('flex flex-col gap-5 px-5 pb-6 pt-4', composerOnTop && 'mobile:pb-[calc(1.5rem+var(--safe-bottom))]')}>
           <TitleEditor task={task} canEdit={canEdit} />
           {task.parentId ? <SubtaskOfLine task={task} /> : null}
           <TaskDates id={task.id} />
           <DescriptionEditor task={task} canEdit={canEdit} attachments={on(BoardFeature.ATTACHMENTS)} />
           {on(BoardFeature.ATTACHMENTS) ? <TaskFiles task={task} canEdit={canEdit} /> : null}
           {/* Git links (ADR-0060 §4): under the files; its own subscriber, nothing when none. */}
-          {on(BoardFeature.GIT_LINKS) ? <PrSection taskId={task.id} /> : null}
-          {on(BoardFeature.GIT_LINKS) ? <GitSection taskId={task.id} /> : null}
+          {on(BoardFeature.GIT_LINKS) ? <PrSection taskId={task.id} canEdit={canEdit} /> : null}
+          {on(BoardFeature.GIT_LINKS) ? <GitSection taskId={task.id} canEdit={canEdit} /> : null}
           <Properties task={task} canEdit={canEdit} perms={perms} scoped={scoped} disabled={disabled} />
           {/* Watchers (ADR-0076): their own collapsible section, collapsed by default. */}
           <WatchersSection task={task} canEdit={canEdit} />
@@ -207,10 +224,11 @@ function PanelBody({ task, onClose }: { task: Task; onClose: () => void }): Reac
           {on(BoardFeature.CHECKLISTS) ? <Checklists taskId={task.id} workspaceId={task.workspaceId} canEdit={canEdit} subtasks={on(BoardFeature.SUBTASKS) && !task.parentId} /> : null}
           {on(BoardFeature.SUBTASKS) ? <Subtasks task={task} ids={detail?.subtasks ?? []} canCreate={hasBit(perms, CREATE_TASKS) && !scoped} canEdit={canEdit} /> : null}
           {on(BoardFeature.RELATIONS) ? <Relations task={task} ids={detail?.related ?? []} canEdit={canEdit} /> : null}
-          {room ? <Activity task={task} room={room} toEnd={toEnd} commentsOff={!on(BoardFeature.COMMENTS)} /> : <div className="grid h-16 place-items-center"><Spinner /></div>}
+          {room ? <Activity task={task} room={room} toEnd={toEnd} commentsOff={!on(BoardFeature.COMMENTS)} composer={composerOnTop ? <CommentBox key={room.id} task={task} room={room} perms={perms} commentsOff={!on(BoardFeature.COMMENTS)} className="" autoFocus={false} /> : undefined} /> : <div className="grid h-16 place-items-center"><Spinner /></div>}
         </div>
+        <TaskMentionReturn taskId={task.id} roomId={room?.id ?? ''} scroller={scrollerEl} at="bottom" />
       </div>
-      {room ? <CommentBox key={room.id} task={task} room={room} perms={perms} commentsOff={!on(BoardFeature.COMMENTS)} /> : null}
+      {room && !composerOnTop ? <CommentBox key={room.id} task={task} room={room} perms={perms} commentsOff={!on(BoardFeature.COMMENTS)} /> : null}
     </>
   );
 }
@@ -220,32 +238,31 @@ function PanelHeader({ task, boardName, perms, scoped, onClose }: { task: Task; 
   const parent = useBoards((s) => (task.parentId ? s.tasks[task.parentId] : undefined));
   const searchFrom = useBoardsUi((s) => s.searchFrom);
   return (
-    <Bar plain className="gap-1 pl-2 pr-2" data-testid="task-panel-header">
+    <Bar plain className="group/hdr gap-1 pl-2 pr-2" data-testid="task-panel-header">
       <PhoneBack />
+      {/* Phone, the key field open (TaskKeyJump): the crumbs make room for it. */}
       {/* From a «Все задачи» search (#89) the path starts there; the phone has room for one crumb. */}
-      <button type="button" onClick={onClose} className={cx('min-w-0 truncate rounded-[var(--radius-icon)] px-2 text-caption text-muted hover:bg-hover hover:text-fg mobile:tap-h', parent && 'mobile:hidden')} title={searchFrom ? t('boards.crumb.back') : undefined} data-testid={searchFrom ? 'panel-crumb-search' : 'panel-crumb-board'}>
+      <button type="button" onClick={onClose} className={cx('min-w-0 truncate rounded-[var(--radius-icon)] px-2 text-caption text-muted hover:bg-hover hover:text-fg mobile:tap-h mobile:group-has-[[data-key-editing]]/hdr:hidden', parent && 'mobile:hidden')} title={searchFrom ? t('boards.crumb.back') : undefined} data-testid={searchFrom ? 'panel-crumb-search' : 'panel-crumb-board'}>
         {searchFrom ? `${t('boards.myTasks')} › ${t('boards.crumb.search', { q: searchFrom })}` : boardName}
       </button>
       {/* A subtask on the phone: the parent is the one crumb (the board's would push «✕» off a 375 px screen). */}
       {parent ? (
         <>
           <ChevronRight className="size-3.5 shrink-0 text-faint mobile:hidden" aria-hidden />
-          <button type="button" onClick={() => useBoardsUi.getState().openTask(parent.id)} {...auxOpenProps(taskPath(parent.key))} className="shrink-0 rounded-[var(--radius-icon)] px-1 text-caption tabular-nums text-muted hover:bg-hover hover:text-fg mobile:tap-h" data-testid="panel-crumb-parent">
+          <button type="button" onClick={() => useBoardsUi.getState().openTask(parent.id)} {...auxOpenProps(taskPath(parent.key))} className="shrink-0 rounded-[var(--radius-icon)] px-1 text-caption tabular-nums text-muted hover:bg-hover hover:text-fg mobile:tap-h mobile:group-has-[[data-key-editing]]/hdr:hidden" data-testid="panel-crumb-parent">
             {parent.key}
           </button>
         </>
       ) : null}
-      <ChevronRight className="size-3.5 shrink-0 text-faint" aria-hidden />
-      <button type="button" onClick={() => copyTaskLink(task.key)} className="shrink-0 rounded-[var(--radius-icon)] px-1 text-caption font-medium tabular-nums text-fg hover:bg-hover mobile:tap-h" title={t('boards.copyLink')} data-testid="panel-key">
-        {task.key}
-      </button>
-      <span className="flex-1" />
+      <ChevronRight className="size-3.5 shrink-0 text-faint mobile:group-has-[[data-key-editing]]/hdr:hidden" aria-hidden />
+      <TaskKeyJump taskKey={task.key} workspaceId={task.workspaceId} className="shrink-0 rounded-[var(--radius-icon)] px-1 text-caption font-medium tabular-nums text-fg hover:bg-hover mobile:tap-h" />
+      <span className="flex-1 mobile:group-has-[[data-key-editing]]/hdr:hidden" />
       <FilesJump task={task} />
       <IconButton label={subscribed ? t('boards.unsubscribe') : t('boards.subscribe')} active={subscribed} onClick={() => void setSubscription(task.id, subscribed)} className={cx(subscribed && 'mobile:bg-transparent mobile:text-accent-text')} data-testid="panel-subscribe">
         {/* phone: the state is the icon (filled accent bell), not a grey plate */}
         {subscribed ? <Bell className="size-4 mobile:size-5 mobile:fill-current" aria-hidden /> : <BellOff className="size-4 mobile:size-5" aria-hidden />}
       </IconButton>
-      {/* Phone: no room next to «📎 N» — the key itself copies the link there. */}
+      {/* Phone: no room next to «📎 N»; the link is copied from ⋯. */}
       <IconButton label={t('boards.copyLink')} onClick={() => copyTaskLink(task.key)} className="mobile:hidden">
         <Link2 className="size-4" aria-hidden />
       </IconButton>
@@ -600,8 +617,45 @@ const windowBlur = (): boolean => !document.hasFocus();
  * editor in place (RichDescription, owner 23.10) — saved on blur, ⌘↩ or «Готово», Esc cancels
  * (asks first when something changed). The editor is uncontrolled: typing never re-renders this.
  */
+/**
+ * A jump to the reader's mention in the description (a MENTIONED notice without a comment,
+ * CBF-322): the first mention of the user is centred and its block (paragraph, list item,
+ * heading, quote) lit with the reveal's tint and ring for the highlight's 1.8 s; no such mention
+ * any more (or the description is being edited): a toast, nothing lit. The block is lit through
+ * its class (the view's rows are plain DOM of DescriptionView, not re-rendered for it).
+ */
+function useDescriptionJump(taskId: string, view: RefObject<HTMLElement | null>): void {
+  const scope = descriptionScope(taskId);
+  const jump = useChatView((s) => (s.jump?.roomId === scope ? s.jump : null));
+  const block = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!jump) return;
+    useChatView.getState().clearJump();
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!isLatestJump(jump.seq)) return;
+        const chip = view.current?.querySelector<HTMLElement>(`[data-mention-user="${CSS.escape(jump.messageId)}"]`);
+        if (!chip) {
+          toast.info(t('boards.mentionGone'));
+          return;
+        }
+        block.current = chip.closest<HTMLElement>('p, li, h1, h2, h3, h4, h5, h6, blockquote') ?? chip;
+        chip.scrollIntoView({ block: 'center' });
+        landJump(jump);
+      }),
+    );
+  }, [jump, view]);
+  // The highlight's key is the mentioned user (the jump's target); only the view that landed has a block.
+  const lit = useChatView((s) => s.highlight !== null && s.highlight === myUserId());
+  useEffect(() => {
+    block.current?.classList.toggle('row-highlight', lit);
+  }, [lit]);
+}
+
 export function DescriptionEditor({ task, canEdit, attachments }: { task: Task; canEdit: boolean; attachments: boolean }): ReactNode {
   const { guard, dialog } = useResetGuard(task);
+  const viewRef = useRef<HTMLDivElement>(null);
+  useDescriptionJump(task.id, viewRef);
   const [editing, setEditing] = useState(false);
   const [discard, setDiscard] = useState(false);
   const api = useRef<WikiEditorApi | null>(null);
@@ -698,8 +752,10 @@ export function DescriptionEditor({ task, canEdit, attachments }: { task: Task; 
     [],
   );
   const image = useCallback((id: string, name: string) => <DescriptionImage id={id} name={name} list={task.attachments} />, [task.attachments]);
+  const keys = useMemo(() => taskKeyRenderer(task.id, task.workspaceId, false), [task.id, task.workspaceId]);
   const view = (
     <div
+      ref={viewRef}
       role={canEdit && !editing ? 'button' : undefined}
       tabIndex={canEdit && !editing ? 0 : undefined}
       onClick={start}
@@ -709,7 +765,7 @@ export function DescriptionEditor({ task, canEdit, attachments }: { task: Task; 
       className={cx('selectable min-h-8 rounded-[var(--radius-row)] text-body', canEdit && 'cursor-text hover:bg-[color-mix(in_srgb,var(--color-fill)_40%,transparent)]', !task.description && 'text-faint')}
       data-testid="task-description"
     >
-      {task.description ? <DescriptionView workspaceId={task.workspaceId} description={task.description} image={image} /> : canEdit ? t('boards.descriptionPlaceholder') : t('boards.noDescription')}
+      {task.description ? <DescriptionView workspaceId={task.workspaceId} description={task.description} image={image} taskKeys={keys} /> : canEdit ? t('boards.descriptionPlaceholder') : t('boards.noDescription')}
     </div>
   );
   return (
@@ -858,7 +914,13 @@ export function Properties({ task, canEdit, perms, scoped, disabled, bare = fals
                 onToggle={(l) => void updateTask(task.id, { labelIds: task.labelIds.includes(l) ? task.labelIds.filter((x) => x !== l) : [...task.labelIds, l] })}
                 {...req('label')}
               >
-                <button type="button" disabled={!canEdit} aria-label={t('boards.addLabel')} className={cx(valueBtn, 'text-muted')} data-testid="prop-labels">
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  aria-label={t('boards.addLabel')}
+                  className="inline-flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-line px-2 text-caption text-muted hover:border-[var(--color-fill-hover)] hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:border-line disabled:hover:bg-transparent mobile:h-8"
+                  data-testid="prop-labels"
+                >
                   <Plus className="size-3.5" aria-hidden /> {mine.length ? null : t('boards.addLabel')}
                 </button>
               </LabelMenu>
@@ -895,11 +957,17 @@ export function Properties({ task, canEdit, perms, scoped, disabled, bare = fals
       ) : null}
       {on(BoardFeature.MILESTONES) ? (
         <Prop label={t('boards.f.milestone')}>
-          <MilestoneMenu boardId={task.boardId} value={task.milestoneId} onPick={(m) => void updateTask(task.id, { milestoneId: m })} {...req('milestone')}>
-            <button type="button" disabled={!canEdit} className={cx(valueBtn, !milestone && 'text-muted')} data-testid="prop-milestone">
-              {milestone ? milestone.name : t('boards.noMilestone')}
-            </button>
-          </MilestoneMenu>
+          {/* CBF-306: hovering the value shows the milestone whole — the name (the row truncates
+              it) with its date and state; the picker's own popover trigger stays under the span. */}
+          {milestone && menu !== 'milestone' ? (
+            <Tip label={<MilestoneCard milestone={milestone} />} side="left" block>
+              <span className="inline-flex min-w-0 max-w-full">
+                <MilestoneRowValue task={task} canEdit={canEdit} milestone={milestone} req={req('milestone')} />
+              </span>
+            </Tip>
+          ) : (
+            <MilestoneRowValue task={task} canEdit={canEdit} milestone={milestone} req={req('milestone')} />
+          )}
         </Prop>
       ) : null}
       {on(BoardFeature.MILESTONES) && task.parentId ? <ParentMilestone task={task} canEdit={canEdit} /> : null}
@@ -910,22 +978,7 @@ export function Properties({ task, canEdit, perms, scoped, disabled, bare = fals
       ) : null}
       {on(BoardFeature.SUBTASKS) ? (
         <Prop label={t('boards.f.parent')}>
-          <ParentMenu task={task}>
-            <button type="button" disabled={!canEdit} className={cx(valueBtn, !parent && 'text-muted')} data-testid="prop-parent">
-              {parent ? (
-                <>
-                  <span className="shrink-0 whitespace-nowrap tabular-nums text-muted">{parent.key}</span> <span className="min-w-0 truncate">{parent.title}</span>
-                </>
-              ) : (
-                t('boards.noParent')
-              )}
-            </button>
-          </ParentMenu>
-          {parent ? (
-            <button type="button" onClick={() => useBoardsUi.getState().openTask(parent.id)} {...auxOpenProps(taskPath(parent.key))} className="text-caption text-accent-text hover:underline">
-              {t('boards.open')}
-            </button>
-          ) : null}
+          <ParentValue task={task} parent={parent} canEdit={canEdit} />
         </Prop>
       ) : null}
       {on(BoardFeature.GIT_LINKS) && task.releases.length ? (
@@ -936,6 +989,40 @@ export function Properties({ task, canEdit, perms, scoped, disabled, bare = fals
       {/* Approvals last (docs/08): the state band closes the block. */}
       {on(BoardFeature.APPROVALS) ? <ApprovalsSection task={task} canEdit={canEdit} perms={perms} /> : null}
     </section>
+  );
+}
+
+/** The «Веха» value: the picker on the milestone's name (split out for the hover card wrapper). */
+function MilestoneRowValue({ task, canEdit, milestone, req }: { task: Task; canEdit: boolean; milestone: { id: string; name: string } | undefined; req: { open?: boolean; onOpenChange?: (v: boolean) => void } }): ReactNode {
+  return (
+    <MilestoneMenu boardId={task.boardId} value={task.milestoneId} onPick={(m) => void updateTask(task.id, { milestoneId: m })} {...req}>
+      <button type="button" disabled={!canEdit} className={cx(valueBtn, !milestone && 'text-muted')} data-testid="prop-milestone">
+        {milestone ? milestone.name : t('boards.noMilestone')}
+      </button>
+    </MilestoneMenu>
+  );
+}
+
+/**
+ * The hover card of the task's milestone (CBF-306): the diamond of its state, the whole name, the
+ * target date and the state word — the row itself truncates the name and carries no date.
+ */
+function MilestoneCard({ milestone }: { milestone: BoardMilestone }): ReactNode {
+  const today = useToday();
+  const state = milestoneState(milestone, today);
+  return (
+    <div className="flex w-56 max-w-full flex-col gap-1 px-1 py-0.5 text-caption" data-testid="milestone-card">
+      <span className="flex min-w-0 items-center gap-1.5 text-control font-medium text-fg">
+        <MilestoneDiamond state={state} />
+        <span className="min-w-0 break-words">{milestone.name}</span>
+      </span>
+      {milestone.dueOn ? (
+        <span className={cx('flex items-center gap-1.5 text-muted', state === 'overdue' && 'text-danger-text')}>
+          <span className="text-faint">{t('boards.ms.targetDate')}</span> {formatDue(milestone.dueOn, today)}
+        </span>
+      ) : null}
+      {state !== 'open' ? <span className="text-muted">{t(state === 'done' ? 'boards.ms.done' : 'boards.ms.overdue')}</span> : null}
+    </div>
   );
 }
 
@@ -997,14 +1084,128 @@ function useTaskChoices(boardId: string, exclude: string, open: boolean): Choice
   return useMemo(() => taskChoices(tasks, boardId, exclude, true), [tasks, boardId, exclude]);
 }
 
-function ParentMenu({ task, children }: { task: Task; children: ReactNode }): ReactNode {
-  const [open, setOpen] = useState(false);
+function ParentMenu({ task, open, onOpenChange, children }: { task: Task; open: boolean; onOpenChange: (v: boolean) => void; children: ReactNode }): ReactNode {
   const choices = useTaskChoices(task.boardId, task.id, open);
   const groups = useMemo(() => [{ id: 'n', label: '', items: [{ id: '', search: [t('boards.noParent')], label: t('boards.noParent'), checked: !task.parentId }] }, { id: 't', label: '', items: choices.map((c) => ({ ...c, checked: c.id === task.parentId })) }], [choices, task.parentId]);
   return (
-    <ChoiceMenu open={open} onOpenChange={setOpen} groups={groups} width={320} onPick={(c) => c.id !== task.parentId && void updateTask(task.id, { parentId: c.id })} placeholder={t('boards.menu.task')} label={t('boards.f.parent')}>
+    <ChoiceMenu open={open} onOpenChange={onOpenChange} groups={groups} width={320} onPick={(c) => c.id !== task.parentId && void updateTask(task.id, { parentId: c.id })} placeholder={t('boards.menu.task')} label={t('boards.f.parent')}>
       {children}
     </ChoiceMenu>
+  );
+}
+
+/**
+ * The «Родитель» value (CBF-306): the pill opens the picker; the arrow beside it opens the parent
+ * task — the same quiet glyph the project's row has (CBF-297) instead of the accent «Открыть»
+ * line that took a row of its own. Hovering the pill shows the parent's card; a right click (a
+ * long press on the phone) — «Открыть», «Копировать ссылку», «Убрать родителя». Without a parent
+ * only the picker remains. While the picker is open there is no card (it would hang over the menu
+ * and take the first Esc — the ProjectProp pattern).
+ */
+function ParentValue({ task, parent, canEdit }: { task: Task; parent: Task | undefined; canEdit: boolean }): ReactNode {
+  const mobile = useMobile();
+  const [picking, setPicking] = useState(false);
+  const pick = (id: string): void => {
+    if (id !== task.parentId) void updateTask(task.id, { parentId: id });
+  };
+  if (!parent) {
+    return (
+      <ParentMenu task={task} open={picking} onOpenChange={setPicking}>
+        <button type="button" disabled={!canEdit} className={cx(valueBtn, 'text-muted')} data-testid="prop-parent">
+          {t('boards.noParent')}
+        </button>
+      </ParentMenu>
+    );
+  }
+  const open = (): void => useBoardsUi.getState().openTask(parent.id);
+  const pill = (
+    <ParentMenu task={task} open={picking} onOpenChange={setPicking}>
+      <button type="button" disabled={!canEdit} aria-label={`${t('boards.f.parent')}: ${parent.key}`} className={valueBtn} data-testid="prop-parent">
+        <span className="shrink-0 whitespace-nowrap tabular-nums text-muted">{parent.key}</span> <span className="min-w-0 truncate">{parent.title}</span>
+      </button>
+    </ParentMenu>
+  );
+  // The span is the Tip's trigger: the picker inside keeps its own popover trigger.
+  const plate = <span className="inline-flex min-w-0 max-w-full">{pill}</span>;
+  return (
+    <div className="flex min-w-0 max-w-full items-center gap-0.5">
+      <ContextMenu.Root modal={false}>
+        <ContextMenu.Trigger asChild>
+          <span className="inline-flex min-w-0 max-w-full" data-testid="prop-parent-target">
+            {picking || mobile ? (
+              plate
+            ) : (
+              <Tip label={<ParentCard task={parent} />} side="left" block>
+                {plate}
+              </Tip>
+            )}
+          </span>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content className={cx(menuBox, 'min-w-52')} data-testid="parent-context">
+            <ContextMenu.Item className={menuItem} onSelect={open} data-testid="parent-context-open">
+              <ArrowRight className="size-4" aria-hidden /> {t('boards.open')}
+            </ContextMenu.Item>
+            <ContextMenu.Item className={menuItem} onSelect={() => copyTaskLink(parent.key)} data-testid="parent-context-copy">
+              <Link2 className="size-4" aria-hidden /> {t('boards.copyLink')}
+            </ContextMenu.Item>
+            {canEdit ? (
+              <ContextMenu.Item className={menuItem} onSelect={() => pick('')} data-testid="parent-context-remove">
+                <CircleSlash className="size-4" aria-hidden /> {t('boards.removeParent')}
+              </ContextMenu.Item>
+            ) : null}
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
+      <IconButton size="sm" label={t('boards.open')} onClick={open} {...auxOpenProps(taskPath(parent.key))} className="shrink-0 text-muted" data-testid="prop-parent-open">
+        <ArrowRight className="size-3.5" aria-hidden />
+      </IconButton>
+    </div>
+  );
+}
+
+/**
+ * The hover card of the task's parent (CBF-306): the status glyph with the key, the title (two
+ * lines), the status and the subtask progress — what the «Подзадача от …» line and a board card
+ * already carry — so the parent's point matches the project's (CBF-297).
+ */
+export function ParentCard({ task }: { task: Task }): ReactNode {
+  const status = useBoards((s) => s.boards[task.boardId]?.statuses.find((st) => st.id === task.statusId));
+  const today = useToday();
+  const total = task.subtaskCount;
+  const done = Math.min(task.subtaskDone, total);
+  const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+  return (
+    <div className="flex w-64 max-w-full flex-col gap-1.5 px-1 py-0.5 text-caption" data-testid="parent-card">
+      <span className="flex min-w-0 items-center gap-1.5 text-control font-medium text-fg">
+        <StatusIcon type={status?.type ?? BoardStatusType.UNSPECIFIED} color={status?.color ?? 0} icon={status?.icon} />
+        <span className="shrink-0 tabular-nums">{task.key}</span>
+      </span>
+      <span className="line-clamp-2 break-words text-fg">{task.title}</span>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1">
+        <dt className="text-faint">{t('boards.f.status')}</dt>
+        <dd className="truncate text-fg">{status?.name ?? '—'}</dd>
+        {total > 0 ? (
+          <>
+            <dt className="text-faint">{t('projects.progress')}</dt>
+            <dd className="flex min-w-0 items-center gap-2">
+              <span role="progressbar" aria-label={t('projects.progress')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="relative h-1 w-12 shrink-0 overflow-hidden rounded-full bg-[var(--color-fill)]">
+                <span className="absolute inset-y-0 left-0 rounded-full bg-accent-strong" style={{ width: `${percent}%` }} />
+              </span>
+              <span className="whitespace-nowrap tabular-nums text-fg" data-testid="parent-card-progress">
+                {t('projects.progressValue', { percent, done, total })}
+              </span>
+            </dd>
+          </>
+        ) : null}
+        {task.dueOn ? (
+          <>
+            <dt className="text-faint">{t('boards.f.dueOn')}</dt>
+            <dd className={cx('truncate', isOverdue(task.dueOn, today, doneType(status?.type)) && 'text-danger-text')}>{formatDue(task.dueOn, today)}</dd>
+          </>
+        ) : null}
+      </dl>
+    </div>
   );
 }
 
@@ -1050,7 +1251,13 @@ function Assignees({ task, canEdit, cardOnly, req, stacked = false }: { task: Ta
   );
 }
 
-/** `stacked` (the full-screen task's properties column, 300 px): the name on its own line, «за что отвечает» under it. */
+/**
+ * `stacked` (the full-screen task's properties column, 300 px): the name and the row's actions on
+ * one line — the crown and «✕» in flow at its end (CBF-306: the absolutely placed plates over the
+ * name's wrap layered over each other and the note's plate), «за что отвечает» as a quiet line
+ * under it (click — the field itself, the phone's rest state): a long note truncates instead of
+ * stretching into a text wall. Not stacked — the phone's grid (the «✕», the crown, the note row).
+ */
 const AssigneeRow = memo(function AssigneeRow({ task, userId, lead, note, canEdit, stacked = false }: { task: Task; userId: string; lead: boolean; note: string; canEdit: boolean; stacked?: boolean }): ReactNode {
   const name = useMemberName(task.workspaceId, userId);
   const former = !!useFormerInfo(task.workspaceId, userId);
@@ -1064,43 +1271,62 @@ const AssigneeRow = memo(function AssigneeRow({ task, userId, lead, note, canEdi
   const saveNote = (): void => {
     if (v.trim() !== note) void setAssignees(task.id, setNote(drafts, userId, v));
   };
-  return (
-    <div className={cx('group/as flex min-h-8 flex-wrap items-center gap-x-2 rounded-[var(--radius-row)] px-1 hover:bg-[color-mix(in_srgb,var(--color-fill)_40%,transparent)] mobile:grid mobile:grid-cols-[minmax(0,1fr)_auto_auto] mobile:gap-x-1 mobile:px-0', stacked && 'relative')} data-testid="assignee-row" data-user={userId}>
-      <ProfileTarget userId={userId} name={name} workspaceId={task.workspaceId} tabbable className={cx('inline-flex min-w-0 shrink items-center gap-2 rounded-[var(--radius-control)] text-left mobile:max-w-full', stacked ? 'flex-1' : 'max-w-full')}>
-        <MemberAvatar workspaceId={task.workspaceId} userId={userId} size={20} />
-        <span className="min-w-0 truncate text-control font-medium mobile:text-[15px] mobile:font-semibold">{name}</span>
-        <FormerChip workspaceId={task.workspaceId} userId={userId} />
-      </ProfileTarget>
-      {former && canEdit ? (
-        // ADR-0097 §4: a task of someone who left is not reassigned automatically — the usual picker, one tap.
-        <AssigneeMenu
-          workspaceId={task.workspaceId}
-          boardId={task.boardId}
-          value={task.assignees.map((a) => a.userId)}
-          onToggle={(u) => void setAssignees(task.id, replaceAssignee(drafts, userId, u))}
-          onNone={() => void setAssignees(task.id, removeAssignee(drafts, userId))}
-        >
-          <button type="button" className="inline-flex h-6 shrink-0 items-center rounded-full border border-line px-2 text-caption text-accent-text hover:bg-hover" data-testid="assignee-reassign">
-            {t('former.reassign')}
-          </button>
-        </AssigneeMenu>
-      ) : null}
-      <Tip label={lead ? t('boards.lead') : t('boards.makeLead')}>
-        <button
-          type="button"
-          disabled={!canEdit || lead}
-          aria-pressed={lead}
-          aria-label={lead ? t('boards.lead') : t('boards.makeLead')}
-          onClick={() => void setAssignees(task.id, setLead(drafts, userId))}
-          className={cx('grid size-6 shrink-0 place-items-center rounded-full mobile:col-start-3 mobile:row-start-1 mobile:justify-self-end', lead ? 'text-[var(--color-role-owner)]' : cx('text-faint opacity-0 hover:text-fg group-hover/as:opacity-100 focus-visible:opacity-100', stacked && 'absolute right-7 top-1 bg-elev'))}
-          data-testid="assignee-lead"
-        >
-          <Crown className="size-3.5" aria-hidden />
+  const profile = (
+    <ProfileTarget userId={userId} name={name} workspaceId={task.workspaceId} tabbable className={cx('inline-flex min-w-0 items-center gap-2 rounded-[var(--radius-control)] text-left mobile:max-w-full', stacked ? 'flex-1' : 'max-w-full')}>
+      <MemberAvatar workspaceId={task.workspaceId} userId={userId} size={20} />
+      <span className="min-w-0 truncate text-control font-medium mobile:text-[15px] mobile:font-semibold">{name}</span>
+      <FormerChip workspaceId={task.workspaceId} userId={userId} />
+    </ProfileTarget>
+  );
+  const reassign =
+    former && canEdit ? (
+      // ADR-0097 §4: a task of someone who left is not reassigned automatically — the usual picker, one tap.
+      <AssigneeMenu
+        workspaceId={task.workspaceId}
+        boardId={task.boardId}
+        value={task.assignees.map((a) => a.userId)}
+        onToggle={(u) => void setAssignees(task.id, replaceAssignee(drafts, userId, u))}
+        onNone={() => void setAssignees(task.id, removeAssignee(drafts, userId))}
+      >
+        <button type="button" className="inline-flex h-6 shrink-0 items-center rounded-full border border-line px-2 text-caption text-accent-text hover:bg-hover" data-testid="assignee-reassign">
+          {t('former.reassign')}
         </button>
-      </Tip>
-      {/* Phone: the field must be 16 px (iOS zooms into smaller ones), so at rest a 13 px secondary
-          text of the same value is drawn over it; focusing shows the real field. */}
-      <div className="contents mobile:relative mobile:order-last mobile:col-span-3 mobile:ml-7 mobile:block">
+      </AssigneeMenu>
+    ) : null;
+  // Stacked (the 300 px column, at its 240 px minimum): the line's actions are 20 px, so the name
+  // keeps what the absolute plates used to give it; the phone's grid keeps the 24 px cells.
+  const act = stacked ? 'size-5' : 'size-6';
+  const crown = (
+    <Tip label={lead ? t('boards.lead') : t('boards.makeLead')}>
+      <button
+        type="button"
+        disabled={!canEdit || lead}
+        aria-pressed={lead}
+        aria-label={lead ? t('boards.lead') : t('boards.makeLead')}
+        onClick={() => void setAssignees(task.id, setLead(drafts, userId))}
+        className={cx('grid shrink-0 place-items-center rounded-full', act, 'mobile:col-start-3 mobile:row-start-1 mobile:justify-self-end', lead ? 'text-[var(--color-role-owner)]' : 'text-faint opacity-0 hover:text-fg group-hover/as:opacity-100 focus-visible:opacity-100')}
+        data-testid="assignee-lead"
+      >
+        <Crown className={stacked ? 'size-3' : 'size-3.5'} aria-hidden />
+      </button>
+    </Tip>
+  );
+  const remove = canEdit ? (
+    <button
+      type="button"
+      aria-label={t('boards.removeAssignee', { name })}
+      onClick={() => void setAssignees(task.id, removeAssignee(drafts, userId))}
+      className={cx('grid shrink-0 place-items-center rounded-full text-muted opacity-0 hover:bg-hover', act, 'mobile:col-start-2 mobile:row-start-1 hover:text-fg group-hover/as:opacity-100 focus-visible:opacity-100')}
+      data-testid="assignee-remove"
+    >
+      <X className={stacked ? 'size-3' : 'size-3.5'} aria-hidden />
+    </button>
+  ) : null;
+  // The field keeps its 16 px (iOS zooms into smaller ones); at rest a 13 px secondary text of
+  // the same value is drawn over it (the phone always, the stacked column too — CBF-306), so the
+  // note reads as one quiet line; focusing shows the real field.
+  const noteField = (
+    <div className={cx('contents mobile:relative mobile:order-last mobile:col-span-3 mobile:ml-7 mobile:block', stacked && 'relative ml-6 block w-auto')}>
       <input
         value={v}
         readOnly={!canEdit}
@@ -1117,18 +1343,44 @@ const AssigneeRow = memo(function AssigneeRow({ task, userId, lead, note, canEdi
         }}
         placeholder={canEdit ? t('boards.notePlaceholder') : ''}
         aria-label={t('boards.noteOf', { name })}
-        className={cx(stacked ? 'order-last -mt-1 ml-6 min-w-0 basis-full' : 'min-w-[140px] flex-1', 'selectable peer h-7 rounded-[var(--radius-row)] bg-transparent px-1.5 text-caption text-muted outline-none placeholder:text-faint focus:bg-elev focus:text-fg mobile:h-8 mobile:w-full mobile:min-w-0 mobile:px-0 mobile:text-transparent mobile:caret-[var(--color-label-secondary)] mobile:placeholder:text-transparent mobile:focus:text-fg')}
+        className={cx(
+          'selectable peer h-7 rounded-[var(--radius-row)] bg-transparent px-1.5 text-caption text-muted outline-none placeholder:text-faint focus:bg-elev focus:text-fg mobile:h-8 mobile:w-full mobile:min-w-0 mobile:px-0 mobile:text-transparent mobile:caret-[var(--color-label-secondary)] mobile:placeholder:text-transparent mobile:focus:text-fg',
+          stacked ? 'w-full min-w-0 text-transparent caret-[var(--color-label-secondary)] placeholder:text-transparent' : 'min-w-[140px] flex-1',
+        )}
         data-testid="assignee-note"
       />
-      <span aria-hidden className="pointer-events-none absolute inset-0 hidden items-center truncate text-[13px] leading-8 text-muted mobile:flex mobile:peer-focus:hidden">
+      <span
+        aria-hidden
+        className={cx(
+          'pointer-events-none absolute inset-0 items-center truncate text-[13px] leading-8 text-muted peer-focus:hidden',
+          stacked ? 'flex' : 'hidden',
+          'mobile:flex mobile:peer-focus:hidden',
+        )}
+      >
         {v || (canEdit ? <span className="text-faint">{t('boards.notePlaceholder')}</span> : null)}
       </span>
+    </div>
+  );
+  if (stacked) {
+    return (
+      <div className="group/as flex min-h-8 flex-col gap-0.5 rounded-[var(--radius-row)] px-1 py-0.5 hover:bg-[color-mix(in_srgb,var(--color-fill)_40%,transparent)]" data-testid="assignee-row" data-user={userId}>
+        <div className="flex min-w-0 items-center gap-0.5">
+          {profile}
+          {reassign}
+          {crown}
+          {remove}
+        </div>
+        {noteField}
       </div>
-      {canEdit ? (
-        <button type="button" aria-label={t('boards.removeAssignee', { name })} onClick={() => void setAssignees(task.id, removeAssignee(drafts, userId))} className={cx('grid size-6 shrink-0 place-items-center rounded-full text-muted opacity-0 hover:bg-hover mobile:col-start-2 mobile:row-start-1 hover:text-fg group-hover/as:opacity-100 focus-visible:opacity-100', stacked && 'absolute right-1 top-1 bg-elev')}>
-          <X className="size-3.5" aria-hidden />
-        </button>
-      ) : null}
+    );
+  }
+  return (
+    <div className="group/as flex min-h-8 flex-wrap items-center gap-x-2 rounded-[var(--radius-row)] px-1 hover:bg-[color-mix(in_srgb,var(--color-fill)_40%,transparent)] mobile:grid mobile:grid-cols-[minmax(0,1fr)_auto_auto] mobile:gap-x-1 mobile:px-0" data-testid="assignee-row" data-user={userId}>
+      {profile}
+      {reassign}
+      {crown}
+      {noteField}
+      {remove}
     </div>
   );
 });
@@ -1166,13 +1418,14 @@ export const SubtaskOfLine = memo(function SubtaskOfLine({ task }: { task: Task 
   );
 });
 
-function TaskLine({ id }: { id: string }): ReactNode {
+/** `quiet`: a derived row («Упоминания», ADR-0194) — lower and muted, so it does not compete with the manual links. */
+function TaskLine({ id, quiet = false }: { id: string; quiet?: boolean }): ReactNode {
   const x = useBoards((s) => s.tasks[id]);
   const status = useBoards((s) => (x ? s.boards[x.boardId]?.statuses.find((st) => st.id === x.statusId) : undefined));
   const aux = useTaskAux(x?.key);
   if (!x) return null;
   return (
-    <button type="button" onClick={() => useBoardsUi.getState().openTask(id)} {...aux} className="flex h-8 w-full min-w-0 items-center gap-2 rounded-[var(--radius-row)] px-2 text-left text-control hover:bg-hover" data-testid="task-line">
+    <button type="button" onClick={() => useBoardsUi.getState().openTask(id)} {...aux} className={cx('flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-row)] px-2 text-left text-control hover:bg-hover', quiet ? 'h-7 text-muted hover:text-fg' : 'h-8')} data-testid="task-line">
       <StatusIcon type={status?.type ?? BoardStatusType.UNSPECIFIED} color={status?.color ?? 0} icon={status?.icon} />
       <span className="shrink-0 text-caption tabular-nums text-muted">{x.key}</span>
       <span className={cx('min-w-0 flex-1 truncate', doneType(status?.type) && 'text-muted line-through')}>{x.title}</span>
@@ -1482,6 +1735,39 @@ const LockedLine = memo(function LockedLine({ stub }: { stub: LockedTask | undef
   );
 });
 
+/**
+ * Keeps «Упоминания» current (ADR-0194): the server derives them when a text is saved, so when the
+ * keys of the description or of the loaded comments change (mine or someone's, live) the full
+ * task is asked again — once, shortly after. A leaf: the room's updates re-render nothing else.
+ */
+const MentionRefresh = memo(function MentionRefresh({ taskId, description }: { taskId: string; description: string }): ReactNode {
+  const roomId = useTaskDetails((s) => s.byTask[taskId]?.roomId ?? '');
+  const loaded = useTaskDetails((s) => !!s.byTask[taskId]?.loaded);
+  const items = useMessages((s) => (roomId ? s.rooms[roomId]?.items : undefined));
+  const ready = useMessages((s) => {
+    const r: RoomMessages | undefined = roomId ? s.rooms[roomId] : undefined;
+    return r ? r.loaded && !r.loading : false;
+  });
+  const print = useMemo(() => {
+    const origins = linkOrigins();
+    const keys = new Set(mentionKeys(description, origins));
+    for (const c of items ?? []) if (c.status === 'sent') for (const k of mentionKeys(c.msg.content, origins)) keys.add(k);
+    return [...keys].sort().join(',');
+  }, [description, items]);
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded || !ready) return undefined;
+    if (seen.current === null || seen.current === print) {
+      seen.current = print;
+      return undefined;
+    }
+    seen.current = print;
+    const id = window.setTimeout(() => void loadTask(taskId), 800);
+    return () => window.clearTimeout(id);
+  }, [print, loaded, ready, taskId]);
+  return null;
+});
+
 export function Relations({ task, canEdit }: { task: Task; ids: string[]; canEdit: boolean }): ReactNode {
   const [kind, setKind] = useState<TaskRelationKind | null>(null);
   const { choices, loading, onInput } = useLinkChoices(task, kind !== null);
@@ -1504,9 +1790,18 @@ export function Relations({ task, canEdit }: { task: Task; ids: string[]; canEdi
     for (const o of fresh) askedStubs.add(`${task.id}:${o}`);
     void loadTask(task.id);
   }, [bare, task.id]);
-  const any = task.relations.length > 0;
+  // «Упоминания» (CBF-311, ADR-0194): derived from the texts, read-only here; a manual relation
+  // of the same pair (one just added) wins, like on the server.
+  const mentionsKey = useTaskDetails((s) => s.byTask[task.id]?.mentions ?? '');
+  const mentioned = useMemo(() => {
+    if (!mentionsKey) return [];
+    const manual = new Set(task.relations.map((r) => (r.taskId === task.id ? r.relatedId : r.taskId)));
+    return mentionsKey.split(',').filter((id) => !manual.has(id));
+  }, [mentionsKey, task.relations, task.id]);
+  const any = task.relations.length > 0 || mentioned.length > 0;
   return (
     <section className="flex flex-col gap-0.5" aria-label={t('boards.relations')} data-testid="task-relations">
+      <MentionRefresh taskId={task.id} description={task.description} />
       {any ? <h3 className="pb-1 text-caption font-semibold text-muted">{t('boards.relations')}</h3> : null}
       {REL_GROUPS.map((g) =>
         groups[g.key].length ? (
@@ -1534,6 +1829,14 @@ export function Relations({ task, canEdit }: { task: Task; ids: string[]; canEdi
           </div>
         ) : null,
       )}
+      {mentioned.length ? (
+        <div className="flex flex-col" data-testid="task-mentions">
+          <span className="px-2 text-micro font-semibold uppercase tracking-[0.04em] text-faint">{t('boards.rel.mentions')}</span>
+          {mentioned.map((id) => (
+            <TaskLine key={id} id={id} quiet />
+          ))}
+        </div>
+      ) : null}
       {canEdit ? (
         <Dropdown.Root modal={false}>
           <Dropdown.Trigger asChild>
@@ -1576,7 +1879,15 @@ export function Relations({ task, canEdit }: { task: Task; ids: string[]; canEdi
  * the composer below) and «История» (the journal timeline, newest first). The tab is remembered;
  * sending a comment or jumping to one (a search hit) switches to «Комментарии».
  */
-export function Activity({ task, room, toEnd, commentsOff, aside }: { task: Task; room: Room; toEnd: () => void; commentsOff: boolean; aside?: ReactNode }): ReactNode {
+/**
+ * Newest comments first (CBF-234): the composer sits at the top of the comments, right above the
+ * newest one (CBF-325), instead of the dock at the bottom. The history tab keeps the dock.
+ * A primitive selector: only a flip of the order or the tab re-renders the caller.
+ */
+export const useComposerOnTop = (): boolean => useBoardsUi((s) => s.commentOrder === 'newest' && s.activityTab === 'comments');
+
+/** `composer`: the CommentBox shown above the feed when the comments are newest first (see useComposerOnTop). */
+export function Activity({ task, room, toEnd, commentsOff, aside, composer }: { task: Task; room: Room; toEnd: () => void; commentsOff: boolean; aside?: ReactNode; composer?: ReactNode }): ReactNode {
   const me = useSession((s) => s.me?.user?.id ?? '');
   useEffect(() => {
     void openRoom(room.id);
@@ -1655,23 +1966,28 @@ export function Activity({ task, room, toEnd, commentsOff, aside }: { task: Task
     const target = jump.messageId;
     if (useBoardsUi.getState().activityTab !== 'comments') useBoardsUi.getState().setActivityTab('comments');
     void revealOlder(room.id, target).then((ok) => {
-      if (!ok) {
+      // CBF-322: only the last jump lands (another notice clicked meanwhile wins).
+      if (!isLatestJump(jump.seq)) return;
+      if (!ok || jumpTargetGone(useMessages.getState().rooms[room.id]?.items, target)) {
         toast.info(t('chat.messageGone'));
         return;
       }
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
+          if (!isLatestJump(jump.seq)) return;
           const el = section.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`);
           if (!el) return;
           el.scrollIntoView({ block: 'center' });
-          useChatView.getState().setHighlight(target);
-          window.setTimeout(() => {
-            if (useChatView.getState().highlight === target) useChatView.getState().setHighlight(null);
-          }, 1800);
+          landJump(jump);
         }),
       );
     });
   }, [jump, room.id]);
+  // A jump to a history entry (a status / assignee notice, CBF-322): «История», which takes it.
+  const historyJump = useChatView((s) => s.jump?.roomId === historyScope(task.id));
+  useEffect(() => {
+    if (historyJump && useBoardsUi.getState().activityTab !== 'history') useBoardsUi.getState().setActivityTab('history');
+  }, [historyJump]);
   const tabs = useMemo((): Array<{ value: ActivityTab; label: string }> => [
     { value: 'comments', label: t('boards.hist.comments') },
     { value: 'history', label: t('boards.hist.history') },
@@ -1692,6 +2008,7 @@ export function Activity({ task, room, toEnd, commentsOff, aside }: { task: Task
           </span>
         ) : null}
       </div>
+      {tab === 'comments' && composer ? <div className="px-5 pb-3 empty:hidden" data-testid="task-composer-top">{composer}</div> : null}
       {tab === 'comments' ? (
         <TaskComments task={task} roomId={room.id} commentsOff={commentsOff} />
       ) : (
@@ -1699,6 +2016,28 @@ export function Activity({ task, room, toEnd, commentsOff, aside }: { task: Task
       )}
     </section>
   );
+}
+
+/**
+ * «К упоминанию» in a task (CBF-322), where its arrow points: back to a comment, a history entry
+ * (stage 2: on «История», newest first) or the mention in the description. Two instances per task
+ * scroll element, not inside the comments section: `at="top"` its first child (↑, sticky at the top
+ * of the visible part), `at="bottom"` its last child (↓, sticky at the foot) — wherever the reader
+ * scrolled, the description included. 0 px tall: the pill hangs from / rises from it. Only the
+ * feed the mark belongs to is watched; a mark of the other tab's feed is dropped (its pill unmounts).
+ */
+export function TaskMentionReturn({ taskId, roomId, scroller, at }: { taskId: string; roomId: string; scroller: () => HTMLElement | null; at: 'top' | 'bottom' }): ReactNode {
+  const mark = useChatView((s) => taskMarkOf(s.mentionMark?.scope, taskId, roomId));
+  const tab = useBoardsUi((s) => s.activityTab);
+  const newestComments = useBoardsUi((s) => s.commentOrder === 'newest');
+  if (!mark || (mark === 'comments' && tab !== 'comments') || (mark === 'history' && tab !== 'history')) return null;
+  const scope = mark === 'comments' ? roomId : mark === 'history' ? historyScope(taskId) : descriptionScope(taskId);
+  const newestFirst = mark === 'history' || (mark === 'comments' && newestComments);
+  const attr = mark === 'history' ? 'data-activity-id' : mark === 'description' ? 'data-mention-user' : undefined;
+  const ordered = mark !== 'description';
+  // Newest first, the phone has no dock under the scroll: the pill clears the home indicator.
+  if (at === 'top') return <MentionReturn scope={scope} root={scroller} newestFirst={newestFirst} attr={attr} ordered={ordered} up="sticky top-3 h-0 items-start px-5" />;
+  return <MentionReturn scope={scope} root={scroller} newestFirst={newestFirst} attr={attr} ordered={ordered} down={cx('sticky bottom-3 h-0 items-end px-5', newestComments && tab === 'comments' && 'mobile:bottom-[calc(0.75rem+var(--safe-bottom,0px))]')} />;
 }
 
 /** «Комментарии»: the task room's messages with the chat's own rows (reactions, replies, edits). */
@@ -1719,6 +2058,7 @@ function TaskComments({ task, roomId, commentsOff }: { task: Task; roomId: strin
   }, [state.items, me, cache, order, flipCache]);
   const items = useMemo(() => orderComments(state.items, order), [state.items, order]);
   const highlight = useChatView((s) => s.highlight);
+  const taskKeys = useMemo(() => taskKeyRenderer(task.id, task.workspaceId, true), [task.id, task.workspaceId]);
   // Older comments load at the far end of the list: above oldest-first, below newest-first.
   const older = state.hasMoreBefore ? (
     <button type="button" onClick={() => void loadOlder(roomId)} className={cx('mx-5 h-7 self-start rounded-full px-2.5 text-caption text-accent-text hover:bg-hover', order === 'newest' ? 'mt-2' : 'mb-2')} data-testid="activity-older">
@@ -1735,7 +2075,7 @@ function TaskComments({ task, roomId, commentsOff }: { task: Task; roomId: strin
           return c.msg.kind === MessageKind.SYSTEM ? (
             <SystemRow key={c.key} c={c} meta={meta} workspaceId={task.workspaceId} perms={roomPerms} highlighted={highlight === c.key} />
           ) : (
-            <MessageRow key={c.key} c={c} meta={meta} own={c.msg.authorId === me} workspaceId={task.workspaceId} roomId={roomId} perms={roomPerms} highlighted={highlight === c.key} noPreview />
+            <MessageRow key={c.key} c={c} meta={meta} own={c.msg.authorId === me} workspaceId={task.workspaceId} roomId={roomId} perms={roomPerms} highlighted={highlight === c.key} noPreview taskKeys={taskKeys} />
           );
         })}
         {state.items.length === 0 && !state.loading ? (
@@ -1764,10 +2104,26 @@ export function CommentBox({ task, room, perms, commentsOff, className, autoFocu
     [canAttach, task.workspaceId],
   );
   const [dragging, drop] = useFileDrop(canAttach, addFiles);
-  if (!(roomPerms & BigInt(Permission.SEND_MESSAGES))) return null;
+  // Selection mode of the comments (CBF-199, «Выбрать» or ⌘-click): its bar replaces the composer
+  // as in a chat room — the only way out besides Esc; leaving the task clears it.
+  const selecting = useChatSelect((s) => s.roomId === room.id);
+  useEffect(
+    () => () => {
+      if (useChatSelect.getState().roomId === room.id) useChatSelect.getState().clear();
+    },
+    [room.id],
+  );
+  const canSend = (roomPerms & BigInt(Permission.SEND_MESSAGES)) !== 0n;
+  if (!canSend && !selecting) return null;
   return (
     <div className={cx('relative shrink-0', className ?? 'border-t border-line bg-feed mobile:pb-[var(--safe-bottom)]')} data-testid="task-composer" {...drop}>
-      <Composer workspaceId={task.workspaceId} room={room} perms={roomPerms} files={files} setFiles={setFiles} addFiles={addFiles} {...(autoFocus === false ? { autoFocus } : {})} />
+      {selecting ? <SelectionBar roomId={room.id} /> : null}
+      {/* Hidden, not unmounted, during the selection: the draft and the attachments stay. */}
+      {canSend ? (
+        <div className={selecting ? 'hidden' : undefined}>
+          <Composer workspaceId={task.workspaceId} room={room} perms={roomPerms} files={files} setFiles={setFiles} addFiles={addFiles} {...(autoFocus === false ? { autoFocus } : {})} />
+        </div>
+      ) : null}
       {dragging ? <div className="pointer-events-none absolute inset-1 rounded-[var(--radius-card)] border-2 border-dashed border-accent" aria-hidden /> : null}
     </div>
   );

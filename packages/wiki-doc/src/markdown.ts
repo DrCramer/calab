@@ -3,8 +3,9 @@
  * «Экспорт в Markdown», and a small parser used when markdown text is pasted. Both know only the
  * wiki schema (features/wiki/editor/extensions.ts); no editor code is imported here.
  *
- * The parser is deliberately simple (headings, lists incl. task lists, quotes, fences, rules,
- * GFM tables, paragraphs); inline marks come from the chat's markdown-lite (lib/markdown/parse).
+ * The parser is deliberately simple (headings — ATX and setext `=`, lists incl. task lists,
+ * quotes, fences, rules, GFM tables, paragraphs); inline marks come from the chat's
+ * markdown-lite (lib/markdown/parse).
  *
  * The `lite` target writes what the markdown-lite renderer of task descriptions shows the same way
  * (docs/08 «Доски»): plain newlines for line breaks, no line-start escapes, escapes only where the
@@ -34,6 +35,11 @@ export const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : 
 export interface ToMarkdownOptions {
   /** URL written for an image (default: the API file path). */
   imageUrl?: (fileId: string) => string;
+  /**
+   * URL written for an audio node (default: `calaba-audio:<id>` — the scheme the parser reads
+   * back, like the task description's `calaba-file:`; a real URL loses the node on import).
+   */
+  audioUrl?: (fileId: string) => string;
   /** Text written for a mention (default `@label`, `@id` without a label). */
   mention?: (id: string, label: string) => string;
   /** Address written for a link to a wiki page (default: the bare `/wiki/<id>` path). */
@@ -260,6 +266,18 @@ function blockMd(node: PmNode, o: Required<ToMarkdownOptions>): string {
       // markdown-lite: a picture line keeps its name as is, minus brackets and newlines (as the task's own picture lines).
       return `![${o.lite ? alt.replace(/[[\]\n\r]/g, ' ').trim() : escapeText(alt)}](${o.imageUrl(id)})`;
     }
+    case 'audio': {
+      const id = str(node.attrs?.['fileId'], '');
+      if (!id) return '';
+      // An empty title (a recorded voice note) keeps the marker word the parser also accepts.
+      const title = o.lite ? str(node.attrs?.['title'], '').replace(/[[\]\n\r]/g, ' ').trim() : escapeText(str(node.attrs?.['title'], ''));
+      // The link's quoted «title» slot carries what the pill needs (duration, the recorded waveform)
+      // so a round-trip keeps the node exactly as it was.
+      const ms = Number(node.attrs?.['durationMs']);
+      const wave = str(node.attrs?.['waveform'], '');
+      const extra = Number.isFinite(ms) && ms > 0 ? ` "=${Math.round(ms)}${wave ? ` ${wave}` : ''}"` : '';
+      return `![${title || 'audio'}](${o.audioUrl(id)}${extra})`;
+    }
     case 'callout': {
       const icon = str(node.attrs?.['icon'], '💡');
       return quote(`${icon} ${blocksMd(node.content, o)}`);
@@ -311,6 +329,7 @@ export function toMarkdown(doc: PmNode, opts: ToMarkdownOptions & { title?: stri
   const lite = opts.lite === true;
   const o: Required<ToMarkdownOptions> = {
     imageUrl: opts.imageUrl ?? ((id) => `/api/files/${id}`),
+    audioUrl: opts.audioUrl ?? ((id) => `calaba-audio:${id}`),
     mention: opts.mention ?? (lite ? (id) => `@${id}` : (id, label) => `@${label || id}`),
     pageUrl: opts.pageUrl ?? ((id) => wikiPageHref('', id)),
     pageTitle: opts.pageTitle ?? (() => undefined),
@@ -427,11 +446,19 @@ const para = (content: PmNode[]): PmNode => (content.length ? { type: 'paragraph
 
 const FENCE_RE = /^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
 const HEADING_RE = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+const SETEXT_RE = /^\s{0,3}=+\s*$/;
 const HR_RE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const ITEM_RE = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const TASK_RE = /^\[([ xX]?)\]\s+(.*)$|^\[([ xX]?)\]$/;
 const IMAGE_LINE_RE = /^!\[([^\]\n]*)\]\(([^)\s]+)\)$/;
-const TABLE_SEP_RE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+/**
+ * An audio line (CBF-301): `![Title](calaba-audio:<id>)` with the link's quoted title slot
+ * optionally carrying `"<durationMs>[ <waveform base64url>]"` (what the serializer writes). The
+ * scheme is unambiguous, so — unlike images — the line always parses, without a trust callback.
+ */
+const AUDIO_LINE_RE = /^!\[([^\]\n]*)\]\(calaba-audio:([A-Za-z0-9-]{1,64})(?:\s+"=([0-9]{1,6})(?:\s+([A-Za-z0-9_-]{1,136}))?")?\)$/;
+// GFM: one or more dashes per cell, an optional colon on either side of each run.
+const TABLE_SEP_RE = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 
 function splitRow(line: string): string[] {
   const s = line.trim().replace(/^\|/, '').replace(/\|$/, '');
@@ -456,6 +483,15 @@ function parseBlocks(lines: string[], o: FromMarkdownOptions, depth: number): Pm
       // (one blank line is the plain paragraph gap); leading and trailing runs are nothing.
       if (o.emptyParagraphs && depth === 0 && out.length && j < lines.length) for (let n = j - i; n > 1; n--) out.push({ type: 'paragraph' });
       i = j;
+      continue;
+    }
+    // Setext `=`: the last line of the open paragraph becomes its heading (`-` stays a rule / a list).
+    if (SETEXT_RE.test(line) && paraLines.length) {
+      const text = paraLines.pop() as string;
+      flush();
+      const content = inlineFrom([text], o);
+      out.push({ type: 'heading', attrs: { level: 1 }, ...(content.length ? { content } : {}) });
+      i++;
       continue;
     }
     const fence = FENCE_RE.exec(line);
@@ -507,6 +543,23 @@ function parseBlocks(lines: string[], o: FromMarkdownOptions, depth: number): Pm
           })),
         })),
       });
+      continue;
+    }
+    // An audio line of our own scheme (before images: the waveform slot would break IMAGE_LINE_RE anyway).
+    const audio = AUDIO_LINE_RE.exec(line.trim());
+    if (audio) {
+      flush();
+      const ms = Number.parseInt(audio[3] ?? '', 10);
+      out.push({
+        type: 'audio',
+        attrs: {
+          fileId: audio[2] ?? '',
+          title: (audio[1] ?? '') === 'audio' ? '' : audio[1] ?? '',
+          ...(Number.isFinite(ms) && ms > 0 ? { durationMs: ms } : {}),
+          ...(audio[4] ? { waveform: audio[4] } : {}),
+        },
+      });
+      i++;
       continue;
     }
     const img = o.imageFileId ? IMAGE_LINE_RE.exec(line.trim()) : null;

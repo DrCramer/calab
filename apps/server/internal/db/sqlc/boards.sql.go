@@ -845,9 +845,9 @@ func (q *Queries) CreateBoardView(ctx context.Context, arg CreateBoardViewParams
 }
 
 const createFavoriteFolder = `-- name: CreateFavoriteFolder :one
-INSERT INTO board_favorite_folders (user_id, workspace_id, name, position, top_level)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, user_id, workspace_id, name, position, top_level, created_at
+INSERT INTO board_favorite_folders (user_id, workspace_id, name, position)
+VALUES ($1, $2, $3, $4)
+RETURNING id, user_id, workspace_id, name, position, created_at
 `
 
 type CreateFavoriteFolderParams struct {
@@ -855,7 +855,6 @@ type CreateFavoriteFolderParams struct {
 	WorkspaceID uuid.UUID
 	Name        string
 	Position    int32
-	TopLevel    bool
 }
 
 func (q *Queries) CreateFavoriteFolder(ctx context.Context, arg CreateFavoriteFolderParams) (BoardFavoriteFolder, error) {
@@ -864,7 +863,6 @@ func (q *Queries) CreateFavoriteFolder(ctx context.Context, arg CreateFavoriteFo
 		arg.WorkspaceID,
 		arg.Name,
 		arg.Position,
-		arg.TopLevel,
 	)
 	var i BoardFavoriteFolder
 	err := row.Scan(
@@ -873,7 +871,6 @@ func (q *Queries) CreateFavoriteFolder(ctx context.Context, arg CreateFavoriteFo
 		&i.WorkspaceID,
 		&i.Name,
 		&i.Position,
-		&i.TopLevel,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -1152,6 +1149,38 @@ DELETE FROM task_labels WHERE task_id = $1
 func (q *Queries) DeleteTaskLabels(ctx context.Context, taskID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteTaskLabels, taskID)
 	return err
+}
+
+const deleteTaskMentions = `-- name: DeleteTaskMentions :many
+DELETE FROM task_mentions WHERE task_id = $1 AND source_id = $2 RETURNING target_id
+`
+
+type DeleteTaskMentionsParams struct {
+	TaskID   uuid.UUID
+	SourceID uuid.UUID
+}
+
+// CBF-311, ADR-0194: the mentions of one text (a description: source_id = the task; a comment:
+// its message id), before they are written again or when the comment is deleted. Returns the
+// targets it had: a later save keeps those its text still names.
+func (q *Queries) DeleteTaskMentions(ctx context.Context, arg DeleteTaskMentionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, deleteTaskMentions, arg.TaskID, arg.SourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var target_id uuid.UUID
+		if err := rows.Scan(&target_id); err != nil {
+			return nil, err
+		}
+		items = append(items, target_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteTaskRelation = `-- name: DeleteTaskRelation :execrows
@@ -1646,7 +1675,7 @@ func (q *Queries) GetBoardView(ctx context.Context, arg GetBoardViewParams) (Boa
 }
 
 const getFavoriteFolder = `-- name: GetFavoriteFolder :one
-SELECT id, user_id, workspace_id, name, position, top_level, created_at FROM board_favorite_folders
+SELECT id, user_id, workspace_id, name, position, created_at FROM board_favorite_folders
 WHERE id = $1 AND user_id = $2 AND workspace_id = $3
 `
 
@@ -1665,7 +1694,6 @@ func (q *Queries) GetFavoriteFolder(ctx context.Context, arg GetFavoriteFolderPa
 		&i.WorkspaceID,
 		&i.Name,
 		&i.Position,
-		&i.TopLevel,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -2162,6 +2190,31 @@ func (q *Queries) InsertTaskLabels(ctx context.Context, arg InsertTaskLabelsPara
 	return err
 }
 
+const insertTaskMentions = `-- name: InsertTaskMentions :exec
+INSERT INTO task_mentions (task_id, source_id, target_id, created_by)
+SELECT $1::uuid, $2::uuid, x, $3::uuid
+FROM unnest($4::uuid[]) AS x
+WHERE x <> $1::uuid
+ON CONFLICT DO NOTHING
+`
+
+type InsertTaskMentionsParams struct {
+	TaskID    uuid.UUID
+	SourceID  uuid.UUID
+	CreatedBy *uuid.UUID
+	TargetIds []uuid.UUID
+}
+
+func (q *Queries) InsertTaskMentions(ctx context.Context, arg InsertTaskMentionsParams) error {
+	_, err := q.db.Exec(ctx, insertTaskMentions,
+		arg.TaskID,
+		arg.SourceID,
+		arg.CreatedBy,
+		arg.TargetIds,
+	)
+	return err
+}
+
 const insertTaskRelation = `-- name: InsertTaskRelation :execrows
 INSERT INTO task_relations (task_id, related_id, kind, created_by) VALUES ($1, $2, $3, $4)
 ON CONFLICT DO NOTHING
@@ -2510,7 +2563,7 @@ func (q *Queries) ListBoardOverrides(ctx context.Context, boardID uuid.UUID) ([]
 }
 
 const listBoardPlacements = `-- name: ListBoardPlacements :many
-SELECT board_id, category_id, folder_id, position FROM board_placements
+SELECT board_id, category_id, position FROM board_placements
 WHERE user_id = $1 AND board_id = ANY($2::uuid[])
 `
 
@@ -2522,12 +2575,12 @@ type ListBoardPlacementsParams struct {
 type ListBoardPlacementsRow struct {
 	BoardID    uuid.UUID
 	CategoryID *uuid.UUID
-	FolderID   *uuid.UUID
 	Position   int32
 }
 
-// Where the user put the given boards in their own column (ADR-0180): a category, a top-level
-// folder of theirs or neither, and the place there. A board without a row follows the shared layout.
+// Where the user put the given boards in their own column (ADR-0180): a shared category or
+// neither (the boards without a category), and the place there. A board without a row follows
+// the shared layout.
 func (q *Queries) ListBoardPlacements(ctx context.Context, arg ListBoardPlacementsParams) ([]ListBoardPlacementsRow, error) {
 	rows, err := q.db.Query(ctx, listBoardPlacements, arg.UserID, arg.BoardIds)
 	if err != nil {
@@ -2537,12 +2590,7 @@ func (q *Queries) ListBoardPlacements(ctx context.Context, arg ListBoardPlacemen
 	items := []ListBoardPlacementsRow{}
 	for rows.Next() {
 		var i ListBoardPlacementsRow
-		if err := rows.Scan(
-			&i.BoardID,
-			&i.CategoryID,
-			&i.FolderID,
-			&i.Position,
-		); err != nil {
+		if err := rows.Scan(&i.BoardID, &i.CategoryID, &i.Position); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2873,7 +2921,7 @@ func (q *Queries) ListBoards(ctx context.Context, arg ListBoardsParams) ([]Board
 }
 
 const listFavoriteFolders = `-- name: ListFavoriteFolders :many
-SELECT id, user_id, workspace_id, name, position, top_level, created_at FROM board_favorite_folders
+SELECT id, user_id, workspace_id, name, position, created_at FROM board_favorite_folders
 WHERE user_id = $1 AND workspace_id = $2
 ORDER BY position, created_at, id
 `
@@ -2899,7 +2947,6 @@ func (q *Queries) ListFavoriteFolders(ctx context.Context, arg ListFavoriteFolde
 			&i.WorkspaceID,
 			&i.Name,
 			&i.Position,
-			&i.TopLevel,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -3299,6 +3346,50 @@ func (q *Queries) ListTaskLabelIDs(ctx context.Context, taskIds []uuid.UUID) ([]
 	return items, nil
 }
 
+const listTaskMentionPairs = `-- name: ListTaskMentionPairs :many
+SELECT m.task_id, m.target_id FROM task_mentions m
+WHERE (m.task_id = $1::uuid OR m.target_id = $1::uuid)
+  AND NOT EXISTS (SELECT 1 FROM task_relations r
+                  WHERE (r.task_id = m.task_id AND r.related_id = m.target_id)
+                     OR (r.task_id = m.target_id AND r.related_id = m.task_id))
+GROUP BY m.task_id, m.target_id
+ORDER BY max(m.created_at) DESC, m.task_id, m.target_id
+LIMIT $2::int
+`
+
+type ListTaskMentionPairsParams struct {
+	ID  uuid.UUID
+	Max int32
+}
+
+type ListTaskMentionPairsRow struct {
+	TaskID   uuid.UUID
+	TargetID uuid.UUID
+}
+
+// The «Упоминания» of a task, both ways (the task mentions / is mentioned by), one row per pair;
+// a pair the two tasks already have a manual relation for is left out (ADR-0194). The newest
+// sqlc.arg('max') pairs: a task half the workspace mentions must not make its GET unbounded.
+func (q *Queries) ListTaskMentionPairs(ctx context.Context, arg ListTaskMentionPairsParams) ([]ListTaskMentionPairsRow, error) {
+	rows, err := q.db.Query(ctx, listTaskMentionPairs, arg.ID, arg.Max)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskMentionPairsRow{}
+	for rows.Next() {
+		var i ListTaskMentionPairsRow
+		if err := rows.Scan(&i.TaskID, &i.TargetID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskRelations = `-- name: ListTaskRelations :many
 SELECT task_id, related_id, kind FROM task_relations
 WHERE task_id = ANY($1::uuid[]) OR related_id = ANY($1::uuid[])
@@ -3331,7 +3422,7 @@ func (q *Queries) ListTaskRelations(ctx context.Context, taskIds []uuid.UUID) ([
 }
 
 const listTaskRoomMessages = `-- name: ListTaskRoomMessages :many
-SELECT id, room_id, author_id, content, reply_to_id, nonce, created_at, edited_at, deleted_at, pinned_at, pinned_by, embeds_hidden, kind, payload, sticker_id, forwarded_from, forward_author_id, forward_sent_at, inline_keyboard, keyboard_revision, via_bot_id, via FROM messages WHERE room_id = $1 AND deleted_at IS NULL
+SELECT id, room_id, author_id, content, reply_to_id, nonce, created_at, edited_at, deleted_at, pinned_at, pinned_by, embeds_hidden, kind, payload, sticker_id, forwarded_from, forward_author_id, forward_sent_at, inline_keyboard, keyboard_revision, via_bot_id, via, thread_root_id, thread_broadcast FROM messages WHERE room_id = $1 AND deleted_at IS NULL
   AND ($2::uuid IS NULL OR id < $2::uuid)
 ORDER BY id DESC LIMIT $3
 `
@@ -3374,6 +3465,8 @@ func (q *Queries) ListTaskRoomMessages(ctx context.Context, arg ListTaskRoomMess
 			&i.KeyboardRevision,
 			&i.ViaBotID,
 			&i.Via,
+			&i.ThreadRootID,
+			&i.ThreadBroadcast,
 		); err != nil {
 			return nil, err
 		}
@@ -3480,6 +3573,47 @@ func (q *Queries) ListTaskWatchers(ctx context.Context, taskIds []uuid.UUID) ([]
 	for rows.Next() {
 		var i ListTaskWatchersRow
 		if err := rows.Scan(&i.TaskID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTasksByKeys = `-- name: ListTasksByKeys :many
+SELECT t.id, b.key AS board_key, t.number FROM tasks t JOIN boards b ON b.id = t.board_id
+WHERE b.workspace_id = $1 AND b.archived_at IS NULL
+  AND b.key = ANY($2::text[]) AND t.number = ANY($3::int[])
+`
+
+type ListTasksByKeysParams struct {
+	WorkspaceID uuid.UUID
+	BoardKeys   []string
+	Numbers     []int32
+}
+
+type ListTasksByKeysRow struct {
+	ID       uuid.UUID
+	BoardKey string
+	Number   int32
+}
+
+// Candidate tasks of a workspace for task keys (CBF-311): any of the board keys (upper case)
+// with any of the numbers — the caller keeps the exact pairs and filters by access. Archived
+// boards are left out like GetTaskByNumber.
+func (q *Queries) ListTasksByKeys(ctx context.Context, arg ListTasksByKeysParams) ([]ListTasksByKeysRow, error) {
+	rows, err := q.db.Query(ctx, listTasksByKeys, arg.WorkspaceID, arg.BoardKeys, arg.Numbers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTasksByKeysRow{}
+	for rows.Next() {
+		var i ListTasksByKeysRow
+		if err := rows.Scan(&i.ID, &i.BoardKey, &i.Number); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3679,7 +3813,7 @@ func (q *Queries) ListWorkspaceFavorites(ctx context.Context, arg ListWorkspaceF
 }
 
 const listWorkspacePlacements = `-- name: ListWorkspacePlacements :many
-SELECT p.board_id, p.category_id, p.folder_id, p.position FROM board_placements p JOIN boards b ON b.id = p.board_id
+SELECT p.board_id, p.category_id, p.position FROM board_placements p JOIN boards b ON b.id = p.board_id
 WHERE p.user_id = $1 AND b.workspace_id = $2 AND b.archived_at IS NULL
 ORDER BY p.position, p.board_id
 `
@@ -3692,7 +3826,6 @@ type ListWorkspacePlacementsParams struct {
 type ListWorkspacePlacementsRow struct {
 	BoardID    uuid.UUID
 	CategoryID *uuid.UUID
-	FolderID   *uuid.UUID
 	Position   int32
 }
 
@@ -3705,12 +3838,7 @@ func (q *Queries) ListWorkspacePlacements(ctx context.Context, arg ListWorkspace
 	items := []ListWorkspacePlacementsRow{}
 	for rows.Next() {
 		var i ListWorkspacePlacementsRow
-		if err := rows.Scan(
-			&i.BoardID,
-			&i.CategoryID,
-			&i.FolderID,
-			&i.Position,
-		); err != nil {
+		if err := rows.Scan(&i.BoardID, &i.CategoryID, &i.Position); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -4096,16 +4224,15 @@ func (q *Queries) PutBoardFavorite(ctx context.Context, arg PutBoardFavoritePara
 }
 
 const putBoardPlacement = `-- name: PutBoardPlacement :exec
-INSERT INTO board_placements (user_id, board_id, category_id, folder_id, position)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (user_id, board_id) DO UPDATE SET category_id = EXCLUDED.category_id, folder_id = EXCLUDED.folder_id, position = EXCLUDED.position
+INSERT INTO board_placements (user_id, board_id, category_id, position)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id, board_id) DO UPDATE SET category_id = EXCLUDED.category_id, position = EXCLUDED.position
 `
 
 type PutBoardPlacementParams struct {
 	UserID     uuid.UUID
 	BoardID    uuid.UUID
 	CategoryID *uuid.UUID
-	FolderID   *uuid.UUID
 	Position   int32
 }
 
@@ -4114,7 +4241,6 @@ func (q *Queries) PutBoardPlacement(ctx context.Context, arg PutBoardPlacementPa
 		arg.UserID,
 		arg.BoardID,
 		arg.CategoryID,
-		arg.FolderID,
 		arg.Position,
 	)
 	return err
@@ -4218,7 +4344,7 @@ func (q *Queries) RemoveBoardProjectFavorite(ctx context.Context, arg RemoveBoar
 const renameFavoriteFolder = `-- name: RenameFavoriteFolder :one
 UPDATE board_favorite_folders SET name = $1
 WHERE id = $2 AND user_id = $3
-RETURNING id, user_id, workspace_id, name, position, top_level, created_at
+RETURNING id, user_id, workspace_id, name, position, created_at
 `
 
 type RenameFavoriteFolderParams struct {
@@ -4236,7 +4362,6 @@ func (q *Queries) RenameFavoriteFolder(ctx context.Context, arg RenameFavoriteFo
 		&i.WorkspaceID,
 		&i.Name,
 		&i.Position,
-		&i.TopLevel,
 		&i.CreatedAt,
 	)
 	return i, err

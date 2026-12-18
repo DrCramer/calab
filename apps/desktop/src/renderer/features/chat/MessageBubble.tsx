@@ -1,6 +1,6 @@
 import { type FileMeta, type Message, type PermissionBits } from '@calaba/protocol';
 import * as ContextMenu from '../../components/radix/context-menu';
-import { AlertCircle, Check, Clock3, Download, FileText, RotateCw } from 'lucide-react';
+import { AlertCircle, Check, Clock3, Download, FileText, MessagesSquare, RotateCw } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { Avatar } from '../../components/Avatar';
 import { Tip, cx } from '../../components/ui';
@@ -9,6 +9,7 @@ import { thumbnailPath } from '../../lib/api/endpoints';
 import { THUMB_LARGE, thumbWidthPath, wantsLargeThumb } from '../../lib/thumbs';
 import { fmt, toDate, useTimeFormat } from '../../lib/format';
 import { Markdown } from '../../lib/markdown/Markdown';
+import type { TaskKeyRenderer } from '../../lib/boards/taskKeys';
 import { hasTable } from '../../lib/markdown/table';
 import { RichBody } from './RichBody';
 import { firstLink, isEmojiOnly, parseMarkdown } from '../../lib/markdown/parse';
@@ -23,6 +24,7 @@ import { dropFailed, retrySend, setEmbedsHidden, toggleReaction } from '../../se
 import { messageById, useMessages, type ChatMessage, type PendingUpload } from '../../stores/messages';
 import { Ticks } from './ReadReceipts';
 import { useSession } from '../../stores/session';
+import { useDms } from '../../stores/dms';
 import { keepsCardWithoutPreview } from '../../lib/ownBoardLink';
 import { linkOrigins } from '../../services/links';
 import { useUi } from '../../stores/ui';
@@ -30,6 +32,10 @@ import { memberName, useFormerInfo, useResolveUnknown, useWorkspaces } from '../
 import { roleColorCss, rolesOfMember } from '../../lib/roles';
 import { useChatView } from './chatView';
 import { selState, useChatSelect } from './chatSelect';
+import { composerKey, useThreadScope, useThreadsOn } from './thread/scope';
+import { ThreadStrip } from './thread/ThreadStrip';
+import { openThread } from '../../services/threads';
+import { threadMessageById, useThreads } from '../../stores/threads';
 import { ReactionTip } from './ReactionTip';
 import { userColorIndex, type RowMeta } from './grouping';
 import { LinkPreview } from './LinkPreview';
@@ -41,6 +47,8 @@ import { createHoverIntent, placeActionBar } from './hoverIntent';
 import { previewPartsOf, useMentionLabel } from './mentionText';
 import { PreviewRuns } from './PreviewRuns';
 import { MessageMenu } from './MessageMenu';
+import { MD_ROOT_ATTR, menuFragment, notePress } from './menuSelection';
+import { noteLink } from './menuLink';
 import { MemberContextMenu } from '../people/MemberContextMenu';
 import { openProfile } from '../people/actions';
 import { ProfileTarget } from '../../components/ProfileTarget';
@@ -76,6 +84,8 @@ const IMAGE_MAX = 420;
 const IMAGE_MAX_H = 460;
 /** A tall photo is at most this share of the screen high (on a phone 460 px is most of it). */
 const IMAGE_MAX_VH = 60;
+/** A message with a picture is never narrower than this: a thin strip must not squeeze the text (CBF-325). */
+const IMAGE_BUBBLE_MIN = 240;
 
 /** Mention chip in a message: my mentions (me, @everyone, @here, a role I hold) on a warm tint, others accent. */
 export function MentionChip({ workspaceId, v, own }: { workspaceId: string; v: string; own: boolean }): ReactNode {
@@ -134,6 +144,8 @@ export const isImage = (f: FileMeta): boolean => isImageAttachment(f);
 export interface RowProps {
   /** No web (OpenGraph) previews for this feed's links: task comments (CBF-238). Our own cards stay. */
   noPreview?: boolean;
+  /** Task keys in the text are links (task comments, CBF-311); a stable function per task. */
+  taskKeys?: TaskKeyRenderer | undefined;
   c: ChatMessage;
   meta: RowMeta;
   own: boolean;
@@ -144,7 +156,7 @@ export interface RowProps {
 }
 
 /** One feed row: optional date / «new» pills, avatar column (others), the bubble. */
-export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, roomId, perms, highlighted, noPreview }: RowProps): ReactNode {
+export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, roomId, perms, highlighted, noPreview, taskKeys }: RowProps): ReactNode {
   // Memo row: re-render on a language / clock format switch too (ADR-0022, docs/09 #73).
   useLocale();
   useTimeFormat();
@@ -155,9 +167,12 @@ export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, 
   const former = !!useFormerInfo(workspaceId, m.authorId);
   // Phone: a left swipe replies (Telegram iOS) — whoever may reply from the menu.
   const mobile = useMobile();
-  const reply = useCallback(() => useUi.getState().setReply(roomId, m.id), [roomId, m.id]);
+  // In a thread (ADR-0192) the reply goes to the thread's composer; no selection mode there.
+  const scope = useThreadScope();
+  const threadsOn = useThreadsOn();
+  const reply = useCallback(() => useUi.getState().setReply(composerKey(roomId, scope), m.id), [roomId, scope, m.id]);
   // Selection mode (CBF-199): a primitive per row — 0 off, 1 not picked, 2 picked.
-  const sel = useChatSelect(selState(roomId, m.id));
+  const sel = useChatSelect(scope ? NO_SELECT : selState(roomId, m.id));
   const { ref: swipeRef, icon: swipeIcon, active: swiping, handlers: swipeHandlers } = useReplySwipe(mobile && sel === 0 && c.status === 'sent' && can(perms, 'SEND_MESSAGES'), reply);
   const sent = c.status === 'sent';
   // In the mode a click / tap anywhere on the row toggles it (Shift: a range); ⌘/Ctrl-click on
@@ -213,13 +228,57 @@ export const MessageRow = memo(function MessageRow({ c, meta, own, workspaceId, 
             className={cx(!!m.inlineKeyboard?.rows.length && !m.forward && c.status === 'sent' && 'mobile:self-start')}
           />
         ) : null}
-        <Bubble c={c} meta={meta} own={own} name={name} workspaceId={workspaceId} roomId={roomId} perms={perms} noPreview={noPreview} />
+        <Bubble c={c} meta={meta} own={own} name={name} workspaceId={workspaceId} roomId={roomId} perms={perms} noPreview={noPreview} taskKeys={taskKeys} />
         {swiping ? <ReplySwipeIcon icon={swipeIcon} /> : null}
       </div>
+      {threadsOn && !scope && sent ? <ThreadLine m={m} own={own} workspaceId={workspaceId} roomId={roomId} /> : null}
       {c.status === 'failed' ? <FailedLine c={c} workspaceId={workspaceId} roomId={roomId} /> : null}
     </div>
   );
 });
+
+const NO_SELECT = (): 0 => 0;
+
+/**
+ * Under a feed row (ADR-0192 §8): a root's thread strip, or on a reply also sent to the room the
+ * link «Ответ в треде» to its thread. Lined up with the bubble (past the avatar column).
+ */
+function ThreadLine({ m, own, workspaceId, roomId }: { m: Message; own: boolean; workspaceId: string; roomId: string }): ReactNode {
+  if (!m.thread && !m.threadRootId) return null;
+  return (
+    <div className={cx('flex min-w-0', own ? 'justify-end' : 'pl-12')}>
+      {m.thread ? (
+        <ThreadStrip workspaceId={workspaceId} roomId={roomId} rootId={m.id} thread={m.thread} own={own} />
+      ) : (
+        <BroadcastLink roomId={roomId} m={m} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * «Ответ в треде» on a reply also sent to the room. Not for a thread whose root is at or before my
+ * «Удалить чат» mark in a DM (a broadcast forced into my feed, ADR-0192 §4 / S6): that thread is 404
+ * for me, so there is nowhere to go.
+ */
+function BroadcastLink({ roomId, m }: { roomId: string; m: Message }): ReactNode {
+  const rootCleared = useDms((s) => {
+    const mark = s.byRoom[roomId]?.clearedBefore;
+    return !!mark && m.threadRootId <= mark;
+  });
+  if (rootCleared) return null;
+  return (
+    <button
+      type="button"
+      data-testid="thread-broadcast-link"
+      onClick={() => openThread(roomId, m.threadRootId, m.id)}
+      className="mt-0.5 inline-flex items-center gap-1 rounded-[var(--radius-row)] px-1.5 text-caption text-muted hover:text-accent-text focus-visible:text-accent-text"
+    >
+      <MessagesSquare className="size-3.5" aria-hidden />
+      {t('thread.inThread')}
+    </button>
+  );
+}
 
 /** The round check at the row's left edge in the selection mode (the row itself is the click target). */
 function SelectBox({ on, own }: { on: boolean; own: boolean }): ReactNode {
@@ -456,8 +515,10 @@ function Bubble({
   roomId,
   perms,
   noPreview,
+  taskKeys,
 }: {
   noPreview?: boolean | undefined;
+  taskKeys?: TaskKeyRenderer | undefined;
   c: ChatMessage;
   meta: RowMeta;
   own: boolean;
@@ -498,13 +559,37 @@ function Bubble({
     pressedImage.current = e.target instanceof Element ? (e.target.closest('[data-drag-file]')?.getAttribute('data-drag-file') ?? null) : null;
   }, []);
   const [menuImageId, setMenuImageId] = useState<string | null>(null);
+  // «…из фрагмента» (CBF-312 stage 2): the selection inside this message, read once as the menu
+  // opens (menuSelection.ts) — the press remembers it before a right click can change it.
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const [fragment, setFragment] = useState('');
+  const onPress = useCallback(
+    (e: PointerEvent<HTMLDivElement>) => {
+      markPressedImage(e);
+      noteLink(e);
+      notePress(e);
+    },
+    [markPressedImage],
+  );
+  // The keyboard's menu key opens the menu without a press: the target is the focused bubble.
+  const onContextMenuCapture = useCallback(
+    (e: SyntheticEvent) => {
+      markPressedImage(e);
+      noteLink(e);
+    },
+    [markPressedImage],
+  );
   const setBarMenu = bar.setMenu;
+  const content = m.content;
   const onMenuOpenChange = useCallback(
     (open: boolean) => {
-      if (open) setMenuImageId(pressedImage.current);
+      if (open) {
+        setMenuImageId(pressedImage.current);
+        setFragment(bubbleRef.current ? menuFragment(bubbleRef.current, content) : '');
+      }
       setBarMenu(open);
     },
-    [setBarMenu],
+    [setBarMenu, content],
   );
   const menuImage = images.find((f) => f.id === menuImageId) ?? (images.length === 1 ? images[0] : undefined);
   // Videos are full-bleed boxes like images; audio players and other files are rows (docs/08 «Медиа в чате»).
@@ -606,8 +691,8 @@ function Bubble({
         ) : null}
         {uploads.length ? <Uploads uploads={uploads} /> : null}
         {hasText ? (
-          <div className={cx(BUBBLE_TEXT, fwd ? 'pt-0.5' : 'pt-1.5')}>
-            {tabled ? <RichBody workspaceId={workspaceId} text={m.content} /> : <Markdown text={shown} mention={mention} highlight={highlight} />}
+          <div className={cx(BUBBLE_TEXT, fwd ? 'pt-0.5' : 'pt-1.5')} {...(tabled ? {} : MD_ROOT_ATTR)}>
+            {tabled ? <RichBody workspaceId={workspaceId} text={m.content} /> : <Markdown text={shown} mention={mention} highlight={highlight} taskKeys={taskKeys} />}
             {!link && !files.length && !m.reactions.length ? (
               // Reserve room for the time on the last line (it is drawn absolutely, Telegram-style).
               <span className="invisible ml-2 inline-flex select-none" aria-hidden>
@@ -661,9 +746,10 @@ function Bubble({
           tabIndex={bar.enabled ? 0 : undefined}
           role={bar.enabled ? 'article' : undefined}
           aria-label={bar.enabled ? `${name}, ${fmt.time(toDate(m.createdAt))}` : undefined}
+          ref={bubbleRef}
           {...bar.handlers}
-          onPointerDownCapture={markPressedImage}
-          onContextMenuCapture={markPressedImage}
+          onPointerDownCapture={onPress}
+          onContextMenuCapture={onContextMenuCapture}
         >
           {body}
           {m.inlineKeyboard?.rows.length && !m.forward && c.status === 'sent' ? (
@@ -676,7 +762,7 @@ function Bubble({
           ) : null}
         </div>
       </ContextMenu.Trigger>
-      <MessageMenu c={c} own={own} roomId={roomId} workspaceId={workspaceId} perms={perms} image={menuImage} />
+      <MessageMenu c={c} own={own} roomId={roomId} workspaceId={workspaceId} perms={perms} image={menuImage} fragment={fragment} />
     </ContextMenu.Root>
   );
 }
@@ -904,6 +990,10 @@ export function Tail({ own }: { own: boolean }): ReactNode {
 }
 
 function MetaInfo({ c, own, workspaceId, spacer = false }: { c: ChatMessage; own: boolean; workspaceId: string; spacer?: boolean }): ReactNode {
+  // No read receipts inside a thread nor on a reply outside the feed (ADR-0192 §6, §9): the room's
+  // marker says nothing of them. A reply also sent to the room is a feed message: ticks there.
+  const scope = useThreadScope();
+  const noTicks = !!scope || (!!c.msg.threadRootId && !c.msg.threadBroadcast);
   return (
     <TimeMeta at={toDate(c.msg.createdAt)} edited={!!c.msg.editedAt}>
       {own ? (
@@ -911,7 +1001,7 @@ function MetaInfo({ c, own, workspaceId, spacer = false }: { c: ChatMessage; own
           <Clock3 className="size-3.5" aria-label={t('chat.statusPending')} />
         ) : c.status === 'failed' ? (
           <AlertCircle className="size-3.5 text-danger" aria-label={t('chat.failed')} />
-        ) : (
+        ) : noTicks ? null : (
           <Ticks roomId={c.msg.roomId} messageId={c.msg.id} workspaceId={workspaceId} spacer={spacer} />
         )
       ) : null}
@@ -953,9 +1043,15 @@ function ReactionChip({ roomId, workspaceId, m, emoji, count, me, canReact, onMe
 }
 
 function ReplyQuote({ roomId, workspaceId, replyToId, padTop }: { roomId: string; workspaceId: string; replyToId: string; padTop: boolean }): ReactNode {
-  const target = useMessages((s) => messageById(s, roomId, replyToId));
+  // In a thread (ADR-0192) the quoted message may be a reply only its window holds, or the root.
+  const scope = useThreadScope();
+  const inFeed = useMessages((s) => messageById(s, roomId, replyToId));
+  const inThread = useThreads((s) => (scope ? threadMessageById(s, scope, replyToId) : undefined));
+  const target = inFeed ?? inThread;
   const gone = useMessages((s) => !!s.gone[replyToId]);
-  const jump = useChatView((s) => s.requestJump);
+  const requestJump = useChatView((s) => s.requestJump);
+  // A thread's panel scrolls its own list: the jump is addressed to `room:root`.
+  const jump = useCallback((room: string, id: string) => requestJump(composerKey(room, scope && (inThread || !inFeed) ? scope : ''), id), [requestJump, scope, inThread, inFeed]);
   const sys = target ? systemPreview(target) : '';
   const parts = target && !sys ? previewPartsOf(workspaceId, target.content, 140) : [];
   const snippet = sys || (parts.length ? <PreviewRuns parts={parts} /> : target?.attachments.length ? t('chat.attachment') : '');
@@ -977,24 +1073,29 @@ function ReplyQuote({ roomId, workspaceId, replyToId, padTop }: { roomId: string
 }
 
 /**
- * CSS width of the image box: the photo's own width up to IMAGE_MAX, narrower when it would be
- * taller than IMAGE_MAX_H px or (portrait) IMAGE_MAX_VH of the screen — proportions kept.
+ * CSS width of the image bubble: the photo's own width up to IMAGE_MAX, narrower when it would be
+ * taller than IMAGE_MAX_H px or (portrait) IMAGE_MAX_VH of the screen — proportions kept — but never
+ * below IMAGE_BUBBLE_MIN, so a thin strip does not squeeze the text (CBF-325).
  */
 function imageBoxWidth(files: FileMeta[]): string {
   const px = imageBoxPx(files);
   const f = files[0];
   if (files.length > 1 || !f?.width || !f.height) return `${px}px`;
-  return f.height > f.width ? `min(${px}px, calc(${IMAGE_MAX_VH}dvh * ${f.width} / ${f.height}))` : `${px}px`;
+  return f.height > f.width ? `max(${IMAGE_BUBBLE_MIN}px, min(${px}px, calc(${IMAGE_MAX_VH}dvh * ${f.width} / ${f.height})))` : `${px}px`;
+}
+
+/** The picture's own width in px (no floor): the photo up to IMAGE_MAX, shrunk to fit IMAGE_MAX_H. */
+function naturalImagePx(f: FileMeta | undefined): number {
+  if (!f?.width || !f.height) return 320;
+  const w = Math.min(IMAGE_MAX, f.width);
+  const h = (w * f.height) / f.width;
+  return Math.max(1, Math.round(h > IMAGE_MAX_H ? (IMAGE_MAX_H * f.width) / f.height : w));
 }
 
 /** imageBoxWidth in px, at most (the dvh cap and a narrow screen only make it smaller). */
 function imageBoxPx(files: FileMeta[]): number {
   if (files.length > 1) return IMAGE_MAX;
-  const f = files[0];
-  if (!f?.width || !f.height) return 320;
-  const w = Math.min(IMAGE_MAX, f.width);
-  const h = (w * f.height) / f.width;
-  return Math.max(200, Math.round(h > IMAGE_MAX_H ? (IMAGE_MAX_H * f.width) / f.height : w));
+  return Math.max(IMAGE_BUBBLE_MIN, naturalImagePx(files[0]));
 }
 
 /** The chat preview of an image, with the 1024 px thumbnail for 2× screens when it is sharper (docs/09 #62). */
@@ -1036,11 +1137,12 @@ function chatImageFiles(roomId: string): FileMeta[][] {
 function ImageGrid({ files, roomId, padTop, overlay }: { files: FileMeta[]; roomId: string; padTop: boolean; overlay: ReactNode }): ReactNode {
   const single = files.length === 1 ? files[0] : undefined;
   const boxPx = single ? imageBoxPx(files) : (IMAGE_MAX - 2) / 2; // grid: square cells, gap-0.5
-  const boxH = single ? (single.width && single.height ? (boxPx * single.height) / single.width : boxPx * 0.75) : boxPx;
+  const tilePx = single ? naturalImagePx(single) : 0;
+  const boxH = single ? (single.width && single.height ? (tilePx * single.height) / single.width : boxPx * 0.75) : boxPx;
   return (
     <div className={cx('relative grid gap-0.5', files.length > 1 && 'grid-cols-2', padTop && 'pt-1.5')} style={{ width: '100%' }}>
       {files.map((f) => (
-        <ImageTile key={f.id} f={f} files={files} roomId={roomId} single={!!single} boxW={boxPx} boxH={boxH} />
+        <ImageTile key={f.id} f={f} files={files} roomId={roomId} single={!!single} boxW={single ? tilePx : boxPx} boxH={boxH} />
       ))}
       {overlay ? (
         <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-full bg-[rgb(0_0_0/50%)] px-1.5 py-1 [--bubble-meta:var(--color-on-accent)]">{overlay}</span>
@@ -1059,6 +1161,9 @@ function ImageTile({ f, files, roomId, single, boxW, boxH }: { f: FileMeta; file
   const [gone, setGone] = useState(false);
   const onGone = useCallback(() => setGone(true), []);
   const aspect = f.width && f.height ? `${f.width} / ${f.height}` : undefined;
+  // A picture narrower than the bubble's minimum (a thin strip, a tiny icon): the tile spans the
+  // bubble and the picture keeps its own size, centred on the tint (CBF-325).
+  const well = single && !!f.width && !!f.height && boxW < IMAGE_BUBBLE_MIN;
   return (
     <button
       type="button"
@@ -1074,8 +1179,8 @@ function ImageTile({ f, files, roomId, single, boxW, boxH }: { f: FileMeta; file
       }}
       {...dragOutAttrs(f)}
       {...dragOutHandlers}
-      className="block overflow-hidden bg-[color-mix(in_srgb,var(--bubble-accent)_10%,transparent)] focus-visible:outline-offset-[-2px]"
-      style={single ? { aspectRatio: aspect ?? '4 / 3', maxHeight: IMAGE_MAX_H, width: '100%' } : { aspectRatio: '1 / 1' }}
+      className={cx('block overflow-hidden bg-[color-mix(in_srgb,var(--bubble-accent)_10%,transparent)] focus-visible:outline-offset-[-2px]', well && 'flex justify-center')}
+      style={single ? (well ? { width: '100%', height: Math.round((boxW * f.height) / f.width) } : { aspectRatio: aspect ?? '4 / 3', maxHeight: IMAGE_MAX_H, width: `min(100%, ${boxW}px)` }) : { aspectRatio: '1 / 1' }}
       data-testid="chat-image"
       data-state={gone ? 'file' : 'image'}
     >
@@ -1085,7 +1190,13 @@ function ImageTile({ f, files, roomId, single, boxW, boxH }: { f: FileMeta; file
           <span className="max-w-full truncate text-caption">{f.name}</span>
         </span>
       ) : (
-        <Thumb f={f} boxW={boxW} boxH={boxH} onGone={onGone} />
+        well ? (
+          <span className="block h-full" style={{ width: boxW }}>
+            <Thumb f={f} boxW={boxW} boxH={boxH} onGone={onGone} />
+          </span>
+        ) : (
+          <Thumb f={f} boxW={boxW} boxH={boxH} onGone={onGone} />
+        )
       )}
     </button>
   );
@@ -1163,7 +1274,7 @@ function FailedLine({ c, workspaceId, roomId }: { c: ChatMessage; workspaceId: s
           <RotateCw className="size-3" aria-hidden /> {t('common.retry')}
         </button>
       )}
-      <button type="button" className="hover:underline" onClick={() => dropFailed(roomId, c.key)}>
+      <button type="button" className="hover:underline" onClick={() => dropFailed(roomId, c.key, c.msg.threadRootId)}>
         {t('common.delete')}
       </button>
     </div>

@@ -58,6 +58,10 @@ enum TaskRelationKind {
   TASK_RELATION_KIND_BLOCKS = 1;
   TASK_RELATION_KIND_RELATES = 2;
   TASK_RELATION_KIND_DUPLICATES = 3;
+  // CBF-311, ADR-0194: task_id's description or comments mention related_id (a key «DEV-12» or a
+  // /t/ link). Derived from the text on the server, never set by PUT /relations, never in
+  // Task.relations: only TaskResponse.mentions, filtered by the caller's access.
+  TASK_RELATION_KIND_MENTIONS = 4;
 }
 
 // The status template of a new board (ADR-0042 §5).
@@ -389,27 +393,29 @@ message Board {
 }
 
 // ADR-0180: a person's own place of a board in the column, over the shared layout: a shared
-// category, a top-level folder of theirs, or neither (the boards without a category), and the
-// place there (smaller first; boards the person never moved keep their shared position).
+// category of the workspace or neither (the boards without a category), and the place there
+// (smaller first; boards the person never moved keep their shared position). Folders exist only
+// inside «Избранное» (CBF-265): a board follows its star there, not a placement.
 message BoardPlacement {
+  reserved 3;
+  reserved "folder_id"; // was a top-level folder of the person (ADR-0180, until CBF-265)
   string board_id = 1;
-  string category_id = 2; // "" with folder_id "" = the boards without a category
-  string folder_id = 3;   // a top-level BoardFavoriteFolder of the person
+  string category_id = 2; // "" = the boards without a category
   int32 position = 4;
 }
 
 // ADR-0180: a person's own folder in «Избранное» of the boards sidebar of a workspace; nobody
-// else ever sees it. Its boards are the starred ones with Board.favorite_folder_id = id.
+// else ever sees it. Its boards are the starred ones with Board.favorite_folder_id = id; a board
+// of the folder is always starred — it leaves the folder when the star goes (CBF-265).
 message BoardFavoriteFolder {
+  reserved 5;
+  reserved "top_level"; // was a group of the column next to the categories (ADR-0180, until CBF-265)
   string id = 1;
   string workspace_id = 2;
   string name = 3; // 1..100 characters
   // The place among the section root's items: folders and root boards (favorite_position) share
-  // one order, smaller first; a top-level folder: its place among the top-level folders.
+  // one order, smaller first.
   int32 position = 4;
-  // ADR-0180: a group of the column next to the shared categories (boards come into it by
-  // BoardPlacement), not a folder inside «Избранное».
-  bool top_level = 5;
 }
 
 // Whether the approval holds the status changes of a board's tasks (ADR-0160).
@@ -971,7 +977,7 @@ message ListTasksResponse {
 // POST /api/boards/{id}/tasks → 201 TaskResponse (CREATE_TASKS). status_id empty = the default
 // status; after_task_id: place after that task of the same status (empty = last).
 // from_message_id: «Создать задачу из сообщения» — a message the caller can see (404
-// otherwise); the description gets its quote and link. attachment_ids: unattached uploads of
+// otherwise); the description gets its quote and link (unless from_message_in_description). attachment_ids: unattached uploads of
 // the caller (POST /api/boards/{id}/files), ≤ 20. ≤ 5000 live tasks per board (409 CONFLICT,
 // reason "BOARD_TASK_LIMIT"), ≤ 200 subtasks per parent. approver_ids / approval_required:
 // approvers from the start (ADR-0049; the rules of SetTaskApproversRequest), each subscribed and
@@ -995,6 +1001,11 @@ message CreateTaskRequest {
   uint32 approval_required = 16;
   // A project of the board (ADR-0175); empty = none, or the parent's project for a subtask.
   string project_id = 17;
+  // With from_message_id (CBF-312, ADR-0195): the description already carries the message (the
+  // client prefilled the form with its text, author, date and link), so the server adds no quote.
+  // The message is still checked (404) and recorded; @mentions that the message itself has do
+  // not invite (ADR-0076 §5: they were written by someone else), only the author's own ones do.
+  bool from_message_in_description = 18;
 }
 
 // POST /api/workspaces/{id}/smart-tasks → 201 CreateSmartTaskResponse (CBF-68, ADR-0118;
@@ -1057,6 +1068,27 @@ message TaskResponse {
   // related), each only when its board has relation_titles on. Being listed here is the
   // "no access" mark; GET /tasks/{id} and GET /api/t/{key} only. Never a parent or a subtask.
   repeated LockedTask locked_related = 7;
+  // CBF-311, ADR-0194: the «Упоминания» — kind MENTIONS, task_id the mentioning task, both
+  // directions; only pairs without a manual relation and only when the caller sees the other
+  // task (it is then in related). A task the caller cannot open is never listed here, not even
+  // as a LockedTask. GET /tasks/{id} and GET /api/t/{key} only.
+  repeated TaskRelation mentions = 8;
+}
+
+// GET /api/tasks/{id}/keys?keys=DEV-12,OPS-3 (CBF-311, ADR-0194): the task keys written in the
+// task's description and comments, resolved in the task's workspace for the caller (who must see
+// task {id}). A key of a task the caller cannot see, or of no task, is simply absent: the client
+// leaves it plain text. ≤ 50 keys.
+message TaskKeysResponse {
+  repeated TaskKeyRef tasks = 1;
+}
+
+// A task key the caller may open: enough to draw the link and open the task.
+message TaskKeyRef {
+  string key = 1; // the task's current key ("DEV-12"), as asked (upper case)
+  string id = 2;
+  string board_id = 3;
+  string title = 4;
 }
 
 // A task the caller cannot open, as a relation row shows it (CBF-248, ADR-0182): the key, the
@@ -1524,7 +1556,8 @@ message BoardWebhookPingResponse {
 // a timestamp more than 5 minutes away, dedupe by id (at-least-once) and order by sequence
 // (monotonic per board). The contract changes only by adding fields.
 // Changes made by an automation rule (ADR-0060) come as their own event with actor null and
-// rule set; Git events (changes field "git") with actor null.
+// rule set; Git events (changes field "git") with actor null, except a link a person removed
+// from the task (changes field "git", after.event "UNLINKED", CBF-315): its actor is that person.
 // type: "task.created" | "task.updated" | "task.archived" | "task.restored" | "task.moved_out" |
 // "task.moved_in" | "task.comment.created" | "task.comment.updated" | "task.comment.deleted" |
 // "ping".
@@ -1619,8 +1652,8 @@ message BoardFavoriteUpdate {
   BoardFavoriteLayout layout = 5;
 }
 
-// ADR-0180: the whole «Избранное» of one person in one workspace and all their folders (the
-// top-level ones too, with their own positions). A board of the workspace not listed is not starred.
+// ADR-0180: the whole «Избранное» of one person in one workspace and all their folders. A board
+// of the workspace not listed is not starred.
 message BoardFavoriteLayout {
   message Placement {
     string board_id = 1;
@@ -1656,26 +1689,22 @@ message SetBoardFavoritesRequest {
 // the end of the root. Not mine or another workspace: 404. Each sends BOARD_FAVORITE_UPDATE with
 // the whole layout to my sessions.
 message CreateBoardFavoriteFolderRequest {
+  reserved 3;
+  reserved "top_level"; // was a group of the column next to the categories (until CBF-265)
   string name = 1;
   string board_id = 2;
-  // A group of the column next to the categories (last among my top-level folders); board_id is
-  // then placed into it instead of being starred.
-  bool top_level = 3;
 }
 
 // ADR-0180: PUT /api/workspaces/{id}/boards/placements — where I put boards in my own column, one
 // request per drop: each listed board (a live board of the workspace I see) goes to the given
-// category of the workspace, top-level folder of mine or neither, at the given place; listed
-// top-level folders of mine get the given place. `reset_to_shared` first drops all my placements of the
-// workspace («Сбросить к общему виду»). Unlisted boards are unchanged; 422 on anything else.
-// 204; my sessions get BOARD_PLACEMENT_UPDATE (and BOARD_FAVORITE_UPDATE when folders moved).
+// category of the workspace or neither (the boards without a category), at the given place.
+// `reset_to_shared` first drops all my placements of the workspace («Сбросить к общему виду»).
+// Unlisted boards are unchanged; 422 on anything else. 204; my sessions get
+// BOARD_PLACEMENT_UPDATE.
 message SetBoardPlacementsRequest {
-  message FolderPosition {
-    string folder_id = 1;
-    int32 position = 2;
-  }
+  reserved 2;
+  reserved "folders"; // was top-level folders' places (until CBF-265)
   repeated BoardPlacement boards = 1;
-  repeated FolderPosition folders = 2;
   bool reset_to_shared = 3;
 }
 
@@ -1802,6 +1831,8 @@ message TaskNotice {
   TaskNoticeKind kind = 1;
   string actor_id = 2;
   string message_id = 3; // COMMENT / MENTIONED in a comment
+  // STATUS / ASSIGNED / UNASSIGNED (CBF-322): the task's history entry of the change (it follows
+  // a merge, ADR-0081); empty when none is kept (a change undone) or from an older server.
   string activity_id = 4;
   string text = 5;    // RULE: the rule's rendered message (≤ 2000 characters)
   string rule_id = 6; // RULE: the rule that sent it
@@ -1868,6 +1899,7 @@ message InboxDismiss {
   repeated string message_ids = 1; // chat mentions: the message ids
   repeated string notice_ids = 2;  // task notices: TaskNoticeEntry.id
   repeated string task_ids = 3;    // «Недавние» rows: the task ids
+  repeated string wiki_notice_ids = 4; // wiki notices: WikiNoticeEntry.id (CBF-303)
 }
 
 // «Прочитать всё» of the task inbox (ADR-0176). Body of POST /api/me/inbox/read: the caller's
@@ -1878,6 +1910,9 @@ message InboxDismiss {
 message InboxRead {
   repeated string task_ids = 1;
   bool all = 2;
+  // With all: the wiki pages whose notices became read too (wiki_page_subscribers.seen_at,
+  // CBF-303); the same pages go to the caller's sessions in INBOX_READ.
+  repeated string wiki_page_ids = 3;
 }
 
 enum TaskNoticeKind {
@@ -2046,6 +2081,9 @@ message TaskGitLink {
   // The size of a pull request as the host's last pull_request delivery stated it (GitHub,
   // Gitea); unset when no delivery carried it (GitLab, older rows). No provider API calls.
   TaskGitLinkDiff diff = 14;
+  // The task is only mentioned (CBF-315): a key in a pull request's description without a
+  // closing word, or a commit on another task's branch. Fires no rule, brings no release.
+  bool mention = 15;
 }
 
 // TaskGitLink.diff: files changed and lines added / removed by a pull request.

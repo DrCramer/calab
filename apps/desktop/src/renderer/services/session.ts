@@ -20,6 +20,7 @@ import { useEventComments } from '../stores/eventComments';
 import { useFreeBusy } from '../stores/freebusy';
 import { useInbox } from '../stores/inbox';
 import { useMessages } from '../stores/messages';
+import { useThreads } from '../stores/threads';
 import { useTyping } from '../stores/typing';
 import { useRooms } from '../stores/rooms';
 import { useSession } from '../stores/session';
@@ -33,6 +34,7 @@ import { usePrefs } from '../stores/prefs';
 import { queryClient } from '../lib/queryClient';
 import { onApiTransportReset } from './apiReset';
 import { resetChatCaches } from './chat';
+import { closeThread, resetThreadCaches } from './threads';
 import { resetDmCaches } from './dms';
 import { startMessageRetention } from './retention';
 import { startAppBadge } from './badge';
@@ -257,6 +259,7 @@ async function endSession(reason: LogoutReason): Promise<void> {
   useWorkspaces.getState().reset();
   useRooms.getState().reset();
   useMessages.getState().reset();
+  useThreads.getState().reset();
   useTyping.getState().reset();
   useReadReceipts.getState().reset();
   useInbox.getState().reset();
@@ -272,6 +275,8 @@ async function endSession(reason: LogoutReason): Promise<void> {
   useUi.getState().closeCalendar();
   resetBoards();
   resetChatCaches();
+  closeThread();
+  resetThreadCaches();
   resetDmCaches();
   resetTimeZoneSync();
   // Nothing of the previous account may show in the next one (review L9).
@@ -291,6 +296,7 @@ async function endSession(reason: LogoutReason): Promise<void> {
       emailVerificationOptional: false,
       emailInvitePending: false,
       billingSelfServe: false,
+      threadsEnabled: false,
     });
   const notice = logoutToastKey(reason);
   if (notice) toast.info(t(notice));

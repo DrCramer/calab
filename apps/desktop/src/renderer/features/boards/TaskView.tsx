@@ -21,8 +21,9 @@ import { Checklists } from './Checklists';
 import { GitSection, PrSection } from './GitLinks';
 import { MemberAvatar } from './menus';
 import { hasBit, mayEditTask, CREATE_TASKS, MANAGE_BOARD } from './model';
-import { Activity, ArchivedBanner, CommentBox, DescriptionEditor, FilesJump, Prop, SubtaskOfLine, TaskFiles, Properties, Relations, Subtasks, TaskMoreMenu, TitleEditor, lacksFiles, useMoveTargets, useRefetchLostFiles, valueBtn } from './TaskPanel';
+import { Activity, ArchivedBanner, CommentBox, DescriptionEditor, FilesJump, Prop, SubtaskOfLine, TaskFiles, TaskMentionReturn, Properties, Relations, Subtasks, TaskMoreMenu, TitleEditor, lacksFiles, useComposerOnTop, useMoveTargets, useRefetchLostFiles, valueBtn } from './TaskPanel';
 import { TaskDates } from './TaskDates';
+import { TaskKeyJump } from './TaskKeyJump';
 import { TaskMilestones } from './TaskMilestones';
 import { boardOrder, keepOrder, positionOf, stepTask, taskNav } from './taskOrder';
 import { useDisabledFeatures, useMatchCtx, useViewKind } from './useBoardView';
@@ -213,9 +214,7 @@ const TaskBar = memo(function TaskBar({ task, boardId, workspaceId, order }: { t
         </>
       ) : null}
       <ChevronRight className="size-3.5 shrink-0 text-faint" aria-hidden />
-      <button type="button" onClick={() => copyTaskLink(task.key)} className={cx(crumb, 'font-medium tabular-nums text-fg')} title={t('boards.copyLink')} data-testid="panel-key">
-        {task.key}
-      </button>
+      <TaskKeyJump taskKey={task.key} workspaceId={workspaceId} className={cx(crumb, 'font-medium tabular-nums text-fg')} />
       {/* The long search path takes the room; the title is right below in the card anyway. */}
       {searchFrom ? null : (
         <span className="min-w-0 shrink-[3] truncate px-1 text-control text-muted" data-testid="panel-title">
@@ -261,11 +260,13 @@ const TaskBody = memo(function TaskBody({ task }: { task: Task }): ReactNode {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
+  const scrollerEl = useCallback(() => scroller.current, []);
   // Another task (↑/↓, a subtask, a tab): where that card was left, else its top.
   useEffect(() => {
     if (scroller.current) scroller.current.scrollTop = scrolls.get(task.id) ?? 0;
   }, [task.id]);
   const commentsOff = !on(BoardFeature.COMMENTS);
+  const composerOnTop = useComposerOnTop();
   const propsWidth = useBoardsUi((s) => s.propsWidth);
   const root = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLElement>(null);
@@ -274,6 +275,7 @@ const TaskBody = memo(function TaskBody({ task }: { task: Task }): ReactNode {
       {/* Main column: the content scrolls, the composer stays pinned under it (as in the side panel). */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div ref={scroller} onScroll={(e) => scrolls.set(task.id, e.currentTarget.scrollTop)} className="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="task-scroll">
+          <TaskMentionReturn taskId={task.id} roomId={room?.id ?? ''} scroller={scrollerEl} at="top" />
           <div className="px-6 pb-10 pt-8 min-[1200px]:px-12">
             <div className="mx-auto flex max-w-[760px] flex-col gap-5">
               <TitleEditor task={task} canEdit={canEdit} large />
@@ -281,13 +283,13 @@ const TaskBody = memo(function TaskBody({ task }: { task: Task }): ReactNode {
               <TaskDates id={task.id} />
               <DescriptionEditor task={task} canEdit={canEdit} attachments={on(BoardFeature.ATTACHMENTS)} />
               {on(BoardFeature.ATTACHMENTS) ? <TaskFiles task={task} canEdit={canEdit} /> : null}
-              {on(BoardFeature.GIT_LINKS) ? <GitSection taskId={task.id} /> : null}
+              {on(BoardFeature.GIT_LINKS) ? <GitSection taskId={task.id} canEdit={canEdit} /> : null}
               {on(BoardFeature.SUBTASKS) ? <Subtasks task={task} ids={subtasks ?? NONE} canCreate={hasBit(perms, CREATE_TASKS) && !scoped} canEdit={canEdit} /> : null}
               {on(BoardFeature.CHECKLISTS) ? <Checklists taskId={task.id} workspaceId={task.workspaceId} canEdit={canEdit} subtasks={on(BoardFeature.SUBTASKS) && !task.parentId} /> : null}
               {on(BoardFeature.MILESTONES) && !task.parentId ? <TaskMilestones taskId={task.id} canEdit={canEdit} /> : null}
               {on(BoardFeature.RELATIONS) ? <Relations task={task} ids={related ?? NONE} canEdit={canEdit} /> : null}
               {room ? (
-                <Activity task={task} room={room} toEnd={toEnd} commentsOff={commentsOff} aside={<ActivityAside task={task} />} />
+                <Activity task={task} room={room} toEnd={toEnd} commentsOff={commentsOff} composer={composerOnTop ? <CommentBox key={room.id} task={task} room={room} perms={perms} commentsOff={commentsOff} autoFocus={false} className="" /> : undefined} aside={<ActivityAside task={task} />} />
               ) : (
                 <div className="grid h-16 place-items-center">
                   <Spinner />
@@ -295,8 +297,9 @@ const TaskBody = memo(function TaskBody({ task }: { task: Task }): ReactNode {
               )}
             </div>
           </div>
+          <TaskMentionReturn taskId={task.id} roomId={room?.id ?? ''} scroller={scrollerEl} at="bottom" />
         </div>
-        {room ? (
+        {room && !composerOnTop ? (
           <div className="relative shrink-0 px-6 pb-3 min-[1200px]:px-12" data-testid="task-composer-dock">
             {/* A short fade so the text does not end on a hard edge above the composer (no backdrop-filter: docs/08). */}
             <span className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-t from-[var(--color-bg)] to-transparent" aria-hidden />
@@ -335,7 +338,7 @@ const TaskBody = memo(function TaskBody({ task }: { task: Task }): ReactNode {
           </IconButton>
         </div>
         {/* PR / MR first (docs/08): their own subscriber, nothing when the task has none. */}
-        {on(BoardFeature.GIT_LINKS) ? <PrSection taskId={task.id} /> : null}
+        {on(BoardFeature.GIT_LINKS) ? <PrSection taskId={task.id} canEdit={canEdit} /> : null}
         <div className="flex flex-col gap-0.5">
           <Properties task={task} canEdit={canEdit} perms={perms} scoped={scoped} disabled={disabled} bare />
           <BoardProp task={task} perms={perms} scoped={scoped} />
@@ -402,7 +405,7 @@ function ActivityAside({ task }: { task: Task }): ReactNode {
         {subscribed ? t('boards.unsubscribe') : t('boards.subscribe')}
       </button>
       {shown.length ? (
-        <span className="flex items-center -space-x-1.5" aria-label={t('boards.watchers')} data-testid="activity-watchers">
+        <span role="group" className="flex items-center -space-x-1.5" aria-label={t('boards.watchers')} data-testid="activity-watchers">
           {shown.map((u) => (
             <span key={u} className="rounded-full ring-2 ring-[var(--color-bg)]">
               <MemberAvatar workspaceId={task.workspaceId} userId={u} size={20} />

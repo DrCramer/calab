@@ -111,6 +111,9 @@ func roleRecipients(ctx context.Context, q *sqlc.Queries, msg sqlc.Message, acc 
 // @everyone / @here count only with MENTION_EVERYONE in the room (owner/admin by default,
 // others via overrides); without it they stay plain text. Role mentions become direct rows of
 // the role's holders (roleRecipients): the inbox, counters and push read them like @<user_id>.
+// A reply outside the feed (ADR-0192 §2) keeps only its direct @<user_id> mentions, marked with
+// the thread's root: @everyone, @here and role mentions are not expanded there (calling a crowd
+// is what «Также отправить в комнату» is for), and the room's counters skip them.
 func saveMentions(ctx context.Context, q *sqlc.Queries, msg sqlc.Message, acc perm.RoomAccess, replace bool) error {
 	if replace {
 		if err := clearMentions(ctx, q, msg.ID); err != nil {
@@ -121,9 +124,16 @@ func saveMentions(ctx context.Context, q *sqlc.Queries, msg sqlc.Message, acc pe
 		return nil // every DM message notifies its recipient like a mention (ADR-0020): no rows
 	}
 	users, everyone := ParseMentions(msg.Content)
-	byRole, err := roleRecipients(ctx, q, msg, acc)
-	if err != nil {
-		return err
+	var thread *uuid.UUID
+	if !InFeed(msg) {
+		thread, everyone = msg.ThreadRootID, false
+	}
+	var byRole []uuid.UUID
+	if thread == nil {
+		var err error
+		if byRole, err = roleRecipients(ctx, q, msg, acc); err != nil {
+			return err
+		}
 	}
 	for _, u := range byRole {
 		if !slices.Contains(users, u) {
@@ -133,6 +143,7 @@ func saveMentions(ctx context.Context, q *sqlc.Queries, msg sqlc.Message, acc pe
 	if len(users) > 0 {
 		if err := q.InsertMentions(ctx, sqlc.InsertMentionsParams{
 			MessageID: msg.ID, RoomID: msg.RoomID, UserIds: users, WorkspaceID: acc.WorkspaceID, AuthorID: msg.AuthorID,
+			ThreadRootID: thread,
 		}); err != nil {
 			return err
 		}
@@ -150,8 +161,9 @@ func clearMentions(ctx context.Context, q *sqlc.Queries, id uuid.UUID) error {
 	return q.DeleteEveryoneMention(ctx, id)
 }
 
-// listMentions: GET /api/me/mentions?before=&limit=&workspace_id= — messages mentioning the
-// caller in rooms the caller can view now, newest first.
+// listMentions: GET /api/me/mentions?before=&limit=&workspace_id=&threads= — messages mentioning
+// the caller in rooms the caller can view now, newest first; threads=1 (and THREADS_ENABLED) adds
+// the replies outside the feed (ADR-0192 §3, each carries thread_root_id).
 func (h *Handlers) listMentions(w http.ResponseWriter, r *http.Request) error {
 	p, err := ParsePage(r)
 	if err != nil {
@@ -199,7 +211,8 @@ func (h *Handlers) listMentions(w http.ResponseWriter, r *http.Request) error {
 		httpx.Write(w, http.StatusOK, out)
 		return nil
 	}
-	ms, err := h.db.Q.ListMentions(r.Context(), sqlc.ListMentionsParams{UserID: me, RoomIds: roomIDs, Before: p.Before, Lim: p.Limit + 1})
+	ms, err := h.db.Q.ListMentions(r.Context(), sqlc.ListMentionsParams{UserID: me, RoomIds: roomIDs, Before: p.Before, Lim: p.Limit + 1,
+		Threads: r.URL.Query().Get("threads") == "1" && h.threadsOn()})
 	if err != nil {
 		return err
 	}
@@ -218,9 +231,9 @@ func (h *Handlers) listMentions(w http.ResponseWriter, r *http.Request) error {
 const maxDismiss = 100
 
 // dismissInbox: POST /api/me/inbox/dismiss (CBF-155, ADR-0163) — the ✕ on «Упоминания» cards.
-// Chat mentions get a dismissal row (the list skips them for good); task notices leave the
-// caller's own history (hidden, «Недавние» still names the task); task_ids (the ✕ of a «Недавние»
-// row) deletes every notice of those tasks. All are the caller's own rows: an unknown or foreign id changes
+// Chat mentions get a dismissal row (the list skips them for good); task and wiki notices leave
+// the caller's own history (hidden, «Недавние» still names the task); task_ids (the ✕ of a
+// «Недавние» row) deletes every notice of those tasks. All are the caller's own rows: an unknown or foreign id changes
 // nothing and is not reported. INBOX_DISMISS then goes to the caller's sessions.
 func (h *Handlers) dismissInbox(w http.ResponseWriter, r *http.Request) error {
 	var req v1.InboxDismiss
@@ -239,7 +252,11 @@ func (h *Handlers) dismissInbox(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if len(msgs) == 0 && len(notices) == 0 && len(tasks) == 0 {
+	wiki, err := dismissIDs(req.GetWikiNoticeIds(), "wikiNoticeIds")
+	if err != nil {
+		return err
+	}
+	if len(msgs) == 0 && len(notices) == 0 && len(tasks) == 0 && len(wiki) == 0 {
 		return httpx.Validation("messageIds", "nothing to dismiss")
 	}
 	me := uid(r)
@@ -255,13 +272,20 @@ func (h *Handlers) dismissInbox(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if len(tasks) > 0 {
-			return guarded.DismissRecentTasks(r.Context(), sqlc.DismissRecentTasksParams{UserID: me, TaskIds: tasks})
+			if err := guarded.DismissRecentTasks(r.Context(), sqlc.DismissRecentTasksParams{UserID: me, TaskIds: tasks}); err != nil {
+				return err
+			}
+		}
+		if len(wiki) > 0 {
+			if err := guarded.DismissWikiNotices(r.Context(), sqlc.DismissWikiNoticesParams{UserID: me, Ids: wiki}); err != nil {
+				return err
+			}
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	ev := &v1.InboxDismiss{MessageIds: make([]string, len(msgs)), NoticeIds: make([]string, len(notices)), TaskIds: make([]string, len(tasks))}
+	ev := &v1.InboxDismiss{MessageIds: make([]string, len(msgs)), NoticeIds: make([]string, len(notices)), TaskIds: make([]string, len(tasks)), WikiNoticeIds: make([]string, len(wiki))}
 	for i, id := range msgs {
 		ev.MessageIds[i] = id.String()
 	}
@@ -270,6 +294,9 @@ func (h *Handlers) dismissInbox(w http.ResponseWriter, r *http.Request) error {
 	}
 	for i, id := range tasks {
 		ev.TaskIds[i] = id.String()
+	}
+	for i, id := range wiki {
+		ev.WikiNoticeIds[i] = id.String()
 	}
 	h.events.User(context.WithoutCancel(r.Context()), me, &v1.DispatchEvent{Event: &v1.DispatchEvent_InboxDismiss{InboxDismiss: ev}})
 	httpx.NoContent(w)

@@ -32,6 +32,7 @@ import { deCanvas } from './canvas';
 import { deCanvasBoard } from './canvasBoard';
 import { deCanvasPhone } from './canvasPhone';
 import { deCanvasComments } from './canvasComments';
+import { deWikiComments } from './wikiComments';
 import { deCanvasShare } from './canvasShare';
 import { deBoards } from './boards';
 import { deBoards2 } from './boards2';
@@ -62,6 +63,7 @@ import { deAi } from './ai';
 import { deSmartTask } from './smartTask';
 import { deTaskSearch } from './taskSearch';
 import { deWebApps } from './webapps';
+import { deThreads } from './threads';
 
 /** English UI strings (ADR-0022): same keys and placeholders as `ru`; glossary docs/i18n-glossary.md. */
 export const de: Dict = {
@@ -87,6 +89,7 @@ export const de: Dict = {
   ...deSmartTask,
   ...deTaskSearch,
   ...deWebApps,
+  ...deThreads,
   ...deDm,
   ...deNotes,
   ...deSearch,
@@ -120,6 +123,8 @@ export const de: Dict = {
   ...deCanvasBoard,
   ...deCanvasPhone,
   ...deCanvasComments,
+
+  ...deWikiComments,
   ...deCanvasShare,
   ...deBoards,
   ...deBoards2,
@@ -323,6 +328,13 @@ export const de: Dict = {
   'roomMenu.settings': 'Einstellungen',
   'room.settingsTitle': 'Raum: {name}',
   'room.tabPerms': 'Berechtigungen',
+  'room.access.whoPublic': 'Den Zugang können der Workspace-Inhaber, Administratoren und alle mit dem Recht „Raum verwalten“ ändern',
+  'room.access.whoPrivate': 'Den Zugang können nur Personen ändern, die in diesem Raum das Recht „Raum verwalten“ haben – meist der Ersteller',
+  'room.access.privateRead': 'Nur der Ersteller und die Personen auf der Liste sehen den Raum – nicht einmal Administratoren',
+  'room.access.noRules': 'Keine besonderen Regeln – es gelten die Rechte der Workspace-Rollen',
+  'room.access.restFooter': 'Alle anderen Rechte richten sich nach der Rolle im Workspace',
+  'room.accessOpen': 'Zugang zum Raum',
+  'roomMenu.access': 'Zugang',
   'room.mediaText': '„Arbeitsbereichsstandard“ verwendet die Arbeitsbereichseinstellung.',
   'room.markRead': 'Als gelesen markieren',
   'room.swipeRead': 'Lesen',
@@ -405,6 +417,7 @@ export const de: Dict = {
   'chat.replyingTo': 'Antwort auf',
   'chat.replyMissing': 'Originalnachricht wurde nicht geladen',
   'chat.copy': 'Text kopieren',
+  'chat.quote': 'Zitieren',
   'chat.copied': 'Kopiert',
   'chat.edit': 'Bearbeiten',
   'chat.deleteTitle': 'Nachricht löschen',

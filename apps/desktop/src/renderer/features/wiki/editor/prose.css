@@ -181,8 +181,56 @@
   background: var(--color-fill);
 }
 
-/* Compact (task description, docs/08 «Доски»): body text 14/20 like the read view, tighter blocks,
-   pictures left-aligned and capped like the description's own (420 px); no keyboard-bar room. */
+/* Audio (CBF-301): the player pill — the voice bubble's visual language on the page's own
+   surface. Left-aligned (it is a line of the document, not a figure), capped narrower than the
+   text column, the whole width tappable on the phone. */
+.wiki-audio {
+  display: flex;
+  justify-content: flex-start;
+  border-radius: var(--radius-card);
+}
+.wiki-audio-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 300px;
+  max-width: 100%;
+  padding: 8px 12px 8px 8px;
+  border-radius: var(--radius-card);
+  background: var(--color-fill);
+}
+.wiki-audio-play {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--color-accent-strong);
+  color: var(--color-on-accent);
+  transition: opacity var(--motion-fast, 120ms) ease;
+}
+.wiki-audio-play:hover {
+  opacity: 0.9;
+}
+.wiki-audio-title {
+  font-size: var(--text-body);
+  font-weight: 500;
+  line-height: 20px;
+}
+.wiki-editor[data-phone] .wiki-audio-pill {
+  width: 100%;
+}
+/* Phone touch targets are 44 px (docs/08): the pill's play and the recording card's buttons. */
+.wiki-editor[data-phone] .wiki-audio-play {
+  width: 44px;
+  height: 44px;
+}
+
+/* Compact (task description, docs/08 «Доски»): the wiki's visual language in the card's size —
+   body text 14/20, a clear heading ladder (22/18/16 over 14) with room to breathe between blocks
+   (CBF-300: a bot-written description reads as a document, not a wall of text); pictures
+   left-aligned and capped like the description's own (420 px); no keyboard-bar room. */
 .wiki-editor[data-compact] .wiki-prose {
   font-size: var(--text-body);
   line-height: var(--text-body--line-height);
@@ -192,18 +240,43 @@
   min-height: var(--text-body--line-height);
 }
 .wiki-editor[data-compact] .wiki-prose > * + * {
-  margin-top: var(--space-1);
+  margin-top: 6px;
 }
 .wiki-editor[data-compact] .wiki-prose h1,
 .wiki-editor[data-compact] .wiki-prose h2,
 .wiki-editor[data-compact] .wiki-prose h3 {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.wiki-editor[data-compact] .wiki-prose h1 {
+  font-size: 22px;
+  line-height: 28px;
+  margin-top: var(--space-5);
+}
+.wiki-editor[data-compact] .wiki-prose h2 {
+  font-size: 18px;
+  line-height: 24px;
+  margin-top: var(--space-4);
+}
+.wiki-editor[data-compact] .wiki-prose h3 {
+  font-size: var(--text-headline);
+  line-height: var(--text-headline--line-height);
   margin-top: var(--space-3);
 }
 .wiki-editor[data-compact] .wiki-prose > :first-child {
   margin-top: 0;
 }
+.wiki-editor[data-compact] .wiki-prose > h1 + *,
+.wiki-editor[data-compact] .wiki-prose > h2 + *,
+.wiki-editor[data-compact] .wiki-prose > h3 + * {
+  margin-top: 4px;
+}
 .wiki-editor[data-compact] .wiki-prose ul[data-type='taskList'] > li > label {
   height: var(--text-body--line-height);
+}
+.wiki-editor[data-compact] .wiki-prose th,
+.wiki-editor[data-compact] .wiki-prose td {
+  padding: 4px 8px;
 }
 .wiki-editor[data-compact] .wiki-image {
   justify-content: flex-start;

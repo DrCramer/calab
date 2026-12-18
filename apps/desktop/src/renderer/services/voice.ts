@@ -101,6 +101,7 @@ import { SilentVoiceWatch, type SilentStep, type VoiceFlow } from '../lib/silent
 import { SELF_SYNC_LAG_MS, SelfStateSync, type SelfFlags } from '../lib/selfStateSync';
 import { CONNECT_STUCK_MS, ConnectWatchdog, DISCONNECT_WAIT_MS, RECONNECT_STUCK_MS, STOP_STREAM_WAIT_MS, TEARDOWN_WAIT_MS, reconnectVerdict, rejectAfter, settleWithin, type ConnectStage, type StuckKind } from '../lib/voiceWatchdog';
 import { annot } from './annot';
+import { presentFrameOverlay } from './streamFrame';
 import { VoiceCompanion, WATCH_TOPIC, isSoleConnection, type CompanionDetach } from './voiceCompanion';
 import { ANNOT_TOPIC } from '../lib/annot/codec';
 import { CameraController, cameraGrantMissing } from './camera';
@@ -484,8 +485,14 @@ class VoiceEngine {
         this.applyAudioSubscriptions();
         if (!s.deafened) this.scheduleAudioCheck('undeafened');
       }
-      // A moderator mute / lost SPEAK lands here without applyTransmit: the auto-mute stops too.
-      if (s.muted !== p.muted || s.deafened !== p.deafened || s.serverMuted !== p.serverMuted || s.canSpeak !== p.canSpeak) this.syncAutoMute();
+      // One invariant for the mic (CBF-327): whoever writes the mute intent — a click, a moderator
+      // mute, lost SPEAK, a restored or server-stored choice — the published track follows it,
+      // not only the paths that remember to call applyTransmit (it stops the auto-mute too).
+      // Native audio gets its controls from those paths (one IPC per change).
+      if (s.muted !== p.muted || s.deafened !== p.deafened || s.serverMuted !== p.serverMuted || s.canSpeak !== p.canSpeak) {
+        if (this.micTrack && !this.nativeAudio) this.applyTransmit();
+        else this.syncAutoMute();
+      }
     });
   }
 
@@ -1959,16 +1966,19 @@ class VoiceEngine {
   /**
    * Nothing sent, nothing received in the parked room (docs/02 «Воспроизведение»: Chromium mixes
    * every subscribed receiver, an element's mute is not enough): every local track unpublished,
-   * every remote subscription dropped. Bounded like the rest of the teardown.
+   * every remote subscription dropped. Bounded like the rest of the teardown. False: the
+   * unpublish did not settle, the room may still be sending my tracks.
    */
-  private async silenceParked(room: Room): Promise<void> {
+  private async silenceParked(room: Room): Promise<boolean> {
     const lp = room.localParticipant;
     const mine = [...lp.trackPublications.values()].flatMap((pub) => (pub.track ? [pub.track] : []));
     const unpublished = Promise.all(mine.map((tr) => lp.unpublishTrack(tr, false))).then(() => undefined);
-    if (!(await settleWithin(unpublished, DISCONNECT_WAIT_MS))) log.warn('voice: unpublishing in the parked room did not settle, going on');
+    const settled = await settleWithin(unpublished, DISCONNECT_WAIT_MS);
+    if (!settled) log.warn('voice: unpublishing in the parked room did not settle, going on');
     for (const p of room.remoteParticipants.values()) {
       for (const pub of p.trackPublications.values()) if ((pub.subscriptionStatus as string) !== 'unsubscribed') pub.setSubscribed(false);
     }
+    return settled;
   }
 
   /**
@@ -2276,12 +2286,20 @@ class VoiceEngine {
     // mic there (review M1). The pipeline is stopped below when nobody needs it.
     // Bounded (docs/09 #131): a half-open signalling socket may never let disconnect() settle;
     // the room's events are already ignored (this.room !== room, see wire()).
-    if (room && park) await this.silenceParked(room);
-    else if (room && !(await settleWithin(room.disconnect(false), DISCONNECT_WAIT_MS))) log.warn(`voice: room.disconnect() did not settle in ${DISCONNECT_WAIT_MS} ms, dropped`);
+    let letGo = true;
+    if (room && park) letGo = await this.silenceParked(room);
+    else if (room && !(await settleWithin(room.disconnect(false), DISCONNECT_WAIT_MS))) {
+      letGo = false;
+      log.warn(`voice: room.disconnect() did not settle in ${DISCONNECT_WAIT_MS} ms, dropped`);
+    }
     this.camera.onLeave();
-    if (!this.micTesting) {
+    // A room that did not let go may keep its PeerConnection and sender: the pipeline's track
+    // would go on feeding it — during the mic test and in the next call, which reuses the
+    // pipeline (CBF-327). Fail-closed: end that track; the running mic test gets a fresh capture.
+    if (!this.micTesting || !letGo) {
       micTrack?.stop();
       this.stopMicPipeline();
+      if (this.micTesting) void this.ensureMic();
     }
     for (const el of this.audioOut.clear()) el.remove();
     if (this.rebindTimer !== null) window.clearTimeout(this.rebindTimer);
@@ -3563,6 +3581,13 @@ class VoiceEngine {
     if (!room || !this.mic) return;
     const track = new LocalAudioTrack(this.mic.track, undefined, true);
     this.micTrack = track;
+    // LiveKit adopts the MediaStreamTrack asynchronously (its constructor queues
+    // setMediaStreamTrack under trackChangeLock), and that sets `enabled = !isMuted` — after any
+    // write of ours made right here. The closed VAD gate / released PTT key went on air for the
+    // whole publish (CBF-327). Wait for the adoption first: stopProcessor() takes the same lock
+    // and is a no-op without a processor; applyTransmit below settles any change meanwhile.
+    await track.stopProcessor();
+    if (this.micTrack !== track) return; // left / replaced meanwhile
     if (this.explicitlyMuted()) {
       this.selfMuting = true;
       await track.mute();
@@ -3637,7 +3662,10 @@ class VoiceEngine {
     // Closing is the latency-critical edge (PTT key-up): silence the sender first, synchronously —
     // before the store / ring / duck updates and regardless of an in-flight LiveKit mute op
     // (a finishing unmute() re-enables the track, then `finally` re-applies this decision).
-    if (t && !d.audioEnabled) t.mediaStreamTrack.enabled = false;
+    // An explicit mute silences the sender here too, fail-closed (CBF-327): with the gate open
+    // the audio otherwise flowed while the LiveKit mute was in flight, hung, or waiting for its
+    // retry, with the UI already showing «muted».
+    if (t && (!d.audioEnabled || d.livekitMuted)) t.mediaStreamTrack.enabled = false;
     this.applyDenoise(d);
     this.applyDuck(); // PTT pressed / deafen: the duck follows at once, not at the next level tick
     setVoice({ transmitting: d.transmitting && t !== null });
@@ -3685,7 +3713,8 @@ class VoiceEngine {
     this.clearMuteRetry();
     this.muteFails = 0;
     this.setTrackLag(false);
-    if (!t.isMuted) t.mediaStreamTrack.enabled = d.audioEnabled;
+    // Muted: kept off even if something re-enabled it (LiveKit's mute() returns early on a muted track).
+    t.mediaStreamTrack.enabled = !t.isMuted && d.audioEnabled;
   }
 
   private clearMuteRetry(): void {
@@ -4205,6 +4234,7 @@ class VoiceEngine {
             // Ended outside the app (the OS «Stop sharing», the window closed).
             this.screen = null;
             annot.presenting(null);
+            presentFrameOverlay(null);
             setVoice({ myStream: null });
             this.refreshStreams();
             playSound('streamEnd', { own: true });
@@ -4227,10 +4257,13 @@ class VoiceEngine {
         if (line) log.info(line);
       });
       this.viewers.set(share.video.sid ?? '', new Set());
-      // Whole screen: the annotation overlay may cover it (ADR-0028); a window: preview only. An
-      // empty display id (Windows, issue #102) still goes: main resolves a single display itself.
+      // Whole screen: the annotation overlay may cover it (ADR-0028) and the frame marks what is
+      // on air (CBF-275); a window: preview only. An empty display id (Windows, issue #102) still
+      // goes: main resolves a single display itself.
       const src = opts.source;
-      annot.presenting(share.video.sid ?? null, src.id.startsWith('screen:') ? { sourceId: src.id, displayId: src.displayId ?? '' } : null);
+      const screenTarget = src.kind === 'screen' ? { sourceId: src.id, displayId: src.displayId ?? '' } : null;
+      annot.presenting(share.video.sid ?? null, screenTarget);
+      presentFrameOverlay(screenTarget);
       const audio = share.audioProblem
         ? reportMediaError(share.audioProblem.raw, 'streamAudio', share.audioProblem.code === 'no-loopback' ? 'no-loopback' : undefined)
         : null;
@@ -4290,6 +4323,7 @@ class VoiceEngine {
     this.screen = null;
     if (s) this.viewers.delete(s.video.sid ?? '');
     if (s) annot.presenting(null);
+    if (s) presentFrameOverlay(null);
     setVoice({ myStream: null });
     if (s) this.refreshStreams();
     if (s && sound) playSound('streamEnd', { own: true });

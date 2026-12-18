@@ -60,6 +60,7 @@ import {
   TaskOp,
   TaskPriority,
   TaskRelationKind,
+  type TaskRelation,
   TaskRelationSchema,
   TaskSchema,
   WorkspaceRole,
@@ -85,6 +86,7 @@ import {
 } from '@calaba/protocol';
 import type { JsonObject } from '@bufbuild/protobuf';
 import { IDS, ts, type MemberRec, type MockState } from './fixtures';
+import { mentionKeys } from '../src/renderer/lib/boards/taskKeys';
 
 export const VIEW_BOARD = BigInt(Permission.VIEW_BOARD);
 export const CREATE_TASKS = BigInt(Permission.CREATE_TASKS);
@@ -388,6 +390,11 @@ function keyFromName(name: string, taken: Set<string>): string {
 }
 
 /** The domain of boards; one instance per mock server (reset with the state). */
+/** The user ids `@<uuid>` of a description (the markdown-lite mention form). */
+function mentionIds(md: string): string[] {
+  return [...md.matchAll(/@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi)].map((m) => (m[1] ?? '').toLowerCase());
+}
+
 export class BoardsMock {
   readonly boards = new Map<string, BoardRec>();
   readonly tasks = new Map<string, TaskRec>();
@@ -593,18 +600,18 @@ export class BoardsMock {
     return (u) => this.perms(rec.board, u) !== 0n;
   }
 
-  private emitTask(t: TaskRec, kind: 'taskCreate' | 'taskUpdate', notice?: { kind: TaskNoticeKind; actor: string; to: Set<string>; messageId?: string }): void {
+  private emitTask(t: TaskRec, kind: 'taskCreate' | 'taskUpdate', notice?: { kind: TaskNoticeKind; actor: string; to: Set<string>; messageId?: string; activityId?: string }): void {
     const b = this.boards.get(t.task.boardId);
     if (!b) return;
     const sees = this.viewers(b);
     const ids = new Map<string, string>();
     if (kind === 'taskUpdate' && notice) {
-      for (const u of notice.to) if (sees(u)) ids.set(u, this.logNotice(u, t, { kind: notice.kind, actorId: notice.actor, messageId: notice.messageId ?? '' }));
+      for (const u of notice.to) if (sees(u)) ids.set(u, this.logNotice(u, t, { kind: notice.kind, actorId: notice.actor, messageId: notice.messageId ?? '', activityId: notice.activityId ?? '' }));
     }
     this.host.fanout((u) => {
       if (!sees(u)) return null;
       if (kind === 'taskCreate') return { event: { case: 'taskCreate', value: { task: this.taskOut(t, u, true) } } };
-      const n = notice && notice.to.has(u) ? { kind: notice.kind, actorId: notice.actor, messageId: notice.messageId ?? '', id: ids.get(u) ?? '' } : undefined;
+      const n = notice && notice.to.has(u) ? { kind: notice.kind, actorId: notice.actor, messageId: notice.messageId ?? '', activityId: notice.activityId ?? '', id: ids.get(u) ?? '' } : undefined;
       return { event: { case: 'taskUpdate', value: { task: this.taskOut(t, u, true), ...(n ? { notice: n } : {}) } } };
     });
   }
@@ -1029,7 +1036,7 @@ export class BoardsMock {
 
   /** ADR-0180: my «Избранное» of a workspace as the server merges it (folders first on a tie). */
   private favLayoutOf(wsId: string, userId: string): FavEntry[] {
-    const folders = this.foldersOf(wsId, userId).filter((f) => !f.topLevel);
+    const folders = this.foldersOf(wsId, userId);
     const known = new Set(folders.map((f) => f.id));
     const favs = [...this.boards.values()]
       .filter((r) => r.board.workspaceId === wsId && !r.board.archivedAt && r.favorites?.has(userId))
@@ -1086,8 +1093,6 @@ export class BoardsMock {
         it.boards.forEach((b, j) => seen(b) && boards.push({ boardId: b, folderId: it.folder, position: j }));
       }
     });
-    // The folders among the groups ride along (the server sends every folder of mine).
-    for (const f of this.foldersOf(wsId, userId)) if (f.topLevel) folders.push(clone(BoardFavoriteFolderSchema, f));
     this.toMe(userId, { case: 'boardFavoriteUpdate', value: { workspaceId: wsId, layout: { folders, boards } } });
   }
 
@@ -1112,7 +1117,7 @@ export class BoardsMock {
       if (it.boardId && !it.folderId && !it.boardIds.length) return { board: add(it.boardId, `${field}.boardId`) };
       if (it.folderId && !it.boardId) {
         const f = this.favFolders.get(it.folderId);
-        if (folders.has(it.folderId) || !f || f.userId !== userId || f.folder.workspaceId !== wsId || f.folder.topLevel) throw invalid(`${field}.folderId`, 'folder not found');
+        if (folders.has(it.folderId) || !f || f.userId !== userId || f.folder.workspaceId !== wsId) throw invalid(`${field}.folderId`, 'folder not found');
         folders.add(it.folderId);
         return { folder: it.folderId, boards: it.boardIds.map((id, j) => add(id, `${field}.boardIds[${j}]`)) };
       }
@@ -1130,24 +1135,14 @@ export class BoardsMock {
     this.writeFavLayout(wsId, userId, next, [...boards]);
   }
 
-  /** ADR-0180: POST /api/workspaces/{id}/boards/favorite-folders — a new folder last (`boardId` starred into it). */
-  createFavFolder(wsId: string, userId: string, name: string, boardId: string, topLevel = false): BoardFavoriteFolder {
+  /** ADR-0180, CBF-265: POST /api/workspaces/{id}/boards/favorite-folders — a new folder last
+   *  (`boardId` starred into it). There is no other kind of folder to create. */
+  createFavFolder(wsId: string, userId: string, name: string, boardId: string): BoardFavoriteFolder {
     if (!this.host.member(wsId, userId)) throw notFound('workspace not found');
     const n = name.trim();
     if (!n || chars(n) > 100) throw invalid('name', 'name must be 1..100 characters');
     if (boardId) this.favBoard(wsId, userId, boardId, 'boardId');
     if (this.foldersOf(wsId, userId).length >= 50) throw conflict('too many folders', '', 'BOARD_FAVORITE_FOLDER_LIMIT');
-    if (topLevel) {
-      // ADR-0180: a group of my column, last among my top-level folders; the board is placed into it.
-      const position = this.foldersOf(wsId, userId).filter((f) => f.topLevel).length;
-      const folder = create(BoardFavoriteFolderSchema, { id: this.id('folder'), workspaceId: wsId, name: n, position, topLevel: true });
-      this.favFolders.set(folder.id, { folder, userId });
-      const r = boardId ? this.boards.get(boardId) : undefined;
-      if (r) (r.placed ??= new Map()).set(userId, { categoryId: '', folderId: folder.id, position: 0 });
-      this.writeFavLayout(wsId, userId, this.favLayoutOf(wsId, userId));
-      this.sendPlacements(wsId, userId);
-      return clone(BoardFavoriteFolderSchema, folder);
-    }
     const cur = this.favLayoutOf(wsId, userId);
     const folder = create(BoardFavoriteFolderSchema, { id: this.id('folder'), workspaceId: wsId, name: n, position: cur.length });
     this.favFolders.set(folder.id, { folder, userId });
@@ -1175,17 +1170,9 @@ export class BoardsMock {
     return clone(BoardFavoriteFolderSchema, f.folder);
   }
 
-  /** ADR-0180: DELETE …/favorite-folders/{fid} — its boards go to the end of the root. */
+  /** ADR-0180: DELETE …/favorite-folders/{fid} — its boards go to the end of the root, still starred. */
   deleteFavFolder(wsId: string, userId: string, id: string): void {
-    const mine = this.myFolder(wsId, userId, id);
-    if (mine.folder.topLevel) {
-      // Its boards go back to the shared layout (ON DELETE CASCADE of board_placements).
-      this.favFolders.delete(id);
-      for (const r of this.boards.values()) if (r.placed?.get(userId)?.folderId === id) r.placed.delete(userId);
-      this.writeFavLayout(wsId, userId, this.favLayoutOf(wsId, userId));
-      this.sendPlacements(wsId, userId);
-      return;
-    }
+    this.myFolder(wsId, userId, id);
     const cur = this.favLayoutOf(wsId, userId);
     const gone = cur.find((it): it is { folder: string; boards: string[] } => 'folder' in it && it.folder === id);
     this.favFolders.delete(id);
@@ -1200,11 +1187,13 @@ export class BoardsMock {
     this.toMe(userId, { case: 'boardPlacementUpdate', value: { workspaceId: wsId, placements } });
   }
 
-  /** ADR-0180: PUT /api/workspaces/{id}/boards/placements — one drop in my column (or «Сбросить к общему виду»). */
+  /** ADR-0180, CBF-265: PUT /api/workspaces/{id}/boards/placements — one drop in my column (a
+   *  shared category or the boards without a category; folders are not groups) or «Сбросить к
+   *  общему виду». */
   setPlacements(
     wsId: string,
     userId: string,
-    req: { boards: ReadonlyArray<{ boardId: string; categoryId: string; folderId: string; position: number }>; folders: ReadonlyArray<{ folderId: string; position: number }>; resetToShared: boolean },
+    req: { boards: ReadonlyArray<{ boardId: string; categoryId: string; position: number }>; resetToShared: boolean },
   ): void {
     if (!this.host.member(wsId, userId)) throw notFound('workspace not found');
     const seen = new Set<string>();
@@ -1212,28 +1201,14 @@ export class BoardsMock {
       const f = `boards[${i}]`;
       if (seen.has(p.boardId)) throw invalid(`${f}.boardId`, 'duplicate board id');
       seen.add(this.favBoard(wsId, userId, p.boardId, `${f}.boardId`));
-      if (p.categoryId && p.folderId) throw invalid(f, 'a category or a folder, not both');
       if (p.categoryId && this.categories.get(p.categoryId)?.workspaceId !== wsId) throw invalid(`${f}.categoryId`, 'unknown category');
-      if (p.folderId) {
-        const x = this.favFolders.get(p.folderId);
-        if (!x || x.userId !== userId || x.folder.workspaceId !== wsId || !x.folder.topLevel) throw invalid(`${f}.folderId`, 'folder not found');
-      }
-    });
-    req.folders.forEach((p, i) => {
-      const x = this.favFolders.get(p.folderId);
-      if (!x || x.userId !== userId || x.folder.workspaceId !== wsId || !x.folder.topLevel) throw invalid(`folders[${i}].folderId`, 'folder not found');
     });
     if (req.resetToShared) for (const r of this.boards.values()) if (r.board.workspaceId === wsId) r.placed?.delete(userId);
     for (const p of req.boards) {
       const r = this.boards.get(p.boardId);
-      if (r) (r.placed ??= new Map()).set(userId, { categoryId: p.categoryId, folderId: p.folderId, position: p.position });
-    }
-    for (const p of req.folders) {
-      const x = this.favFolders.get(p.folderId);
-      if (x) x.folder.position = p.position;
+      if (r) (r.placed ??= new Map()).set(userId, { categoryId: p.categoryId, folderId: '', position: p.position });
     }
     this.sendPlacements(wsId, userId);
-    if (req.folders.length) this.writeFavLayout(wsId, userId, this.favLayoutOf(wsId, userId));
   }
 
   private toMe(userId: string, event: EventInit['event']): void {
@@ -1889,7 +1864,7 @@ export class BoardsMock {
    * GET /tasks/{id}: the task, subtasks, related, parent, room; lockedRelated — the related tasks
    * the caller does not see, key / title / status only, when their board shares titles (CBF-248).
    */
-  getTask(id: string, userId: string): { task: Task; subtasks: Task[]; related: Task[]; lockedRelated: LockedTask[]; parent?: Task; room?: ReturnType<typeof create<typeof RoomSchema>>; board: Board } {
+  getTask(id: string, userId: string): { task: Task; subtasks: Task[]; related: Task[]; lockedRelated: LockedTask[]; mentions: TaskRelation[]; parent?: Task; room?: ReturnType<typeof create<typeof RoomSchema>>; board: Board } {
     const { t, b } = this.taskFor(id, userId);
     const subtasks = [...this.tasks.values()].filter((x) => x.task.parentId === id && !x.task.archivedAt).sort((x, y) => x.task.position - y.task.position);
     const relatedIds = new Set(t.task.relations.map((r) => (r.taskId === id ? r.relatedId : r.taskId)));
@@ -1902,6 +1877,8 @@ export class BoardsMock {
       const st = ob.statuses.find((s) => s.id === x.task.statusId);
       return [create(LockedTaskSchema, { id: x.task.id, key: x.task.key, title: x.task.title, statusName: st?.name ?? '', statusType: st?.type ?? BoardStatusType.UNSPECIFIED, statusColor: st?.color ?? 0, statusIcon: st?.icon ?? '' })];
     });
+    const m = this.mentionsOf(t, sees);
+    for (const x of m.tasks) if (!related.includes(x) && x.task.id !== t.task.parentId) related.push(x);
     const parent = t.task.parentId ? this.tasks.get(t.task.parentId) : undefined;
     const room = this.host.state.rooms.get(t.task.roomId);
     const out = this.taskOut(t, userId, true);
@@ -1913,10 +1890,60 @@ export class BoardsMock {
       subtasks: subtasks.map((x) => this.taskOut(x, userId, false)),
       related: related.map((x) => this.taskOut(x, userId, false)),
       lockedRelated,
+      mentions: m.mentions,
       ...(parent ? { parent: this.taskOut(parent, userId, false) } : {}),
       ...(room ? { room: clone(RoomSchema, room) } : {}),
       board: this.boardOut(b, userId),
     };
+  }
+
+  /** A task of `ws` by key («DEV-12», any case). */
+  private taskOfKey(ws: string, key: string): TaskRec | undefined {
+    const k = key.toUpperCase();
+    return [...this.tasks.values()].find((x) => x.task.workspaceId === ws && x.task.key === k);
+  }
+
+  /**
+   * CBF-311, ADR-0194: the «Упоминания» of task t as the server derives them — keys in any task's
+   * description or comments of the workspace, both directions, a pair once, none where a manual
+   * relation is; only pairs whose other task `sees`. (The server also requires the text's
+   * author to have seen the target when saving; the mock has no such history.)
+   */
+  private mentionsOf(t: TaskRec, sees: (x: TaskRec) => boolean): { mentions: TaskRelation[]; tasks: TaskRec[] } {
+    const ws = t.task.workspaceId;
+    const texts = (x: TaskRec): string[] => [x.task.description, ...(this.host.state.messages.get(x.task.roomId) ?? []).map((msg) => msg.content)];
+    const pairs: Array<[TaskRec, TaskRec]> = [];
+    for (const x of this.tasks.values()) {
+      if (x.task.workspaceId !== ws) continue;
+      const targets = new Set<TaskRec>();
+      for (const text of texts(x)) {
+        for (const k of mentionKeys(text, [])) {
+          const y = this.taskOfKey(ws, k);
+          if (y && y !== x) targets.add(y);
+        }
+      }
+      for (const y of targets) if (x === t || y === t) pairs.push([x, y]);
+    }
+    const manual = new Set(t.task.relations.map((r) => (r.taskId === t.task.id ? r.relatedId : r.taskId)));
+    const mentions: TaskRelation[] = [];
+    const tasks: TaskRec[] = [];
+    for (const [x, y] of pairs) {
+      const other = x === t ? y : x;
+      if (manual.has(other.task.id) || !sees(other)) continue;
+      mentions.push(create(TaskRelationSchema, { taskId: x.task.id, relatedId: y.task.id, kind: TaskRelationKind.MENTIONS }));
+      if (!tasks.includes(other)) tasks.push(other);
+    }
+    return { mentions, tasks };
+  }
+
+  /** GET /tasks/{id}/keys (CBF-311): the keys of the task's workspace the caller sees. */
+  resolveKeys(id: string, userId: string, keys: readonly string[]): Array<{ key: string; id: string; boardId: string; title: string }> {
+    const { t } = this.taskFor(id, userId);
+    return keys.flatMap((k) => {
+      const x = this.taskOfKey(t.task.workspaceId, k);
+      if (!x || this.perms(this.boards.get(x.task.boardId)?.board ?? create(BoardSchema), userId) === 0n) return [];
+      return [{ key: x.task.key, id: x.task.id, boardId: x.task.boardId, title: x.task.title }];
+    });
   }
 
   byKey(key: string, userId: string): string {
@@ -1968,10 +1995,15 @@ export class BoardsMock {
       if (title !== task.title) this.resetVotes(t, userId);
       task.title = title;
     }
+    // New @mentions of the description: subscribed and notified, MENTIONED without a comment (CBF-322).
+    let mentioned = new Set<string>();
     if (req.description !== undefined && req.description !== task.description) {
       log.push(['description', {}, {}]);
       this.resetVotes(t, userId);
+      const was = new Set(mentionIds(task.description));
+      mentioned = new Set(mentionIds(req.description).filter((u) => !was.has(u) && u !== userId));
       task.description = req.description.slice(0, 20000);
+      for (const u of mentioned) if (!t.subscribers.has(u)) t.subscribers.set(u, false);
     }
     if (req.setAttachments) {
       const files = (f: readonly FileMeta[]): JsonObject => ({ file_ids: f.map((x) => x.id), files: f.map((x) => ({ file_id: x.id, name: x.name, size: Number(x.size), mime: x.mime })) });
@@ -2059,8 +2091,17 @@ export class BoardsMock {
       }
     }
     task.updatedAt = this.host.tick();
-    for (const [kind, bf, af] of log) this.journal(t, userId, kind, bf, af);
-    this.emitTask(t, 'taskUpdate', notice ? { ...notice, actor: userId } : undefined);
+    // A status notice names its history entry (CBF-322: «Упоминания» opens «История» on it).
+    let statusEntry = '';
+    for (const [kind, bf, af] of log) {
+      const a = this.journal(t, userId, kind, bf, af);
+      if (kind === 'status') statusEntry = a.id;
+    }
+    this.emitTask(t, 'taskUpdate', notice ? { ...notice, actor: userId, ...(notice.kind === TaskNoticeKind.STATUS ? { activityId: statusEntry } : {}) } : undefined);
+    if (mentioned.size) {
+      for (const u of mentioned) t.unread.add(u);
+      this.emitTask(t, 'taskUpdate', { kind: TaskNoticeKind.MENTIONED, actor: userId, to: mentioned });
+    }
     return t;
   }
 
@@ -2131,6 +2172,21 @@ export class BoardsMock {
     if (on && !t.subscribers.has(target)) t.subscribers.set(target, false);
     t.task.updatedAt = this.host.tick();
     this.journal(t, userId, 'watchers', before, { user_ids: [...t.task.watcherIds] });
+    this.emitTask(t, 'taskUpdate');
+    return t;
+  }
+
+  /** DELETE /tasks/{id}/git-links/{link} (CBF-315): whoever edits the task removes a wrong link; a repeat is a no-op. */
+  unlinkGit(id: string, userId: string, linkId: string): TaskRec {
+    const { t, p } = this.taskFor(id, userId);
+    if (!this.canEdit(t.task, userId, p)) throw forbidden('cannot edit this task');
+    const l = t.task.gitLinks.find((x) => x.id === linkId);
+    if (!l) return t;
+    t.task.gitLinks = t.task.gitLinks.filter((x) => x.id !== linkId);
+    t.task.gitLinksCount = t.task.gitLinks.length;
+    t.task.updatedAt = this.host.tick();
+    const link = { kind: ['', 'branch', 'pr', 'commit'][l.kind] ?? '', repo: l.repo, ref: l.ref, title: l.title, url: l.url };
+    this.journal(t, userId, 'git', link, { ...link, event: 'UNLINKED' });
     this.emitTask(t, 'taskUpdate');
     return t;
   }

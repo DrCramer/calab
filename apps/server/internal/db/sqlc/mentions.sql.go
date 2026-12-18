@@ -108,6 +108,24 @@ func (q *Queries) GetWorkspaceTaskLevel(ctx context.Context, arg GetWorkspaceTas
 	return column_1, err
 }
 
+const getWorkspaceWikiLevel = `-- name: GetWorkspaceWikiLevel :one
+SELECT coalesce((SELECT s.wiki_level FROM workspace_notification_settings s
+    WHERE s.user_id = $1 AND s.workspace_id = $2), 'all')::text
+`
+
+type GetWorkspaceWikiLevelParams struct {
+	UserID      uuid.UUID
+	WorkspaceID uuid.UUID
+}
+
+// The stored «Вики» level of the user in the workspace ('all' without a row, CBF-303).
+func (q *Queries) GetWorkspaceWikiLevel(ctx context.Context, arg GetWorkspaceWikiLevelParams) (string, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceWikiLevel, arg.UserID, arg.WorkspaceID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertEveryoneMention = `-- name: InsertEveryoneMention :exec
 INSERT INTO message_everyone_mentions (message_id, room_id) VALUES ($1, $2)
 ON CONFLICT DO NOTHING
@@ -124,29 +142,32 @@ func (q *Queries) InsertEveryoneMention(ctx context.Context, arg InsertEveryoneM
 }
 
 const insertMentions = `-- name: InsertMentions :exec
-INSERT INTO message_mentions (user_id, message_id, room_id)
-SELECT u, $1::uuid, $2::uuid
-FROM unnest($3::uuid[]) AS u
-JOIN workspace_members wm ON wm.user_id = u AND wm.workspace_id = $4::uuid
-WHERE u <> $5::uuid
-  AND NOT EXISTS (SELECT 1 FROM bot_blocks bb WHERE bb.user_id = u AND bb.bot_user_id = $5::uuid)
+INSERT INTO message_mentions (user_id, message_id, room_id, thread_root_id)
+SELECT u, $1::uuid, $2::uuid, $3::uuid
+FROM unnest($4::uuid[]) AS u
+JOIN workspace_members wm ON wm.user_id = u AND wm.workspace_id = $5::uuid
+WHERE u <> $6::uuid
+  AND NOT EXISTS (SELECT 1 FROM bot_blocks bb WHERE bb.user_id = u AND bb.bot_user_id = $6::uuid)
 ON CONFLICT DO NOTHING
 `
 
 type InsertMentionsParams struct {
-	MessageID   uuid.UUID
-	RoomID      uuid.UUID
-	UserIds     []uuid.UUID
-	WorkspaceID uuid.UUID
-	AuthorID    uuid.UUID
+	MessageID    uuid.UUID
+	RoomID       uuid.UUID
+	ThreadRootID *uuid.UUID
+	UserIds      []uuid.UUID
+	WorkspaceID  uuid.UUID
+	AuthorID     uuid.UUID
 }
 
 // Direct mentions: only members of the room's workspace, never the author, never a person
-// who blocked the author (a bot, ADR-0031).
+// who blocked the author (a bot, ADR-0031). thread_root_id: set for a reply outside the feed
+// (ADR-0192) — such a mention lights «Треды», not the room.
 func (q *Queries) InsertMentions(ctx context.Context, arg InsertMentionsParams) error {
 	_, err := q.db.Exec(ctx, insertMentions,
 		arg.MessageID,
 		arg.RoomID,
+		arg.ThreadRootID,
 		arg.UserIds,
 		arg.WorkspaceID,
 		arg.AuthorID,
@@ -158,18 +179,19 @@ const listMentions = `-- name: ListMentions :many
 WITH ids AS (
     (SELECT mm.message_id AS id FROM message_mentions mm
      WHERE mm.user_id = $2::uuid AND mm.room_id = ANY($3::uuid[])
-       AND ($4::uuid IS NULL OR mm.message_id < $4::uuid)
+       AND (mm.thread_root_id IS NULL OR $4::boolean)
+       AND ($5::uuid IS NULL OR mm.message_id < $5::uuid)
        AND NOT EXISTS (SELECT 1 FROM mention_dismissals d WHERE d.user_id = $2::uuid AND d.message_id = mm.message_id)
      ORDER BY mm.message_id DESC LIMIT $1)
     UNION
     (SELECT e.message_id FROM message_everyone_mentions e
      JOIN messages em ON em.id = e.message_id AND em.author_id <> $2::uuid
      WHERE e.room_id = ANY($3::uuid[])
-       AND ($4::uuid IS NULL OR e.message_id < $4::uuid)
+       AND ($5::uuid IS NULL OR e.message_id < $5::uuid)
        AND NOT EXISTS (SELECT 1 FROM mention_dismissals d WHERE d.user_id = $2::uuid AND d.message_id = e.message_id)
      ORDER BY e.message_id DESC LIMIT $1)
 )
-SELECT m.id, m.room_id, m.author_id, m.content, m.reply_to_id, m.nonce, m.created_at, m.edited_at, m.deleted_at, m.pinned_at, m.pinned_by, m.embeds_hidden, m.kind, m.payload, m.sticker_id, m.forwarded_from, m.forward_author_id, m.forward_sent_at, m.inline_keyboard, m.keyboard_revision, m.via_bot_id, m.via FROM messages m
+SELECT m.id, m.room_id, m.author_id, m.content, m.reply_to_id, m.nonce, m.created_at, m.edited_at, m.deleted_at, m.pinned_at, m.pinned_by, m.embeds_hidden, m.kind, m.payload, m.sticker_id, m.forwarded_from, m.forward_author_id, m.forward_sent_at, m.inline_keyboard, m.keyboard_revision, m.via_bot_id, m.via, m.thread_root_id, m.thread_broadcast FROM messages m
 JOIN ids ON ids.id = m.id
 WHERE m.deleted_at IS NULL
 ORDER BY m.id DESC
@@ -180,17 +202,21 @@ type ListMentionsParams struct {
 	Lim     int32
 	UserID  uuid.UUID
 	RoomIds []uuid.UUID
+	Threads bool
 	Before  *uuid.UUID
 }
 
 // Newest first. Each branch is an index range scan limited to one page; own messages and
 // deleted ones are excluded (mention rows are removed on delete, the filter is a safety net).
-// Dismissed ones (CBF-155) are skipped inside each branch, so a page stays full.
+// Dismissed ones (CBF-155) are skipped inside each branch, so a page stays full. The feed only
+// unless threads (ADR-0192, threads=1): mentions inside a reply outside the feed (thread_root_id
+// set) join only then — the room's rights, like the reply; such a reply has no @everyone rows.
 func (q *Queries) ListMentions(ctx context.Context, arg ListMentionsParams) ([]Message, error) {
 	rows, err := q.db.Query(ctx, listMentions,
 		arg.Lim,
 		arg.UserID,
 		arg.RoomIds,
+		arg.Threads,
 		arg.Before,
 	)
 	if err != nil {
@@ -223,6 +249,8 @@ func (q *Queries) ListMentions(ctx context.Context, arg ListMentionsParams) ([]M
 			&i.KeyboardRevision,
 			&i.ViaBotID,
 			&i.Via,
+			&i.ThreadRootID,
+			&i.ThreadBroadcast,
 		); err != nil {
 			return nil, err
 		}
@@ -322,7 +350,7 @@ func (q *Queries) ListRoomNotificationSettings(ctx context.Context, arg ListRoom
 }
 
 const listWorkspaceNotificationSettings = `-- name: ListWorkspaceNotificationSettings :many
-SELECT s.user_id, s.workspace_id, s.level, s.muted_until, s.task_level FROM workspace_notification_settings s
+SELECT s.user_id, s.workspace_id, s.level, s.muted_until, s.task_level, s.wiki_level FROM workspace_notification_settings s
 JOIN workspace_members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id
 WHERE s.user_id = $1
 `
@@ -343,6 +371,7 @@ func (q *Queries) ListWorkspaceNotificationSettings(ctx context.Context, userID 
 			&i.Level,
 			&i.MutedUntil,
 			&i.TaskLevel,
+			&i.WikiLevel,
 		); err != nil {
 			return nil, err
 		}
@@ -386,10 +415,10 @@ func (q *Queries) UpsertRoomNotificationSettings(ctx context.Context, arg Upsert
 }
 
 const upsertWorkspaceNotificationSettings = `-- name: UpsertWorkspaceNotificationSettings :one
-INSERT INTO workspace_notification_settings (user_id, workspace_id, level, muted_until, task_level)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (user_id, workspace_id) DO UPDATE SET level = EXCLUDED.level, muted_until = EXCLUDED.muted_until, task_level = EXCLUDED.task_level
-RETURNING user_id, workspace_id, level, muted_until, task_level
+INSERT INTO workspace_notification_settings (user_id, workspace_id, level, muted_until, task_level, wiki_level)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (user_id, workspace_id) DO UPDATE SET level = EXCLUDED.level, muted_until = EXCLUDED.muted_until, task_level = EXCLUDED.task_level, wiki_level = EXCLUDED.wiki_level
+RETURNING user_id, workspace_id, level, muted_until, task_level, wiki_level
 `
 
 type UpsertWorkspaceNotificationSettingsParams struct {
@@ -398,6 +427,7 @@ type UpsertWorkspaceNotificationSettingsParams struct {
 	Level       string
 	MutedUntil  *time.Time
 	TaskLevel   string
+	WikiLevel   string
 }
 
 func (q *Queries) UpsertWorkspaceNotificationSettings(ctx context.Context, arg UpsertWorkspaceNotificationSettingsParams) (WorkspaceNotificationSetting, error) {
@@ -407,6 +437,7 @@ func (q *Queries) UpsertWorkspaceNotificationSettings(ctx context.Context, arg U
 		arg.Level,
 		arg.MutedUntil,
 		arg.TaskLevel,
+		arg.WikiLevel,
 	)
 	var i WorkspaceNotificationSetting
 	err := row.Scan(
@@ -415,6 +446,7 @@ func (q *Queries) UpsertWorkspaceNotificationSettings(ctx context.Context, arg U
 		&i.Level,
 		&i.MutedUntil,
 		&i.TaskLevel,
+		&i.WikiLevel,
 	)
 	return i, err
 }

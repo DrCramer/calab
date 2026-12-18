@@ -151,6 +151,8 @@ type App struct {
 	// CRR: the policy of automatic recording (ADR-0181); Conversations: mode A's pipeline.
 	CRR           *crr.Policy
 	Conversations *conversations.Service
+	// Threads: THREADS_ENABLED (ADR-0192) at run time; tests switch it.
+	Threads *messages.Flag
 	// Search: unified search (ADR-0062).
 	Search *search.Service
 	// Bots: bots and the Bot API (ADR-0031), with the webhook worker.
@@ -211,6 +213,7 @@ func (a *App) Run(ctx context.Context) {
 	go a.Disk.RunTrashSweep(ctx, disk.SweepInterval)
 	go a.Office.RunSweep(ctx, office.SweepInterval)
 	go a.Wiki.RunTrashSweep(ctx, wiki.SweepInterval)
+	go a.Wiki.RunNotifySweep(ctx, wiki.NotifySweepInterval) // CBF-303: the wiki change-notice window
 	go a.Canvas.RunTrashSweep(ctx, canvas.SweepInterval)
 	go a.Files.RunStorageMetrics(ctx, time.Minute)
 	go a.Guests.RunCleanup(ctx, time.Hour)
@@ -445,6 +448,9 @@ func New(d Deps) *App {
 	filesSvc.SetConverter(files.NewConverter(context.Background(), d.Config.FFmpegPath, d.Config.FFprobePath))
 	botSvc.SetAvatars(filesSvc)
 	recSvc.SetFiles(filesSvc)
+	threads := new(messages.Flag) // THREADS_ENABLED (ADR-0192), shared by the messages and the gateway
+	threads.Store(d.Config.ThreadsEnabled)
+	pushSvc.Threads = threads // addressed pushes of replies, the badge's unread threads (ADR-0192 §5)
 	hub := gateway.New(gateway.Config{
 		HeartbeatInterval:  d.Config.HeartbeatInterval,
 		MaxSessionsPerUser: d.Config.MaxDevicesPerUser,
@@ -454,6 +460,7 @@ func New(d Deps) *App {
 		CRR:                crrPolicy,
 		PlanContact:        d.Config.PlanContact(),
 		BillingSelfServe:   d.Config.Billing.Enabled && d.Config.Billing.SelfServe,
+		Threads:            threads,
 		MaxFileMB:          uint32(d.Config.MaxFileSizeMB), //nolint:gosec // config validates 1..MaxFileSizeCapMB
 		// One grace for every undecided identity check: calls (rtc) and gateway leases (ADR-0166).
 		IdentityTransientGrace: d.Config.IdentityTransientGrace,
@@ -534,9 +541,11 @@ func New(d Deps) *App {
 	msgHandlers := messages.NewHandlers(d.DB, pub, msgLimiter)
 	msgHandlers.BotLimiter = redisx.NewRateLimiter(d.Redis, "rl:bot:msg:", botMsgsPerMin, float64(botMsgsPerMin))
 	msgHandlers.Receipts = messages.NewReceipts(d.DB, pub, d.Redis)
+	msgHandlers.Threads = threads
 	boardSvc := boards.New(d.DB, pub, planSvc, filesSvc)
 	boardSvc.PublicURL = d.Config.PublicAppURL
-	boardSvc.Relay = botSvc // task notices relayed to the bots users chose (ADR-0090)
+	boardSvc.LinkOrigins = d.Config.AllowedOrigins() // task links in task texts (ADR-0194)
+	boardSvc.Relay = botSvc                          // task notices relayed to the bots users chose (ADR-0090)
 	boardSvc.FormReadLimit = redisx.NewRateLimiter(d.Redis, "rl:form-read:", 30, 30)
 	boardSvc.FormIPLimit = redisx.NewRateLimiter(d.Redis, "rl:form-ip:", 5, 5)
 	boardSvc.FormUserLimit = redisx.NewRateLimiter(d.Redis, "rl:form-user:", 10, 10)
@@ -553,6 +562,7 @@ func New(d Deps) *App {
 	msgHandlers.Routes(mux, private)
 	boardSvc.Routes(mux, private)
 	searchSvc := search.New(d.DB)
+	searchSvc.Threads = threads                                            // threads=1 (ADR-0192 §6)
 	searchSvc.Limit = redisx.NewRateLimiter(d.Redis, "rl:search:", 30, 60) // unified search (ADR-0062): 30 at once, one per second
 	// POST /api/conversations/search (ADR-0186 step 1): CRR_RAG, CRR_WORKSPACES.
 	searchSvc.RAG = convSvc.RAGOn
@@ -606,6 +616,7 @@ func New(d Deps) *App {
 	wikiSvc.PublicURL = d.Config.PublicAppURL
 	wikiSvc.LinkReadLimit = redisx.NewRateLimiter(d.Redis, "rl:wiki-link:", 60, 60)     // public page + state: 60 per minute per IP
 	wikiSvc.LinkFileLimit = redisx.NewRateLimiter(d.Redis, "rl:wiki-link-f:", 120, 120) // public pictures: 120 per minute per IP
+	wikiSvc.CommentLimit = redisx.NewRateLimiter(d.Redis, "rl:wiki-comment:", 20, 20)   // CBF-302: 20 at once, 20 per minute
 	allowed := d.Config.AllowedOrigins()
 	wikiSvc.EnableSync(d.Redis, authSvc, func(origin string, cookie bool) bool { return gateway.OriginAllowed(origin, cookie, allowed) }, wiki.SyncConfig{})
 	wikiSvc.Routes(mux, private)
@@ -782,6 +793,7 @@ func New(d Deps) *App {
 	// MCP for bots (CBF-48): its tools call the routes above through the full chain (h) with
 	// the bot's own token, so a tool has exactly the bot's rights.
 	mcpHandler := mcp.New(buildinfo.Version)
+	mcpHandler.Threads = threads // ADR-0192 §7: the tools' thread arguments
 	// CBF-185/187: signed download and upload URLs of the tools (ADR-0158 addendum «files»): the
 	// token in the path is the credential; the handlers replay the app's REST call as the caller.
 	mcpHandler.URLKey, mcpHandler.Redis, mcpHandler.Origins = mcp.DeriveURLKey([]byte(d.Config.JWTSecret)), d.Redis, d.Config.AllowedOrigins()
@@ -789,7 +801,7 @@ func New(d Deps) *App {
 	mux.Handle(mcp.UploadRoute, http.HandlerFunc(mcpHandler.ServeUpload))
 	// ADR-0158: a person connects an MCP client through OAuth; a 401 of the endpoint points the
 	// client to the metadata.
-	mcpOAuth := mcpauth.New(mcpauth.Config{DB: d.DB, Auth: authSvc, Origins: d.Config.AllowedOrigins(), RedirectURIs: d.Config.MCPOAuthRedirectURIs,
+	mcpOAuth := mcpauth.New(mcpauth.Config{DB: d.DB, Auth: authSvc, Origins: d.Config.AllowedOrigins(),
 		RegisterLimit:  redisx.NewRateLimiter(d.Redis, "rl:mcp-register:", 10, 10.0/60), // 10 at once, then 10 per hour per address
 		AuthorizeLimit: redisx.NewRateLimiter(d.Redis, "rl:mcp-authorize:", 30, 30),     // 30 at once, then 30 per minute
 		TokenLimit:     redisx.NewRateLimiter(d.Redis, "rl:mcp-token:", 60, 60)})        // token + revoke: 60 per minute
@@ -811,7 +823,7 @@ func New(d Deps) *App {
 		events.Middleware, // one post-commit publish budget per request
 	)
 	mcpHandler.API = h
-	return &App{SSO: rp, Directory: ds, OAuth: op, Handler: h, Auth: authSvc, Gateway: hub, Files: filesSvc, Guests: guestSvc, RTC: rtcSvc, Plans: planSvc, Mail: mailSvc,
+	return &App{Threads: threads, SSO: rp, Directory: ds, OAuth: op, Handler: h, Auth: authSvc, Gateway: hub, Files: filesSvc, Guests: guestSvc, RTC: rtcSvc, Plans: planSvc, Mail: mailSvc,
 		Recording: recSvc, CRR: crrPolicy, Conversations: convSvc, Search: searchSvc, Bots: botSvc, Birthdays: bdSvc, Achievements: achSvc, Calls: callSvc, Push: pushSvc, Calendar: calSvc, CalDAV: cdSvc, Boards: boardSvc, BoardWebhooks: boardHooks, Disk: diskSvc, Office: officeSvc, Wiki: wikiSvc, Canvas: canvasSvc, Rooms: roomHandlers, SIP: sipSvc, IVR: ivrHub, SIPReg: sipregHub, billing: billingRT, metrika: metrikaSvc, redis: d.Redis, identityDB: d.DB, Routes: mux.patterns,
 		dueTZ: boards.DueZone(d.Config.TasksDueTZ), Mailbox: mailboxSvc}
 }

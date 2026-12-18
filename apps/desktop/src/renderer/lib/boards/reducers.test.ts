@@ -124,6 +124,15 @@ describe('my sidebar marks (CBF-242, ADR-0180)', () => {
     expect([d.boards['a']?.favorite, d.boards['a']?.name, d.boards['b']?.hidden]).toEqual([true, 'renamed', true]);
   });
 
+  it('a BOARD_CREATE / BOARD_UPDATE of a board new here never brings marks (CBF-318); READY / REST do', () => {
+    const marked = { favorite: true, favoritePosition: 4, favoriteFolderId: 'f9', hidden: true, placement: create(BoardPlacementSchema, { boardId: 'n', categoryId: 'k' }) };
+    const d = { ...EMPTY_DATA, ...upsertBoard(EMPTY_DATA, board('n', { name: 'new', ...marked }), true) };
+    const n = d.boards['n'];
+    expect([n?.favorite, n?.favoritePosition, n?.favoriteFolderId, n?.hidden, n?.placement, n?.name]).toEqual([false, 0, '', false, undefined, 'new']);
+    const rest = upsertBoard(EMPTY_DATA, board('n', marked)).boards?.['n'];
+    expect([rest?.favorite, rest?.favoriteFolderId, rest?.placement?.categoryId]).toEqual([true, 'f9', 'k']);
+  });
+
   it('a layout stars the placed boards with their folder and place, unstars the rest of that workspace only, replaces its folders', () => {
     let d: BoardsData = { ...data(), favFolders: { old: create(BoardFavoriteFolderSchema, { id: 'old', workspaceId: 'w1' }), other: create(BoardFavoriteFolderSchema, { id: 'other', workspaceId: 'w2' }) } };
     const f1 = create(BoardFavoriteFolderSchema, { id: 'f1', workspaceId: 'w1', name: 'F', position: 0 });
@@ -132,9 +141,15 @@ describe('my sidebar marks (CBF-242, ADR-0180)', () => {
     expect([d.boards['a']?.favorite, d.boards['b']?.favorite, d.boards['b']?.favoriteFolderId, d.boards['c']?.favorite]).toEqual([false, true, 'f1', true]);
     expect(Object.keys(d.favFolders).sort()).toEqual(['f1', 'other']);
     expect(setFavoriteLayout(d, 'w1', [f1], placed)).toEqual({});
-    // A plain star goes to the root.
+    // A plain star of an unstarred board goes to the root.
+    d = { ...d, ...setFavorite(d, 'b', false) };
     d = { ...d, ...setFavorite(d, 'b', true, 3) };
     expect([d.boards['b']?.favoriteFolderId, d.boards['b']?.favoritePosition]).toEqual(['', 3]);
+    // A star-on of an already starred board changes nothing (CBF-265): a single-star event that
+    // races a layout must not move the board out of its folder to the root.
+    d = { ...d, ...setFavoriteLayout(d, 'w1', [f1], new Map([['b', { folderId: 'f1', position: 0 }]])) };
+    expect(setFavorite(d, 'b', true, 2)).toEqual({});
+    expect(d.boards['b']?.favoriteFolderId).toBe('f1');
   });
 });
 
@@ -168,13 +183,13 @@ describe('my placements (ADR-0180)', () => {
   it('sets, replaces and clears the placements of one workspace; another workspace and an upsert keep theirs', () => {
     let d: BoardsData = { ...EMPTY_DATA, boards: { a: b('a'), c: b('c'), z: b('z', 'w2') } };
     d = { ...d, ...setPlacements(d, 'w2', [create(BoardPlacementSchema, { boardId: 'z', categoryId: 'k', position: 1 })]) };
-    d = { ...d, ...setPlacements(d, 'w1', [create(BoardPlacementSchema, { boardId: 'a', folderId: 'f', position: 0 })]) };
-    expect(d.boards['a']?.placement?.folderId).toBe('f');
+    d = { ...d, ...setPlacements(d, 'w1', [create(BoardPlacementSchema, { boardId: 'a', categoryId: 'k', position: 0 })]) };
+    expect(d.boards['a']?.placement?.categoryId).toBe('k');
     expect(d.boards['c']?.placement).toBeUndefined();
     // A board event without the person's fields keeps the placement.
     d = { ...d, ...upsertBoard(d, b('a')) };
-    expect(d.boards['a']?.placement?.folderId).toBe('f');
-    const same = setPlacements(d, 'w1', [create(BoardPlacementSchema, { boardId: 'a', folderId: 'f', position: 0 })]);
+    expect(d.boards['a']?.placement?.categoryId).toBe('k');
+    const same = setPlacements(d, 'w1', [create(BoardPlacementSchema, { boardId: 'a', categoryId: 'k', position: 0 })]);
     expect(same).toEqual({});
     d = { ...d, ...setPlacements(d, 'w1', []) };
     expect(d.boards['a']?.placement).toBeUndefined();

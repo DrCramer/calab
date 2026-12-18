@@ -204,7 +204,7 @@ func loadParts(ctx context.Context, q *sqlc.Queries, ids []uuid.UUID, viewer uui
 			return p, err
 		}
 		for _, x := range pls {
-			p.placed[x.BoardID] = placement(x.BoardID, x.CategoryID, x.FolderID, x.Position)
+			p.placed[x.BoardID] = placement(x.BoardID, x.CategoryID, x.Position)
 		}
 		hid, err := q.ListBoardHidden(ctx, sqlc.ListBoardHiddenParams{UserID: viewer, BoardIds: ids})
 		if err != nil {
@@ -275,6 +275,15 @@ func ScopedForm(b *v1.Board, bits perm.Bits) *v1.Board {
 	if perm.CreateOnly(bits) {
 		b.Permissions = uint64(perm.CreateTasks)
 	}
+	return b
+}
+
+// WithoutPersonal clears the recipient-own sidebar fields of a board (CBF-242, ADR-0180): the
+// star, its place and folder, the placement, the hidden mark. A board on the workspace channel
+// is the same for everyone; the gateway passes every BOARD_CREATE / BOARD_UPDATE through this, so
+// a board rendered for one viewer can never carry their marks to another. b is modified.
+func WithoutPersonal(b *v1.Board) *v1.Board {
+	b.Favorite, b.FavoritePosition, b.FavoriteFolderId, b.Placement, b.Hidden = false, 0, "", nil, false
 	return b
 }
 

@@ -133,6 +133,7 @@ var botRouteGroups = []botRouteGroup{
 		"GET /api/public/wiki/{code}",
 		"GET /api/public/wiki/{code}/state",
 		"GET /api/public/wiki/{code}/files/{fileId}",
+		"GET /api/public/wiki/{code}/comments", // CBF-302: the page's threads, read-only, no token read at all
 		"GET /api/wiki/pages/{id}/sync",
 		"GET /api/canvas/items/{id}/sync",
 		"GET /api/public/canvas/{code}",
@@ -245,7 +246,11 @@ var botRouteGroups = []botRouteGroup{
 	{access: botAllow, why: "messages, DMs (members of shared workspaces, unless blocked), files and search by VIEW_ROOM / SEND_MESSAGES / MANAGE_MESSAGES (ADR-0033, ADR-0062)", routes: []string{
 		"GET /api/rooms/{id}/messages",
 		"GET /api/rooms/{id}/messages/{messageId}",
-		"GET /api/rooms/{id}/messages/{messageId}/readers", // the author only (ADR-0140)
+		"GET /api/rooms/{id}/messages/{messageId}/readers",  // the author only (ADR-0140)
+		"GET /api/rooms/{id}/threads/{rootId}",              // ADR-0192 §7
+		"PUT /api/rooms/{id}/threads/{rootId}/read",         // the bot's own read marker (ADR-0192 §2)
+		"PUT /api/rooms/{id}/threads/{rootId}/subscription", // the bot's own subscription
+		"GET /api/me/threads",                               // the threads the bot follows, in rooms it sees
 		"POST /api/rooms/{id}/messages",
 		"POST /api/rooms/{id}/messages/{mid}/forward",
 		"PATCH /api/messages/{id}",
@@ -368,6 +373,7 @@ var botRouteGroups = []botRouteGroup{
 		"PUT /api/tasks/{id}/approvers",
 		"PUT /api/tasks/{id}/relations",
 		"DELETE /api/tasks/{id}/relations",
+		"DELETE /api/tasks/{id}/git-links/{link}",
 		"PUT /api/tasks/{id}/subscription",
 		"PUT /api/tasks/{id}/watchers",
 		"DELETE /api/tasks/{id}/watchers",
@@ -375,6 +381,7 @@ var botRouteGroups = []botRouteGroup{
 		"GET /api/tasks/{id}/activity",
 		"GET /api/tasks/{id}/status-spans",
 		"GET /api/tasks/{id}/mention-access",
+		"GET /api/tasks/{id}/keys",
 		"GET /api/t/{key}",
 		"GET /api/workspaces/{id}/board-categories",
 		"POST /api/workspaces/{id}/board-categories",
@@ -436,6 +443,7 @@ var botRouteGroups = []botRouteGroup{
 	{access: botAllow, why: "Wiki (ADR-0096 §2 addendum): the wiki bits of the roles and the page overrides", routes: []string{
 		"GET /api/workspaces/{id}/wiki/pages",
 		"POST /api/workspaces/{id}/wiki/pages",
+		"GET /api/workspaces/{id}/wiki/templates",
 		"POST /api/workspaces/{id}/wiki/trash/empty",
 		"GET /api/workspaces/{id}/wiki/activity",
 		"GET /api/workspaces/{id}/wiki/settings",
@@ -446,7 +454,9 @@ var botRouteGroups = []botRouteGroup{
 		"DELETE /api/wiki/pages/{id}",
 		"POST /api/wiki/pages/{id}/trash",
 		"POST /api/wiki/pages/{id}/restore",
+		"POST /api/wiki/pages/{id}/template",
 		"GET /api/wiki/pages/{id}/content",
+		"PUT /api/wiki/pages/{id}/content", // CBF-276: a content write as Markdown
 		"GET /api/wiki/pages/{id}/path",
 		"GET /api/wiki/pages/{id}/activity",
 		"GET /api/wiki/pages/{id}/permissions",
@@ -456,6 +466,20 @@ var botRouteGroups = []botRouteGroup{
 		"GET /api/wiki/pages/{id}/versions",
 		"GET /api/wiki/pages/{id}/versions/{vid}",
 		"POST /api/wiki/pages/{id}/files",
+		"GET /api/wiki/pages/{id}/subscribers",
+		"PUT /api/wiki/pages/{id}/subscribers/{uid}",
+		"DELETE /api/wiki/pages/{id}/subscribers/{uid}",
+		"PUT /api/wiki/pages/{id}/read",
+		"GET /api/me/wiki-notices",
+	}},
+
+	{access: botDeny, why: "wiki page comments (CBF-302), like the canvas comments (ADR-0127 wave 4): people only — a comment is conversational, the bot SDK has nothing for it yet and a bot is never @mentioned in a comment; the page itself and its content stay botAllow above", routes: []string{
+		"GET /api/wiki/pages/{id}/comments",
+		"POST /api/wiki/pages/{id}/comments",
+		"PATCH /api/wiki/pages/{id}/comments/{cid}",
+		"DELETE /api/wiki/pages/{id}/comments/{cid}",
+		"POST /api/wiki/pages/{id}/comments/{cid}/resolve",
+		"POST /api/wiki/pages/{id}/comments/{cid}/unresolve",
 	}},
 
 	// ---------------------------------------------------------------- allow: opened by ADR-0109
@@ -587,10 +611,11 @@ var botRouteGroups = []botRouteGroup{
 		"POST /api/workspaces/{id}/members/{userId}/achievements",
 		"DELETE /api/workspaces/{id}/members/{userId}/achievements/{grantId}",
 	}},
-	{access: botAllow, onBehalf: onBehalfClosed, why: "ADR-0109: rooms and meetings — a temporary room made permanent (MANAGE_ROOM of the workspace), recordings (who started it, MANAGE_MESSAGES of the room or MANAGE_RECORDINGS; recheck and resend also need MANAGE_RECORDINGS of a bot), meeting comments (whoever sees the meeting; edit — the author; delete — the author or who may change the meeting)", routes: []string{
+	{access: botAllow, onBehalf: onBehalfClosed, why: "ADR-0109: rooms and meetings — a temporary room made permanent (MANAGE_ROOM of the workspace), recordings (who started it, MANAGE_MESSAGES of the room or MANAGE_RECORDINGS; recheck, resend and retranscribe also need MANAGE_RECORDINGS of a bot), meeting comments (whoever sees the meeting; edit — the author; delete — the author or who may change the meeting)", routes: []string{
 		"POST /api/rooms/{id}/make-permanent",
 		"POST /api/rooms/{id}/recordings/{rid}/recheck",
 		"POST /api/rooms/{id}/recordings/{rid}/reupload",
+		"POST /api/rooms/{id}/recordings/{rid}/retranscribe",
 		"DELETE /api/rooms/{id}/recordings/{rid}",
 		"GET /api/events/{id}/comments",
 		"POST /api/events/{id}/comments",
@@ -832,6 +857,7 @@ var botRouteGroups = []botRouteGroup{
 		"GET /api/workspaces/{id}/members/birthdays",
 		"PATCH /api/workspaces/{id}/members/{userId}/birthday",
 		"GET /api/me/events/today",
+		"GET /api/me/events/by-uid",
 		"POST /api/me/calendar-widget",
 		"GET /api/me/caldav",
 		"POST /api/me/caldav",
@@ -965,6 +991,7 @@ var botAudited = map[string]bool{
 	"POST /api/workspaces/{id}/members/{userId}/achievements":             true,
 	"DELETE /api/workspaces/{id}/members/{userId}/achievements/{grantId}": true,
 	"POST /api/rooms/{id}/make-permanent":                                 true,
+	"POST /api/rooms/{id}/recordings/{rid}/retranscribe":                  true, // billed in GPTunneL like a new recording (CBF-280)
 	"DELETE /api/rooms/{id}/recordings/{rid}":                             true,
 }
 

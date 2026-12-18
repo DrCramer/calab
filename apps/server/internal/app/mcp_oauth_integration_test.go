@@ -225,8 +225,8 @@ func TestMCPOAuthPersonConnects(t *testing.T) {
 		t.Fatalf("server metadata %v", asm)
 	}
 
-	// Registration: loopback and the allowed https hosts only.
-	for _, bad := range []string{"https://evil.example/cb", "http://evil.example/cb", "calab://cb", "http://127.0.0.1:1/cb#frag"} {
+	// Registration: loopback http or any https host (ADR-0196); nothing else.
+	for _, bad := range []string{"http://evil.example/cb", "http://localhost.evil.example/cb", "calab://cb", "javascript:alert(1)", "https://user@client.example/cb", "http://127.0.0.1:1/cb#frag", "https:///cb"} {
 		b, _ := json.Marshal(map[string]any{"client_name": "x", "redirect_uris": []string{bad}})
 		if r := oaDo(t, "POST", "/api/mcp/oauth/register", bytes.NewReader(b), nil); r.status != 400 {
 			t.Fatalf("redirect %q registered: %d", bad, r.status)
@@ -261,7 +261,7 @@ func TestMCPOAuthPersonConnects(t *testing.T) {
 	access, refresh := mcpExchange(t, f, code)
 
 	// The tools as bob, marked «via MCP», no bot.
-	if st, out, _ := mcpCall(t, access, "tools/list", map[string]any{}); st != 200 || len(out["result"].(map[string]any)["tools"].([]any)) != 24 { // 24 tools (ADR-0175: project; ADR-0181: conversations; ADR-0186: conversations_search)
+	if st, out, _ := mcpCall(t, access, "tools/list", map[string]any{}); st != 200 || len(out["result"].(map[string]any)["tools"].([]any)) != 26 { // 26 tools (ADR-0175: project; ADR-0181: conversations; ADR-0186: conversations_search; CBF-276: the Wiki)
 		t.Fatalf("tools/list: %d %v", st, out)
 	}
 	text := mcpToolText(t, access, "create_task", map[string]any{"board": "MOA", "title": "через OAuth"})
@@ -392,15 +392,13 @@ func TestMCPOAuthPersonConnects(t *testing.T) {
 	if r := oaDo(t, "GET", "/api/mcp/oauth/authorize?"+url.Values{"response_type": {"code"}, "client_id": {cid}, "redirect_uri": {mcpTestRedirect}, "code_challenge": {ch}, "code_challenge_method": {"S256"}, "scope": {"admin"}}.Encode(), nil, nil); !strings.Contains(r.header.Get("Location"), "error=invalid_scope") {
 		t.Fatalf("scope admin: %s", r.header.Get("Location"))
 	}
-	// https: only the exact allowed callbacks.
-	for _, u := range []string{"https://claude.ai/other", "https://claude.ai:8443/api/mcp/auth_callback"} {
-		b, _ := json.Marshal(map[string]any{"client_name": "x", "redirect_uris": []string{u}})
-		if r := oaDo(t, "POST", "/api/mcp/oauth/register", bytes.NewReader(b), nil); r.status != 400 {
-			t.Fatalf("https %q registered: %d", u, r.status)
+	// Any https host registers (ADR-0196); authorize still takes only the exact URI: another path on
+	// the same host is shown as an error, never redirected to.
+	chatgpt := mcpRegister(t, "https://chatgpt.com/connector/oauth/abc123")
+	for _, other := range []string{"https://chatgpt.com/connector/oauth/other", "https://chatgpt.com/connector/oauth/abc123?x=1"} {
+		if r := oaDo(t, "GET", "/api/mcp/oauth/authorize?"+url.Values{"response_type": {"code"}, "client_id": {chatgpt}, "redirect_uri": {other}, "code_challenge": {ch}, "code_challenge_method": {"S256"}}.Encode(), nil, nil); r.status != 400 || r.header.Get("Location") != "" {
+			t.Fatalf("redirect %q: %d %s", other, r.status, r.header.Get("Location"))
 		}
-	}
-	if c := mcpRegister(t, "https://claude.ai/api/mcp/auth_callback"); c == "" {
-		t.Fatal("claude.ai callback refused")
 	}
 
 	// A code presented again revokes the session it made.

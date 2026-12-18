@@ -2,19 +2,22 @@ import { BillingState, RoomType, type PermissionBits, type Room, type Sticker } 
 import * as Dropdown from '../../components/radix/dropdown-menu';
 import { Camera, CornerUpLeft, FileText, Image as ImageIcon, Paperclip, Pencil, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { CLOSE_HIT, IconButton, Tip, cx } from '../../components/ui';
+import { CLOSE_HIT, Checkbox, IconButton, Tip, cx } from '../../components/ui';
 import { asBlock, htmlTableToMarkdown } from '../../lib/markdown/table';
+import { pastedMarkdown } from '../../lib/markdown/clipboard';
 import { t } from '../../i18n';
 import { fmt } from '../../lib/format';
 import { MENTION_EVENT, takeMention, type MentionRequest } from './mentionRequest';
+import { QUOTE_EVENT, takeQuote, withQuote, type QuoteRequest } from './quoteRequest';
 import { type MentionCandidate, applyMention, exactNames, exactRoleNames, filterCandidates, filterSpecial, fromWire, mentionQuery, toWire } from '../../lib/mentions';
 import { can } from '../../lib/permissions';
 import { systemPreview } from '../../lib/recording';
 import { autoFocusAllowed, useMobile } from '../../lib/mobile';
 import { MAX_ATTACHMENTS, MAX_CONTENT, editMessage, loadPresent, notifyTyping, sendMessage, type OutgoingFile } from '../../services/chat';
 import { messageById, useMessages } from '../../stores/messages';
+import { threadMessageById, useThreads } from '../../stores/threads';
 import { myUserId, useSession } from '../../stores/session';
-import { useUi } from '../../stores/ui';
+import { threadDraftKey, useUi } from '../../stores/ui';
 import { useDms } from '../../stores/dms';
 import { useBoards } from '../../stores/boards';
 import { TASK_MENTION_CAP, groupMentionCandidates, taskParticipantIds } from '../../lib/boards/taskParticipants';
@@ -64,6 +67,22 @@ export function toOutgoing(f: File): OutgoingFile {
 }
 
 /** Telegram-like composer (docs/09 #37): rounded field, 📎 left, emoji + round send right. */
+/**
+ * `@<id>` → `@Имя` for members known here; a role mention (ADR-0188) is edited by its current
+ * name, a deleted role stays a token.
+ */
+function fieldFromWire(workspaceId: string, content: string): { text: string; mentions: Map<string, string> } {
+  const ws = useWorkspaces.getState().byId[workspaceId];
+  return fromWire(
+    content,
+    (id) => (ws?.members[id] ? memberName(workspaceId, id) : undefined),
+    (id) => {
+      const r = ws?.roles.find((x) => x.id === id);
+      return r ? roleName(r) : undefined;
+    },
+  );
+}
+
 export function Composer({
   workspaceId,
   room,
@@ -72,6 +91,7 @@ export function Composer({
   setFiles,
   addFiles,
   autoFocus = true,
+  thread,
 }: {
   workspaceId: string;
   room: Room;
@@ -81,8 +101,16 @@ export function Composer({
   addFiles: (f: File[]) => void;
   /** Focus the field when the room opens (desktop); off where it is not the main thing (a full-screen task). */
   autoFocus?: boolean;
+  /**
+   * A thread's composer (ADR-0192 §8): replies go to this root; its draft, reply and edit are keyed
+   * `room:root` (threadDraftKey), apart from the room's; «Также отправить в #комната» under it.
+   */
+  thread?: { rootId: string } | undefined;
 }): ReactNode {
-  const [text, setText] = useState(() => loadDraft(useSession.getState().me?.user?.id ?? '', room.id).text);
+  const rootId = thread?.rootId ?? '';
+  // The key of this composer's draft / reply / edit / typing: the room's, or the thread's.
+  const key = rootId ? threadDraftKey(room.id, rootId) : room.id;
+  const [text, setText] = useState(() => loadDraft(useSession.getState().me?.user?.id ?? '', key).text);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -93,12 +121,23 @@ export function Composer({
   // unfocused — Enter then does nothing until a click. `files` only grows on staging, never on
   // the box being cleared by a send, so this never re-steals focus at the wrong moment.
   const filesCount = useRef(files.length);
-  const replyTo = useUi((s) => s.replyTo[room.id]);
-  const setReply = useUi((s) => s.setReply);
-  const editing = useUi((s) => s.editing);
-  const setEditing = useUi((s) => s.setEditing);
-  const replyMsg = useMessages((s) => (replyTo ? messageById(s, room.id, replyTo) : undefined));
-  const editMsg = useMessages((s) => (editing ? messageById(s, room.id, editing) : undefined));
+  const replyTo = useUi((s) => s.replyTo[key]);
+  const setReplyTo = useUi((s) => s.setReply);
+  const setReply = useCallback((_room: string, id: string | undefined) => setReplyTo(key, id), [setReplyTo, key]);
+  // An edit belongs to the composer it was started from (a root / a broadcast reply is in both).
+  const editing = useUi((s) => (s.editPlace === null ? (rootId ? null : s.editing) : s.editPlace === key ? s.editing : null));
+  const setEditingUi = useUi((s) => s.setEditing);
+  const setEditing = useCallback((id: string | null) => setEditingUi(id, rootId ? key : null), [setEditingUi, rootId, key]);
+  const replyFeed = useMessages((s) => (replyTo ? messageById(s, room.id, replyTo) : undefined));
+  const replyThread = useThreads((s) => (replyTo && rootId ? threadMessageById(s, rootId, replyTo) : undefined));
+  const replyMsg = replyFeed ?? replyThread;
+  const editFeed = useMessages((s) => (editing && !rootId ? messageById(s, room.id, editing) : undefined));
+  const editThread = useThreads((s) => (editing && rootId ? threadMessageById(s, rootId, editing) : undefined));
+  const editMsg = editFeed ?? editThread;
+  // «Также отправить в #комната / в ЛС» (ADR-0192 §2): a quote of a reply outside the feed cannot go there.
+  const [broadcast, setBroadcast] = useState(false);
+  const quoteBlocksBroadcast = !!replyMsg?.threadRootId && !replyMsg.threadBroadcast;
+  const threadSend = rootId ? { rootId, broadcast: broadcast && !quoteBlocksBroadcast } : undefined;
   const me = useSession((s) => s.me?.user?.id ?? '');
   const canSend = can(perms, 'SEND_MESSAGES');
   // A suspended workspace is read-only (docs/09 #32): the server refuses, the field explains.
@@ -111,22 +150,14 @@ export function Composer({
   const [editTrack, setEditTrack] = useState<string | undefined>(undefined);
   const [draftBeforeEdit, setDraftBeforeEdit] = useState<{ text: string; mentions: ReadonlyMap<string, string> } | null>(null);
   // Mentions picked in the field (name → id); `@<id>` is what goes over the wire.
-  const [mentions, setMentions] = useState<ReadonlyMap<string, string>>(() => loadDraft(useSession.getState().me?.user?.id ?? '', room.id).mentions ?? NO_MENTIONS);
+  // The field shows names: `@<id>` → `@Имя` for members known here (editing, a pasted Calab message).
+  const toField = (content: string): { text: string; mentions: Map<string, string> } => fieldFromWire(workspaceId, content);
+  const [mentions, setMentions] = useState<ReadonlyMap<string, string>>(() => loadDraft(useSession.getState().me?.user?.id ?? '', key).mentions ?? NO_MENTIONS);
   if (editMsg?.id !== editTrack) {
     setEditTrack(editMsg?.id);
     if (editMsg) {
       if (draftBeforeEdit === null) setDraftBeforeEdit({ text, mentions });
-      // The field shows names: `@<id>` → `@Имя` for members known here.
-      const ws = useWorkspaces.getState().byId[workspaceId];
-      const w = fromWire(
-        editMsg.content,
-        (id) => (ws?.members[id] ? memberName(workspaceId, id) : undefined),
-        // A role mention (ADR-0188) is edited by its current name; a deleted role stays a token.
-        (id) => {
-          const r = ws?.roles.find((x) => x.id === id);
-          return r ? roleName(r) : undefined;
-        },
-      );
+      const w = toField(editMsg.content);
       setText(w.text);
       setMentions(w.mentions);
     } else if (draftBeforeEdit !== null) {
@@ -138,8 +169,8 @@ export function Composer({
 
   useEffect(() => {
     if (draftBeforeEdit !== null) return;
-    saveDraft(me, room.id, text, mentions);
-  }, [me, room.id, text, mentions, draftBeforeEdit]);
+    saveDraft(me, key, text, mentions);
+  }, [me, key, text, mentions, draftBeforeEdit]);
 
   // ---- mention autocomplete (docs/05, «Упоминания»)
   const [caret, setCaret] = useState(0);
@@ -231,10 +262,11 @@ export function Composer({
 
   // «Упомянуть» from a member menu (mentionRequest.ts): append `@name ` and focus the field.
   // A request for a given room (birthday «Поздравить») waits for that room's composer.
-  const roomIdRef = useRef(room.id);
+  // A thread's composer never takes a room's request (its key is `room:root`).
+  const roomIdRef = useRef(key);
   useEffect(() => {
-    roomIdRef.current = room.id;
-  }, [room.id]);
+    roomIdRef.current = key;
+  }, [key]);
   const applyMentionRequest = useCallback((d: MentionRequest): void => {
     setText((cur) => {
       const next = `${cur && !/\s$/.test(cur) ? `${cur} ` : cur}@${d.name} `;
@@ -254,9 +286,37 @@ export function Composer({
     return () => window.removeEventListener(MENTION_EVENT, onMention);
   }, [applyMentionRequest]);
   useEffect(() => {
-    const req = takeMention(room.id);
+    const req = takeMention(key);
     if (req) applyMentionRequest(req);
-  }, [room.id, applyMentionRequest]);
+  }, [key, applyMentionRequest]);
+  // «Цитировать» (CBF-323): the fragment as `> ` lines on top of the draft; this composer may mount
+  // only now (the thread is being opened), so a pending request is taken on mount too.
+  const applyQuote = useCallback(
+    (q: QuoteRequest): void => {
+      const f = fieldFromWire(workspaceId, q.text);
+      setText((cur) => {
+        const next = withQuote(cur, f.text);
+        pendingCaret.current = next.caret;
+        return next.text;
+      });
+      setMentions((m) => new Map([...m, ...f.mentions]));
+      ref.current?.focus();
+    },
+    [workspaceId],
+  );
+  useEffect(() => {
+    const onQuote = (e: Event): void => {
+      if ((e as CustomEvent<QuoteRequest>).detail.key !== roomIdRef.current) return;
+      const req = takeQuote(roomIdRef.current);
+      if (req) applyQuote(req);
+    };
+    window.addEventListener(QUOTE_EVENT, onQuote);
+    return () => window.removeEventListener(QUOTE_EVENT, onQuote);
+  }, [applyQuote]);
+  useEffect(() => {
+    const req = takeQuote(key);
+    if (req) applyQuote(req);
+  }, [key, applyQuote]);
 
   /**
    * Field text → wire format: picked names and exact member names become `@<id>`, exact names of
@@ -334,9 +394,9 @@ export function Composer({
 
   // Voice messages (docs/09 #43): recorded, then sent at once as a message of its own.
   const sendVoice = (r: VoiceResult): void => {
-    if (useMessages.getState().rooms[room.id]?.hasMoreAfter) void loadPresent(room.id);
+    if (!rootId && useMessages.getState().rooms[room.id]?.hasMoreAfter) void loadPresent(room.id);
     const file = { file: r.blob, name: voiceFileName(new Date()), voice: { durationMs: r.durationMs, waveform: r.waveform } };
-    void sendMessage(workspaceId, room.id, '', [file], replyTo);
+    void sendMessage(workspaceId, room.id, '', [file], replyTo, undefined, threadSend);
     setReply(room.id, undefined);
   };
   const voice = useVoiceRecorder({ onSend: sendVoice });
@@ -350,8 +410,8 @@ export function Composer({
       ? {
           place: stickerPlace,
           onSend: (s: Parameters<typeof sendSticker>[2]) => {
-            if (useMessages.getState().rooms[room.id]?.hasMoreAfter) void loadPresent(room.id);
-            void sendSticker(workspaceId, room.id, s, replyTo);
+            if (!rootId && useMessages.getState().rooms[room.id]?.hasMoreAfter) void loadPresent(room.id);
+            void sendSticker(workspaceId, room.id, s, replyTo, undefined, threadSend);
             setReply(room.id, undefined);
           },
         }
@@ -385,12 +445,13 @@ export function Composer({
     }
     if (!content && files.length === 0) return false;
     // Viewing older history: go back to the present so the new message is visible.
-    if (useMessages.getState().rooms[room.id]?.hasMoreAfter) void loadPresent(room.id);
-    void sendMessage(workspaceId, room.id, content, files, replyTo);
+    if (!rootId && useMessages.getState().rooms[room.id]?.hasMoreAfter) void loadPresent(room.id);
+    void sendMessage(workspaceId, room.id, content, files, replyTo, undefined, threadSend);
     setText('');
     setMentions(NO_MENTIONS);
     setFiles([]);
     setReply(room.id, undefined);
+    setBroadcast(false);
     return true;
   };
 
@@ -449,7 +510,7 @@ export function Composer({
     }
     if (e.key === 'ArrowUp' && !text && !editMsg) {
       // Edit my last message (Telegram / Discord habit).
-      const items = useMessages.getState().rooms[room.id]?.items ?? [];
+      const items = (rootId ? useThreads.getState().byRoot[rootId]?.items : useMessages.getState().rooms[room.id]?.items) ?? [];
       const mine = [...items].reverse().find((c) => c.status === 'sent' && c.msg.authorId === me);
       // A sticker message (ADR-0030) or a forwarded copy (ADR-0033) cannot be edited: ↑ does nothing then.
       if (mine && !mine.msg.sticker && !mine.msg.forward) {
@@ -460,6 +521,15 @@ export function Composer({
   };
 
   const onPaste = (e: ClipboardEvent): void => {
+    // A message copied in Calab pastes as its markdown: the formatting comes back (CBF-324).
+    const md = pastedMarkdown(e.clipboardData);
+    const pasted = md ? toField(md) : null;
+    if (pasted && pasted.text.length <= MAX_CONTENT - text.length) {
+      e.preventDefault();
+      insert(pasted.text);
+      setMentions((m) => new Map([...m, ...pasted.mentions]));
+      return;
+    }
     // A table copied from a sheet or a page comes as text and a picture of it: the text (a pipe table) wins (board #148).
     const table = htmlTableToMarkdown(e.clipboardData.getData('text/html'), MAX_CONTENT - text.length);
     if (table) {
@@ -508,8 +578,9 @@ export function Composer({
   const hasContent = !!text.trim() || (!editMsg && files.length > 0);
   // The mic replaces «send» while there is nothing to send (Telegram); it stays during a recording.
   const showMic = voice.active || (!hasContent && !editMsg && canAttach && voiceSupported());
-  const placeholder =
-    room.type === RoomType.DM
+  const placeholder = rootId
+    ? t('thread.placeholder')
+    : room.type === RoomType.DM
       ? t('dm.placeholder', { name: roomLabel(room) })
       : room.type === RoomType.NOTES
         ? t('notes.placeholder', { name: room.name })
@@ -654,7 +725,7 @@ export function Composer({
           onChange: (e) => {
             setText(e.target.value);
             setCaret(e.target.selectionStart);
-            if (e.target.value && !editMsg) notifyTyping(room.id);
+            if (e.target.value && !editMsg) notifyTyping(room.id, rootId);
           },
           onSelect: syncCaret,
           onBlur: () => {
@@ -673,6 +744,17 @@ export function Composer({
         }}
         action={showMic ? voice.button : hasContent ? <SendButton editing={!!editMsg} onClick={send} /> : null}
       />
+      {rootId && !editMsg ? (
+        <Checkbox
+          className="mt-1.5 max-w-full pl-3 mobile:pl-1"
+          testId="thread-broadcast"
+          checked={broadcast && !quoteBlocksBroadcast}
+          disabled={quoteBlocksBroadcast}
+          title={quoteBlocksBroadcast ? t('thread.alsoQuoteBlocked') : undefined}
+          onChange={setBroadcast}
+          label={room.type === RoomType.DM || room.type === RoomType.NOTES ? t('thread.alsoDm') : t('thread.alsoRoom', { room: roomLabel(room) })}
+        />
+      ) : null}
     </div>
   );
 }

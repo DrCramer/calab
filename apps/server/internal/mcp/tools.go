@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -97,6 +98,14 @@ type args struct {
 	Project *string `json:"project"`
 	Name    string  `json:"name"`
 	Target  *string `json:"target"`
+	// ADR-0192 §7: message threads (read, send_message)
+	Thread     string `json:"thread"`
+	AlsoToRoom bool   `json:"also_to_room"`
+	// CBF-276: the Wiki (wiki, wiki_page)
+	Page     string `json:"page"`
+	Icon     string `json:"icon"`
+	Trashed  bool   `json:"trashed"`
+	Markdown string `json:"markdown"`
 }
 
 type tool struct {
@@ -130,7 +139,7 @@ var filesArg = strs("file ids from upload_attachment: your own uploads, not atta
 var wsArg = str("workspace id, when a task key is in several workspaces")
 
 var toolDefs = []tool{
-	{def("find", "Find tasks, messages, rooms, boards or people the bot can see. Returns ids for the other tools.", schema(nil, map[string]any{
+	{def("find", "Find tasks, messages, rooms, boards or people the bot can see. Returns ids for the other tools. Rooms include my DMs (type dm, name = the other person) when no workspace is given.", schema(nil, map[string]any{
 		"q":         str("words; for rooms/boards/people a name part, empty = all"),
 		"kind":      map[string]any{"type": "string", "enum": []string{"tasks", "messages", "rooms", "boards", "people"}, "description": "default: all (people with q)"},
 		"workspace": str("workspace id; default all"),
@@ -212,11 +221,13 @@ var toolDefs = []tool{
 		"lead":      str("lead among assignees; default: kept, else first"),
 	})), assign},
 	// CBF-182: a task's files for the agent; fixing its own comment instead of posting another.
-	{def("get_task_attachment", "A file of a task or its comment: metadata (sha256) and download_url, a signed URL for 10 min: fetch it with curl in a shell, never paste the bytes into the chat. Text (256 KiB) and images (up to 3 MiB, else a preview) also inline. Limits 3 MiB, images 5 MiB; text, xlsx, docx, pptx, pdf, zip, ogg, mp3, wav, m4a, png, jpeg, webp, gif.", schema([]string{"task", "file"}, map[string]any{
+	{def("get_task_attachment", "A file of a task or its comment, or of a room's message (a DM too): metadata (sha256) and download_url, a signed URL for 10 min: fetch it with curl in a shell, never paste the bytes into the chat. Text (256 KiB) and images (up to 3 MiB, else a preview) also inline. Limit 100 MiB; text, xlsx, docx, pptx, pdf, zip, ogg, mp3, wav, m4a, png, jpeg, webp, gif. Give task or room.", schema([]string{"file"}, map[string]any{
 		"task":      taskArg,
 		"workspace": wsArg,
 		"file":      str("file id (from read) or name"),
 		"comment":   str("comment message id; default: the task, its last 100 comments"),
+		"room":      str("room id (instead of task): a file of its message"),
+		"message":   str("room: the message id; default: its last 100 messages"),
 	})), getTaskAttachment},
 	// CBF-187: a local file to a comment or message: upload URL, curl, then files of comment_task / send_message.
 	{def("upload_attachment", "A single-use upload URL (10 min) for one local file up to 3 MiB for a task comment (task) or a room message (room): run the returned curl in a shell, then pass the answer's file id in files of comment_task or send_message.", schema(nil, map[string]any{
@@ -338,11 +349,44 @@ var toolDefs = []tool{
 		"workspace": str("workspace id"),
 		"limit":     map[string]any{"type": "integer", "description": "1-20, default 10"},
 	})), searchConversations},
+	// CBF-276: the Wiki as Markdown.
+	{def("wiki", "The Wiki: pages by words, one level of a tree (or the trash), or one page as Markdown.", schema(nil, map[string]any{
+		"page":      str("id or …/wiki/<id> link: that page as Markdown"),
+		"q":         str("words: matching pages"),
+		"workspace": str("workspace id (its tree; search: only it, else all)"),
+		"parent":    str("the level's page id or link; default the top"),
+		"trashed":   map[string]any{"type": "boolean", "description": "the trash instead of a level"},
+		"full":      map[string]any{"type": "boolean", "description": "page: all text (else 50000 chars)"},
+		"limit":     map[string]any{"type": "integer", "description": "1-20 search, 1-200 list"},
+		"cursor":    str("list: next page"),
+	})), wikiTool},
+	{def("wiki_page", "Create or change a wiki page: create (title, parent, icon, Markdown), update the title / icon / parent / content (replace or append), trash, restore. Content lands as the page's Markdown; its editors' apps import it as they open it — last write wins.", schema(nil, map[string]any{
+		"action":    map[string]any{"type": "string", "enum": []string{"create", "update", "trash", "restore"}, "description": "default update"},
+		"workspace": str("create: workspace id"),
+		"page":      str("id or …/wiki/<id> link"),
+		"title":     str("0-200 chars"),
+		"parent":    str("the parent page; create: a subpage, update: move (empty = the top)"),
+		"icon":      str("one emoji"),
+		"markdown":  str("the content; page links as /wiki/<id>"),
+		"mode":      map[string]any{"type": "string", "enum": []string{"replace", "append"}, "description": "markdown: replace (default) or append"},
+	})), wikiPage},
+}
+
+// threadProps are the tools' arguments of message threads (ADR-0192 §7), listed only with
+// THREADS_ENABLED: with threads off tools/list stays what it was. The answers of read, find,
+// inbox and open_link carry the thread fields only when there is a thread (see message).
+var threadProps = map[string]map[string]any{
+	"read": {"thread": str("with room: a thread's root message id: the root and its replies (limit, before)")},
+	"send_message": {
+		"thread":       str("root message id: reply in its thread (not to a reply)"),
+		"also_to_room": map[string]any{"type": "boolean", "description": "with thread: the reply also goes to the room's feed"},
+	},
 }
 
 var (
-	tools    = map[string]tool{}
-	toolList []map[string]any
+	tools           = map[string]tool{}
+	toolList        []map[string]any
+	toolListThreads []map[string]any // toolList with threadProps
 )
 
 func init() {
@@ -350,7 +394,31 @@ func init() {
 		name := t.def["name"].(string)
 		tools[name] = t
 		toolList = append(toolList, t.def)
+		toolListThreads = append(toolListThreads, withProps(t.def, threadProps[name]))
 	}
+}
+
+// withProps is a tool definition with extra input properties (a copy; def itself when none).
+func withProps(def map[string]any, extra map[string]any) map[string]any {
+	if len(extra) == 0 {
+		return def
+	}
+	in := def["inputSchema"].(map[string]any)
+	props := maps.Clone(in["properties"].(map[string]any))
+	maps.Copy(props, extra)
+	in = maps.Clone(in)
+	in["properties"] = props
+	out := maps.Clone(def)
+	out["inputSchema"] = in
+	return out
+}
+
+// listTools is tools/list: the thread arguments only with THREADS_ENABLED.
+func (h *Handler) listTools() []map[string]any {
+	if h.threadsOn() {
+		return toolListThreads
+	}
+	return toolList
 }
 
 // ToolNames lists the tools (tests).
@@ -413,6 +481,9 @@ func find(ctx context.Context, c *api, a args) (any, error) {
 		}
 		var r v1.SearchResponse
 		qs := url.Values{"q": {q}, "scope": {scope}, "types": {strings.Join(types, ",")}, "limit": {strconv.Itoa(limit)}}
+		if c.m.threadsOn() {
+			qs.Set("threads", "1") // replies in threads too, with their root (ADR-0192 §6–7)
+		}
 		if err := c.call(ctx, http.MethodGet, "/api/search", qs, nil, &r); err != nil {
 			return nil, err
 		}
@@ -427,7 +498,7 @@ func find(ctx context.Context, c *api, a args) (any, error) {
 				case h.GetMessage() != nil:
 					m := h.GetMessage()
 					msgs = append(msgs, compact(map[string]any{"id": m.GetMessageId(), "room": m.GetRoomId(), "text": snippet(h.GetSnippet()),
-						"author": h.GetAuthorId(), "at": ts(h.GetAt())}))
+						"author": h.GetAuthorId(), "at": ts(h.GetAt()), "thread": m.GetThreadRootId()}))
 				case h.GetTaskComment() != nil:
 					m := h.GetTaskComment()
 					msgs = append(msgs, compact(map[string]any{"id": m.GetMessageId(), "room": m.GetRoomId(), "task": m.GetTaskKey(),
@@ -477,6 +548,20 @@ func find(ctx context.Context, c *api, a args) (any, error) {
 					if len(boards) < limit && (strings.Contains(strings.ToLower(b.GetName()), low) || strings.EqualFold(b.GetKey(), q)) {
 						boards = append(boards, compact(map[string]any{"id": b.GetId(), "key": b.GetKey(), "name": b.GetName(), "workspace": ws}))
 					}
+				}
+			}
+		}
+		if wantRooms && a.Workspace == "" && len(rooms) < limit {
+			// DMs belong to no workspace: matched by the other person's name
+			var dms v1.ListDmsResponse
+			if err := c.call(ctx, http.MethodGet, "/api/dms", nil, nil, &dms); err != nil {
+				return nil, err
+			}
+			for _, d := range dms.GetDms() {
+				p := d.GetPeer()
+				if len(rooms) < limit && strings.Contains(strings.ToLower(p.GetDisplayName()), low) {
+					rooms = append(rooms, compact(map[string]any{"id": d.GetRoom().GetId(), "name": p.GetDisplayName(), "type": "dm",
+						"with": p.GetId(), "at": ts(d.GetLastMessageAt())}))
 				}
 			}
 		}
@@ -581,6 +666,8 @@ func read(ctx context.Context, c *api, a args) (any, error) {
 			out["recent_comments"], out["more_comments"] = list, ms.GetHasMore()
 		}
 		return compact(out), nil
+	case strings.TrimSpace(a.Thread) != "" && c.m.threadsOn(): // threads off: the argument does not exist
+		return readThread(ctx, c, a)
 	case strings.TrimSpace(a.Room) != "":
 		var room v1.GetRoomResponse
 		if err := c.call(ctx, http.MethodGet, "/api/rooms/"+seg(a.Room), nil, nil, &room); err != nil {
@@ -622,9 +709,37 @@ func read(ctx context.Context, c *api, a args) (any, error) {
 	return nil, errors.New("give task, room or person")
 }
 
+// readThread reads a thread (ADR-0192 §7): its root (a placeholder when deleted) and a page of
+// replies, oldest first, through GET /api/rooms/{room}/threads/{root} — the room's read rights.
+func readThread(ctx context.Context, c *api, a args) (any, error) {
+	room := strings.TrimSpace(a.Room)
+	if room == "" {
+		return nil, errors.New("thread needs room: the room of its root message")
+	}
+	qs := url.Values{"limit": {strconv.Itoa(clamp(a.Limit, 20, 50))}}
+	if a.Before != "" {
+		qs.Set("before", a.Before)
+	}
+	var r v1.GetThreadResponse
+	if err := c.call(ctx, http.MethodGet, "/api/rooms/"+seg(room)+"/threads/"+seg(strings.TrimSpace(a.Thread)), qs, nil, &r); err != nil {
+		return nil, err
+	}
+	if a.Full {
+		return raw(&r)
+	}
+	replies := make([]map[string]any, 0, len(r.GetReplies()))
+	for _, m := range slices.Backward(r.GetReplies()) { // newest first in the API
+		replies = append(replies, message(m))
+	}
+	return compact(map[string]any{"room": room, "root": message(r.GetRoot()), "replies": replies, "more": r.GetHasMore(),
+		"following": r.GetState().GetSubscribed()}), nil
+}
+
 func message(m *v1.Message) map[string]any {
 	text := m.GetContent()
 	switch {
+	case m.GetDeleted(): // a deleted thread root kept for its replies (ADR-0192 §1)
+		text = "[deleted]"
 	case m.GetKind() == v1.MessageKind_MESSAGE_KIND_SYSTEM:
 		text = "[system]"
 	case m.GetSticker() != nil:
@@ -636,8 +751,17 @@ func message(m *v1.Message) map[string]any {
 	for _, rd := range m.GetReadBy() {
 		readBy = append(readBy, map[string]any{"user": rd.GetUserId(), "at": ts(rd.GetReadAt())})
 	}
-	return compact(map[string]any{"id": m.GetId(), "author": m.GetAuthorId(), "text": text, "at": ts(m.GetCreatedAt()),
-		"reply_to": m.GetReplyToId(), "files": files, "read_by": readBy})
+	out := map[string]any{"id": m.GetId(), "author": m.GetAuthorId(), "text": text, "at": ts(m.GetCreatedAt()),
+		"reply_to": m.GetReplyToId(), "files": files, "read_by": readBy}
+	// ADR-0192 §7: a reply names its thread (the root's id, for read thread=), also_in_room when
+	// sent to the feed too; a root with replies tells how many and when the last came.
+	if root := m.GetThreadRootId(); root != "" {
+		out["thread"], out["also_in_room"] = root, m.GetThreadBroadcast()
+	}
+	if th := m.GetThread(); th != nil {
+		out["replies"], out["last_reply_at"] = th.GetReplyCount(), ts(th.GetLastReplyAt())
+	}
+	return compact(out)
 }
 
 // taskByRef reads a task by id, or by key (GET /api/t/{key}) in workspace ws. A key is unique
@@ -825,7 +949,7 @@ func commentTask(ctx context.Context, c *api, a args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := send(ctx, c, tr.GetTask().GetRoomId(), a.Text, "", a.Files)
+	out, err := send(ctx, c, tr.GetTask().GetRoomId(), a.Text, "", a.Files, "", false)
 	if err != nil {
 		return nil, err
 	}
@@ -869,7 +993,10 @@ func sendMessage(ctx context.Context, c *api, a args) (any, error) {
 			return nil, err
 		}
 	}
-	return send(ctx, c, room, a.Text, a.ReplyTo, a.Files)
+	if a.AlsoToRoom && strings.TrimSpace(a.Thread) == "" {
+		return nil, errors.New("also_to_room needs thread")
+	}
+	return send(ctx, c, room, a.Text, a.ReplyTo, a.Files, strings.TrimSpace(a.Thread), a.AlsoToRoom)
 }
 
 // needBody: a message needs text or files.
@@ -882,18 +1009,26 @@ func needBody(a args) error {
 
 // send posts a message with files (ids of the caller's unattached uploads) through the app's
 // route: it checks ATTACH_FILES and that every file is the caller's own unattached upload in
-// this workspace, in one transaction: one bad id and nothing is posted.
-func send(ctx context.Context, c *api, room, text, replyTo string, files []string) (any, error) {
+// this workspace, in one transaction: one bad id and nothing is posted. thread: a reply in the
+// thread of that root (ADR-0192 §7), broadcast: also to the room's feed.
+func send(ctx context.Context, c *api, room, text, replyTo string, files []string, thread string, broadcast bool) (any, error) {
 	var r v1.CreateMessageResponse
 	var ids []string
 	for _, f := range files {
 		ids = append(ids, strings.TrimSpace(f))
 	}
-	req := &v1.CreateMessageRequest{Content: text, ReplyToId: strings.TrimSpace(replyTo), Nonce: uuid.NewString(), AttachmentIds: ids}
+	req := &v1.CreateMessageRequest{Content: text, ReplyToId: strings.TrimSpace(replyTo), Nonce: uuid.NewString(), AttachmentIds: ids,
+		ThreadRootId: thread, ThreadBroadcast: broadcast}
 	if err := c.call(ctx, http.MethodPost, "/api/rooms/"+seg(room)+"/messages", nil, req, &r); err != nil {
 		return nil, err
 	}
 	out := map[string]any{"id": r.GetMessage().GetId(), "room": r.GetMessage().GetRoomId()}
+	if root := r.GetMessage().GetThreadRootId(); root != "" {
+		out["thread"] = root
+		if r.GetMessage().GetThreadBroadcast() {
+			out["also_in_room"] = true
+		}
+	}
 	if fs := fileList(r.GetMessage().GetAttachments()); fs != nil {
 		out["files"] = fs
 	}

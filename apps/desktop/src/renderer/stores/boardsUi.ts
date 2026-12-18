@@ -17,7 +17,7 @@ import { SUBTASK_SORTS, type SubtaskSort } from '../lib/boards/subtaskRows';
  * the view (kanban / list / timeline), the filter, grouping, sort, «Показывать завершённые» and
  * hidden columns. Leaving the mode (icon, Esc) keeps all of it: coming back restores the board.
  */
-export type ViewKind = 'kanban' | 'list' | 'timeline' | 'projects';
+export type ViewKind = 'kanban' | 'list' | 'timeline' | 'calendar' | 'projects';
 export type GroupBy = 'status' | 'focus' | 'assignee' | 'priority' | 'label' | 'milestone' | 'project' | 'release' | 'none';
 export type Nesting = 'all' | 'matching' | 'flat';
 export type SortBy = 'manual' | 'updated' | 'due' | 'priority' | 'key';
@@ -50,7 +50,9 @@ export interface BoardPrefs {
   /** Timeline: the scale and the grouping (older stored prefs lack them: see DEFAULT_PREFS). */
   zoom?: Zoom;
   tlGroup?: TimelineGroup;
-  /** «Показывать подзадачи» (list and kanban; older stored prefs lack it: read as on, see subtasksShown). */
+  /** Calendar: the shown month `YYYY-MM` (older stored prefs lack it: the today's month). */
+  calMonth?: string;
+  /** «Показывать подзадачи» (the list's tree; the kanban keeps subtasks in the parent card, CBF-277; older stored prefs lack it: read as on, see subtasksShown). */
   subtasks?: boolean;
   /** List groups collapsed by the viewer: `<groupBy>:<group key>` (older stored prefs lack it). */
   collapsed?: string[];
@@ -86,6 +88,20 @@ export const subtasksShown = (p: Pick<BoardPrefs, 'subtasks'>): boolean => p.sub
 export const MY_TASKS = 'mine';
 
 export type CardMenu = 'status' | 'priority' | 'assignee' | 'label' | 'due' | 'estimate' | 'milestone' | 'markSub';
+
+/**
+ * «Создать задачу» from a message (ADR-0042 §5, CBF-312 / ADR-0195): the form's prefill
+ * (services/fromMessage.ts). `description` set = the client wrote the message into it (the
+ * request says so: the server adds no quote of its own). `watcherId`: the author, offered as a
+ * watcher; `card`: after saving, a reply with the task's link goes there.
+ */
+export interface TaskFromMessage {
+  id: string;
+  title: string;
+  description?: string;
+  watcherId?: string;
+  card?: { roomId: string; replyToId: string; threadRootId: string; workspaceId: string };
+}
 
 interface BoardsUiState {
   /** The boards mode is on (the room column shows boards). */
@@ -131,12 +147,14 @@ interface BoardsUiState {
     parentId?: string;
     /** The project to start in (the project screen's «+», ADR-0184 §B). */
     projectId?: string;
-    fromMessage?: { id: string; text: string };
+    fromMessage?: TaskFromMessage;
     markParentOf?: string;
     blockRelation?: { otherId: string; direction: 'blocks' | 'blocked' };
   } | null;
   /** «Создать задачу» from a message: the board last used for it, per workspace. */
   lastBoard: Record<string, string>;
+  /** …and the workspace of the last such task (a DM has none of its own: CBF-312). */
+  lastBoardWs: string;
   setLastBoard: (workspaceId: string, boardId: string) => void;
   /** Board settings dialog; `boardId` '' = create a board of `workspaceId`. */
   settingsFor: { boardId: string; workspaceId: string; tab?: string } | null;
@@ -249,7 +267,9 @@ export const useBoardsUi = create<BoardsUiState>()(
       createFor: null,
       smartFor: null,
       lastBoard: {},
-      setLastBoard: (wsId, boardId) => set((s) => (s.lastBoard[wsId] === boardId ? {} : { lastBoard: { ...s.lastBoard, [wsId]: boardId } })),
+      lastBoardWs: '',
+      setLastBoard: (wsId, boardId) =>
+        set((s) => (s.lastBoard[wsId] === boardId && s.lastBoardWs === wsId ? {} : { lastBoard: { ...s.lastBoard, [wsId]: boardId }, lastBoardWs: wsId })),
       settingsFor: null,
       filterOpen: false,
       helpOpen: false,
@@ -347,7 +367,7 @@ export const useBoardsUi = create<BoardsUiState>()(
     {
       name: 'calaba-boards-ui',
       version: 1,
-      partialize: (s) => ({ boardOf: s.boardOf, prefs: s.prefs, myScope: s.myScope, myCompletion: s.myCompletion, mySort: s.mySort, recentSort: s.recentSort, myGroupBy: s.myGroupBy, myFilter: s.myFilter, lastBoard: s.lastBoard, activityTab: s.activityTab, commentOrder: s.commentOrder, collapsedCats: s.collapsedCats, sidebarSections: closedHidden(s.sidebarSections), watchersOpen: s.watchersOpen, subtasksCollapsed: s.subtasksCollapsed, subtasksSort: s.subtasksSort, subtasksShowDone: s.subtasksShowDone, gitCommitsOpen: s.gitCommitsOpen, propsWidth: s.propsWidth }),
+      partialize: (s) => ({ boardOf: s.boardOf, prefs: s.prefs, myScope: s.myScope, myCompletion: s.myCompletion, mySort: s.mySort, recentSort: s.recentSort, myGroupBy: s.myGroupBy, myFilter: s.myFilter, lastBoard: s.lastBoard, lastBoardWs: s.lastBoardWs, activityTab: s.activityTab, commentOrder: s.commentOrder, collapsedCats: s.collapsedCats, sidebarSections: closedHidden(s.sidebarSections), watchersOpen: s.watchersOpen, subtasksCollapsed: s.subtasksCollapsed, subtasksSort: s.subtasksSort, subtasksShowDone: s.subtasksShowDone, gitCommitsOpen: s.gitCommitsOpen, propsWidth: s.propsWidth }),
       // A stored value from an older / foreign build must not break the panel.
       merge: (stored, cur) => {
         // `panelWide` (the side panel's ⌘\, gone in 3.4.1) and the old `myGroup` toggle are dropped.
@@ -367,6 +387,7 @@ export const useBoardsUi = create<BoardsUiState>()(
           collapsedCats: cats,
           // CBF-242's «Избранные / Все» mode (`favOnly`, never released) is dropped.
           sidebarSections: p.sidebarSections && typeof p.sidebarSections === 'object' ? closedHidden(p.sidebarSections) : cur.sidebarSections,
+          lastBoardWs: typeof p.lastBoardWs === 'string' ? p.lastBoardWs : '',
           watchersOpen: p.watchersOpen === true,
           subtasksCollapsed: p.subtasksCollapsed === true,
           subtasksSort: SUBTASK_SORTS.includes(p.subtasksSort as SubtaskSort) ? (p.subtasksSort as SubtaskSort) : 'manual',

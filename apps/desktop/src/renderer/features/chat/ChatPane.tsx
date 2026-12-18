@@ -1,4 +1,4 @@
-import { BillingState } from '@calaba/protocol';
+import { BillingState, type PermissionBits, type Room } from '@calaba/protocol';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cx } from '../../components/ui';
 import { t } from '../../i18n';
@@ -29,22 +29,55 @@ import { PinnedBar, SearchPanel } from './RoomPanels';
 import { MiniPlayer } from './MediaPlayer';
 import { roomLabel } from './roomLabel';
 import { useFileDrop } from './useFileDrop';
+import { closeThread } from '../../services/threads';
 import { BlockedComposer, useDmBlockedPeer } from '../dm/BlockedComposer';
+
+/** My rights in a room as the chat shows them (shared by the chat and its thread panel). */
+export function useRoomPerms(workspaceId: string, room: Room | undefined): PermissionBits {
+  const me = useSession((s) => s.me?.user?.id ?? '');
+  const role = useMemberRoles(workspaceId, me);
+  // «Тариф не активен» (ADR-0086 amendment): no writing, attaching, video or invitations (UI only).
+  const planInactive = useBillingState(workspaceId) === BillingState.LAPSED;
+  return useMemo(() => restrictedPerms(roomPerms(role, me, room), planInactive), [role, me, room, planInactive]);
+}
+
+/** Staged attachments of a composer: files over the plan's limit are refused, at most 20. */
+export function useStagedFiles(workspaceId: string, canAttach: boolean): { files: OutgoingFile[]; setFiles: (f: OutgoingFile[]) => void; addFiles: (f: File[]) => void } {
+  const [files, setFiles] = useState<OutgoingFile[]>([]);
+  const addFiles = useCallback(
+    (list: File[]) => {
+      if (!canAttach) return;
+      const fit = fittingFiles(workspaceId, list);
+      if (fit.length > 0) setFiles((cur) => [...cur, ...fit.map(toOutgoing)].slice(0, 20));
+    },
+    [canAttach, workspaceId],
+  );
+  return { files, setFiles, addFiles };
+}
 
 export function ChatPane({ workspaceId, roomId }: { workspaceId: string; roomId: string }): ReactNode {
   const room = useRooms((s) => s.byId[roomId]);
-  const me = useSession((s) => s.me?.user?.id ?? '');
-  const role = useMemberRoles(workspaceId, me);
   const wide = useMediaQuery(`(min-width: ${MEMBERS_COLUMN_MIN}px)`);
   const toggleColumn = useUi((s) => s.toggleMembers);
   const columnOpen = useUi((s) => s.membersPanel);
   const overlayOpen = useUi((s) => s.membersOverlay);
   const setOverlay = useUi((s) => s.setMembersOverlay);
-  const membersOpen = wide ? columnOpen : overlayOpen;
-  const toggleMembers = (): void => (wide ? toggleColumn() : setOverlay(!overlayOpen));
+  // An open thread holds the right slot (ADR-0192 §8, `thread ?? search ?? members`): the members
+  // button then shows the members in its place instead of toggling a list nobody sees.
+  const threadHere = useUi((s) => s.thread?.roomId === roomId);
+  const membersOpen = !threadHere && (wide ? columnOpen : overlayOpen);
+  const toggleMembers = (): void => {
+    if (threadHere) {
+      closeThread();
+      if (wide && !columnOpen) toggleColumn();
+      if (!wide) setOverlay(true);
+      return;
+    }
+    if (wide) toggleColumn();
+    else setOverlay(!overlayOpen);
+  };
   const inThisVoice = useVoice((s) => s.roomId === roomId);
   const searchOpen = useChatView((s) => s.searchRoom === roomId);
-  const [files, setFiles] = useState<OutgoingFile[]>([]);
   // Selection mode (CBF-199): the bar replaces the composer; leaving the room clears it.
   const selecting = useChatSelect((s) => s.roomId === roomId);
   useEffect(
@@ -87,19 +120,10 @@ export function ChatPane({ workspaceId, roomId }: { workspaceId: string; roomId:
     return () => window.removeEventListener('keydown', onKey);
   }, [roomId]);
 
-  // «Тариф не активен» (ADR-0086 amendment): no writing, attaching, video or invitations (UI only).
-  const planInactive = useBillingState(workspaceId) === BillingState.LAPSED;
-  const perms = useMemo(() => restrictedPerms(roomPerms(role, me, room), planInactive), [role, me, room, planInactive]);
+  const perms = useRoomPerms(workspaceId, room);
   const canAttach = can(perms, 'ATTACH_FILES');
 
-  const addFiles = useCallback(
-    (list: File[]) => {
-      if (!canAttach) return;
-      const fit = fittingFiles(workspaceId, list);
-      if (fit.length > 0) setFiles((cur) => [...cur, ...fit.map(toOutgoing)].slice(0, 20));
-    },
-    [canAttach, workspaceId],
-  );
+  const { files, setFiles, addFiles } = useStagedFiles(workspaceId, canAttach);
   const [dragging, dropHandlers] = useFileDrop(canAttach, addFiles);
   // ADR-0154: a DM with a person I blocked shows why I cannot write instead of the composer.
   const blockedPeer = useDmBlockedPeer(roomId);

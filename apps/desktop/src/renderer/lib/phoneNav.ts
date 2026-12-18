@@ -83,6 +83,10 @@ export type PhoneScreen =
   | { kind: 'room'; ws: string; room: string }
   | { kind: 'dm'; room: string }
   | { kind: 'members'; ws: string; room: string }
+  /** A message thread (ADR-0192 §8) over its chat; mirrors `useUi.thread`. */
+  | { kind: 'thread'; room: string; root: string }
+  /** «Треды» of a scope (a workspace id, or HOME): the followed threads (ADR-0192 §8); mirrors `useUi.threadsList`. */
+  | { kind: 'threads'; ws: string }
   | { kind: 'search' }
   | { kind: 'event'; key: string }
   | { kind: 'findTime' }
@@ -93,6 +97,8 @@ export type PhoneScreen =
   | { kind: 'disk'; folderId: string; trash?: boolean }
   /** A page of «Вики» (ADR-0096 §7), or with `trash` its trash (pageId ''); the workspace is the open one. */
   | { kind: 'wiki'; pageId: string; trash?: boolean }
+  /** The comments of that page (CBF-302): the pushed list of its threads. */
+  | { kind: 'wikiComments'; pageId: string }
   /** A folder or a canvas of «Холст» (ADR-0126 §5, view only on the phone); the workspace is the open one. */
   | { kind: 'canvas'; itemId: string }
   /** A call of «Телефония → Недавние» (ADR-0137 §7): its detail; the workspace is the open one. */
@@ -103,6 +109,8 @@ export type PhoneScreen =
   | { kind: 'telContactEdit'; contactId: string }
   /** «Набор»: the dial pad (the FAB). */
   | { kind: 'telDial' }
+  /** «Сейчас» (CBF-314 R3): the board of live calls, from «Звонки» → «Сейчас: N»; the workspace is the open one. */
+  | { kind: 'telLive' }
   /**
    * «Телефония → Настройки» (ADR-0137 §7, T5): `page` 'list' = the drill-down list, a settings page
    * id (features/telephony/settings/pages.ts), or a form: 'ext:<id>' / 'group:<id>' / 'menu:<id>' ('new' = a new one).
@@ -149,9 +157,12 @@ export function sameScreen(a: PhoneScreen, b: PhoneScreen): boolean {
     case 'dm':
     case 'archived':
       return a.room === (b as typeof a).room;
+    case 'thread':
+      return a.room === (b as typeof a).room && a.root === (b as typeof a).root;
     case 'event':
       return a.key === (b as typeof a).key;
     case 'board':
+    case 'threads':
       return a.ws === (b as typeof a).ws;
     case 'task':
       return a.id === (b as typeof a).id;
@@ -161,6 +172,8 @@ export function sameScreen(a: PhoneScreen, b: PhoneScreen): boolean {
       return a.folderId === (b as typeof a).folderId && !!a.trash === !!(b as typeof a).trash;
     case 'wiki':
       return a.pageId === (b as typeof a).pageId && !!a.trash === !!(b as typeof a).trash;
+    case 'wikiComments':
+      return a.pageId === (b as typeof a).pageId;
     case 'canvas':
       return a.itemId === (b as typeof a).itemId;
     case 'telCall':
@@ -171,6 +184,7 @@ export function sameScreen(a: PhoneScreen, b: PhoneScreen): boolean {
     case 'telContactEdit':
       return a.contactId === (b as typeof a).contactId;
     case 'telDial':
+    case 'telLive':
       return true;
     case 'search':
     case 'findTime':

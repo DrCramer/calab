@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"github.com/calaba/calaba/server/internal/crr"
 	"github.com/calaba/calaba/server/internal/db"
 	"github.com/calaba/calaba/server/internal/db/sqlc"
+	"github.com/calaba/calaba/server/internal/diskacl"
 	"github.com/calaba/calaba/server/internal/events"
 	"github.com/calaba/calaba/server/internal/identitypolicy"
 	"github.com/calaba/calaba/server/internal/pbconv"
@@ -32,6 +34,7 @@ import (
 	"github.com/calaba/calaba/server/internal/plans"
 	"github.com/calaba/calaba/server/internal/profile"
 	"github.com/calaba/calaba/server/internal/redisx"
+	"github.com/calaba/calaba/server/internal/sip"
 	"github.com/calaba/calaba/server/internal/voice"
 )
 
@@ -46,7 +49,9 @@ type Config struct {
 	CRR                *crr.Policy    // the recording rule's switches: Room.recording_mode (ADR-0181 §10); nil = none
 	PlanContact        string         // Ready.plan_contact
 	BillingSelfServe   bool           // Ready.billing_self_serve (BILLING_ENABLED && BILLING_SELF_SERVE)
-	MaxFileMB          uint32         // Ready.max_file_mb (MAX_FILE_SIZE_MB)
+	// Threads is THREADS_ENABLED (ADR-0192): Ready.threads_enabled, typing in threads; nil = off.
+	Threads   *atomic.Bool
+	MaxFileMB uint32 // Ready.max_file_mb (MAX_FILE_SIZE_MB)
 	// IdentityTransientGrace: how long a session keeps the access it last had while its identity
 	// checks stay undecided (a database stall), ADR-0166; 0 = identityTransientGrace. The same
 	// knob as the RTC sweep's (RTC_IDENTITY_TRANSIENT_GRACE).
@@ -448,7 +453,7 @@ func (h *Hub) routeLocked(st *wsState, wid, id uuid.UUID, ev *v1.DispatchEvent) 
 			}
 		}
 		switch ev.GetEvent().(type) {
-		case *v1.DispatchEvent_VoiceStateUpdate, *v1.DispatchEvent_MessageCreate:
+		case *v1.DispatchEvent_VoiceStateUpdate, *v1.DispatchEvent_MessageCreate, *v1.DispatchEvent_ThreadMessageCreate:
 			// Synced around the delivery below: the person first, then the event about them.
 		default:
 			defer h.syncGuestMembers(st, wid, guestBefore, subject)
@@ -510,9 +515,15 @@ func (h *Hub) routeLocked(st *wsState, wid, id uuid.UUID, ev *v1.DispatchEvent) 
 	case *v1.DispatchEvent_MessageDelete:
 		h.toViewers(sessions, view, parseID(e.MessageDelete.GetRoomId()), id, shared)
 	case *v1.DispatchEvent_MessageReactionAdd:
-		h.toViewers(sessions, view, parseID(e.MessageReactionAdd.GetRoomId()), id, shared)
+		h.toRoomOrThread(sessions, view, parseID(e.MessageReactionAdd.GetRoomId()), parseID(e.MessageReactionAdd.GetThreadRootId()), id, shared)
 	case *v1.DispatchEvent_MessageReactionRemove:
-		h.toViewers(sessions, view, parseID(e.MessageReactionRemove.GetRoomId()), id, shared)
+		h.toRoomOrThread(sessions, view, parseID(e.MessageReactionRemove.GetRoomId()), parseID(e.MessageReactionRemove.GetThreadRootId()), id, shared)
+	case *v1.DispatchEvent_ThreadUpdate:
+		// ADR-0192: the strip under the root — everyone who sees the room.
+		h.toViewers(sessions, view, parseID(e.ThreadUpdate.GetRoomId()), id, shared)
+	case *v1.DispatchEvent_ThreadMessageCreate, *v1.DispatchEvent_ThreadMessageUpdate, *v1.DispatchEvent_ThreadMessageDelete:
+		_ = e
+		h.routeThreadMessage(st, wid, id, sessions, view, guestBefore, ev)
 	case *v1.DispatchEvent_VoiceStreamStart:
 		h.toViewers(sessions, view, parseID(e.VoiceStreamStart.GetRoomId()), id, shared)
 	case *v1.DispatchEvent_VoiceStreamStop:
@@ -539,8 +550,9 @@ func (h *Hub) routeLocked(st *wsState, wid, id uuid.UUID, ev *v1.DispatchEvent) 
 		}
 	case *v1.DispatchEvent_TypingStart:
 		rid, typer := parseID(e.TypingStart.GetRoomId()), parseID(e.TypingStart.GetUserId())
+		root := parseID(e.TypingStart.GetThreadRootId())
 		for _, s := range sessions {
-			if s.user != typer && view(rid, s.user) && s.isSubscribed(rid) && !st.hiddenFrom(s.user, typer) {
+			if s.user != typer && view(rid, s.user) && s.typingTo(rid, root) && !st.hiddenFrom(s.user, typer) {
 				s.dispatchEnc(id, shared)
 			}
 		}
@@ -675,10 +687,11 @@ func (h *Hub) routeLocked(st *wsState, wid, id uuid.UUID, ev *v1.DispatchEvent) 
 			}
 		}
 	case *v1.DispatchEvent_SipCallsChanged:
-		// «Активные звонки» of the telephony settings (ADR-0128): as REST GET …/sip/calls
-		// (MANAGE_INTEGRATIONS, never a guest); bots read the endpoint themselves.
+		// «Сейчас» of the telephony section (ADR-0128, CBF-314 R3): as REST GET …/sip/calls
+		// (MANAGE_INTEGRATIONS or VIEW_JOURNALS, never a guest); bots read the endpoint themselves.
+		// Bits are read per event, so a role change counts for a connected session at once.
 		for _, s := range sessions {
-			if !s.bot && st.members[s.user].Workspace().Has(perm.ManageIntegrations) && st.role(s.user) != perm.RoleGuest {
+			if !s.bot && sip.MayWatchLive(st.members[s.user].Workspace(), st.role(s.user), false) {
 				s.dispatchEnc(id, shared)
 			}
 		}
@@ -691,14 +704,35 @@ func (h *Hub) routeLocked(st *wsState, wid, id uuid.UUID, ev *v1.DispatchEvent) 
 			parties[parseID(p.GetUserId())] = true
 		}
 		rid := parseID(entry.GetCall().GetRoomId())
+		// has_recording per recipient (CBF-314 R6): true only with DISK_VIEW on the recording's
+		// file, from its chain (server-internal, stripped), as REST decides it. The event of a
+		// stored recording goes to those recipients only: to the others it would be an event
+		// about a recording they cannot open.
+		chain := diskacl.FromLevels(e.SipJournalEntry.GetRecordingAccess())
+		stored := e.SipJournalEntry.GetRecordingStored()
+		var plain, played *encEvent
 		for _, s := range sessions {
 			if s.bot || st.role(s.user) == perm.RoleGuest {
 				continue
 			}
 			journal := st.members[s.user].Workspace().Has(perm.ViewJournals) && (rid == uuid.Nil || st.bits(rid, s.user).Has(perm.ViewRoom))
-			if journal || parties[s.user] {
-				s.dispatchEnc(id, shared)
+			if !journal && !parties[s.user] {
+				continue
 			}
+			rec := st.diskSees(s.user, chain)
+			if stored && !rec {
+				continue
+			}
+			enc := &plain
+			if rec {
+				enc = &played
+			}
+			if *enc == nil {
+				x := proto.CloneOf(entry)
+				x.HasRecording = rec
+				*enc = newScopedEnc(wid, &v1.DispatchEvent{Event: &v1.DispatchEvent_SipJournalEntry{SipJournalEntry: &v1.SipJournalChange{Entry: x}}})
+			}
+			s.dispatchEnc(id, *enc)
 		}
 	case *v1.DispatchEvent_WorkspaceBanAdd, *v1.DispatchEvent_WorkspaceBanRemove,
 		*v1.DispatchEvent_WorkspaceReportCreate, *v1.DispatchEvent_WorkspaceReportUpdate:
@@ -758,6 +792,10 @@ func changesVisibility(st *wsState, ev *v1.DispatchEvent) bool {
 		return st.voiceRoom[parseID(vs.GetUserId())] != parseID(vs.GetRoomId())
 	case *v1.DispatchEvent_MessageCreate: // the first message of an author in a room
 		m := e.MessageCreate.GetMessage()
+		rid := parseID(m.GetRoomId())
+		return st.rooms[rid] != nil && !st.isAuthor(rid, parseID(m.GetAuthorId()))
+	case *v1.DispatchEvent_ThreadMessageCreate: // a reply in a thread makes its author a room author too (ADR-0192)
+		m := e.ThreadMessageCreate.GetMessage()
 		rid := parseID(m.GetRoomId())
 		return st.rooms[rid] != nil && !st.isAuthor(rid, parseID(m.GetAuthorId()))
 	case *v1.DispatchEvent_RoomUpdate:
@@ -951,6 +989,116 @@ func (h *Hub) toViewers(sessions []*Session, view func(rid, uid uuid.UUID) bool,
 	}
 }
 
+// toRoomOrThread: an event of a room (root uuid.Nil) to its viewers, or of a reply outside the feed
+// (ADR-0192) to the viewers with that thread open.
+func (h *Hub) toRoomOrThread(sessions []*Session, view func(rid, uid uuid.UUID) bool, rid, root, id uuid.UUID, enc *encEvent) {
+	if root == uuid.Nil {
+		h.toViewers(sessions, view, rid, id, enc)
+		return
+	}
+	for _, s := range sessions {
+		if view(rid, s.user) && s.threadOpen(rid, root) {
+			s.dispatchEnc(id, enc)
+		}
+	}
+}
+
+// routeThreadMessage delivers THREAD_MESSAGE_CREATE / UPDATE / DELETE (ADR-0192 §3) to the
+// viewers of the room that are addressees (notify_user_ids: subscribed = true) or have the thread
+// open (subscribed = false); the list itself never reaches a client. Two encodings at most per
+// event. A new reply's author becomes a room author for guests first, as with MESSAGE_CREATE.
+func (h *Hub) routeThreadMessage(st *wsState, wid, id uuid.UUID, sessions []*Session, view func(rid, uid uuid.UUID) bool,
+	guestBefore map[*Session]map[uuid.UUID]bool, ev *v1.DispatchEvent) {
+	tm, ok := threadMessageOf(ev)
+	if !ok {
+		return
+	}
+	if ev.GetThreadMessageCreate() != nil && st.rooms[tm.room] != nil {
+		st.addAuthor(tm.room, tm.author)
+		h.guestAdds(st, wid, guestBefore, uuid.Nil)
+	}
+	notify := make(map[uuid.UUID]bool, len(tm.notify))
+	for _, u := range tm.notify {
+		notify[parseID(u)] = true
+	}
+	// A command in the thread (ADR-0192 §7): its bot is an addressee and the only one that gets
+	// Message.command — a third encoding, for that bot's sessions.
+	cmdBot := parseID(pbconv.ThreadCommandBot(ev))
+	var plain, addressed, commanded *encEvent
+	for _, s := range sessions {
+		switch {
+		case !view(tm.room, s.user):
+		case notify[s.user] && cmdBot != uuid.Nil && s.user == cmdBot:
+			if commanded == nil {
+				commanded = newScopedEnc(wid, threadMessageFor(ev, true, cmdBot))
+			}
+			s.dispatchEnc(id, commanded)
+		case notify[s.user]:
+			if addressed == nil {
+				addressed = newScopedEnc(wid, threadMessageFor(ev, true, uuid.Nil))
+			}
+			s.dispatchEnc(id, addressed)
+		case s.threadOpen(tm.room, tm.root):
+			if plain == nil {
+				plain = newScopedEnc(wid, threadMessageFor(ev, false, uuid.Nil))
+			}
+			s.dispatchEnc(id, plain)
+		}
+	}
+}
+
+// threadMessage is the routing part of a THREAD_MESSAGE_* event.
+type threadMessage struct {
+	room, root, author uuid.UUID
+	notify             []string
+}
+
+func threadMessageOf(ev *v1.DispatchEvent) (threadMessage, bool) {
+	switch e := ev.GetEvent().(type) {
+	case *v1.DispatchEvent_ThreadMessageCreate:
+		m := e.ThreadMessageCreate.GetMessage()
+		return threadMessage{parseID(m.GetRoomId()), parseID(m.GetThreadRootId()), parseID(m.GetAuthorId()), e.ThreadMessageCreate.GetNotifyUserIds()}, true
+	case *v1.DispatchEvent_ThreadMessageUpdate:
+		m := e.ThreadMessageUpdate.GetMessage()
+		return threadMessage{parseID(m.GetRoomId()), parseID(m.GetThreadRootId()), parseID(m.GetAuthorId()), e.ThreadMessageUpdate.GetNotifyUserIds()}, true
+	case *v1.DispatchEvent_ThreadMessageDelete:
+		d := e.ThreadMessageDelete
+		return threadMessage{parseID(d.GetRoomId()), parseID(d.GetRootId()), uuid.Nil, d.GetNotifyUserIds()}, true
+	}
+	return threadMessage{}, false
+}
+
+// threadMessageFor is a THREAD_MESSAGE_* event as one recipient gets it: without the internal
+// notify_user_ids, with subscribed telling whether the recipient is an addressee, with a command
+// in the thread only for the bot it addresses (ADR-0192 §7).
+func threadMessageFor(ev *v1.DispatchEvent, subscribed bool, recipient uuid.UUID) *v1.DispatchEvent {
+	return pbconv.ThreadMessageFor(ev, subscribed, recipient.String())
+}
+
+// reactionThread is the thread root of a reaction on a reply outside the feed (ADR-0192), else
+// uuid.Nil (and for other events).
+func reactionThread(ev *v1.DispatchEvent) (room, root uuid.UUID) {
+	if a := ev.GetMessageReactionAdd(); a != nil {
+		return parseID(a.GetRoomId()), parseID(a.GetThreadRootId())
+	}
+	if r := ev.GetMessageReactionRemove(); r != nil {
+		return parseID(r.GetRoomId()), parseID(r.GetThreadRootId())
+	}
+	return uuid.Nil, uuid.Nil
+}
+
+// typingTo: TYPING_START in a room goes to the sessions subscribed to the room, in a thread
+// (ADR-0192) only to those with the thread open.
+func (s *Session) typingTo(room, root uuid.UUID) bool {
+	if root != uuid.Nil {
+		return s.threadOpen(room, root)
+	}
+	return s.isSubscribed(room)
+}
+
+// threadsOn reports THREADS_ENABLED (ADR-0192).
+func (h *Hub) threadsOn() bool { return h.cfg.Threads != nil && h.cfg.Threads.Load() }
+
 func (h *Hub) routeUser(uid, id uuid.UUID, ev *v1.DispatchEvent) {
 	sessions := h.ofUser(uid)
 	if len(sessions) == 0 {
@@ -1003,7 +1151,26 @@ func (h *Hub) routeUser(uid, id uuid.UUID, ev *v1.DispatchEvent) {
 	if typing := ev.GetTypingStart(); typing != nil {
 		filtered := make([]*Session, 0, len(sessions))
 		for _, s := range sessions {
-			if s.user != parseID(typing.GetUserId()) && s.isSubscribed(parseID(typing.GetRoomId())) {
+			if s.user != parseID(typing.GetUserId()) && s.typingTo(parseID(typing.GetRoomId()), parseID(typing.GetThreadRootId())) {
+				filtered = append(filtered, s)
+			}
+		}
+		sessions = filtered
+	}
+	// A DM's thread events (ADR-0192): an addressee gets THREAD_MESSAGE_* on every session, anyone
+	// else — and a reaction on a reply outside the feed — only where the thread is open.
+	room, root := reactionThread(ev)
+	if tm, ok := threadMessageOf(ev); ok {
+		addressed := slices.Contains(tm.notify, uid.String())
+		ev = threadMessageFor(ev, addressed, uid) // a command only to the bot it addresses
+		if !addressed {
+			room, root = tm.room, tm.root
+		}
+	}
+	if root != uuid.Nil {
+		filtered := make([]*Session, 0, len(sessions))
+		for _, s := range sessions {
+			if s.threadOpen(room, root) {
 				filtered = append(filtered, s)
 			}
 		}

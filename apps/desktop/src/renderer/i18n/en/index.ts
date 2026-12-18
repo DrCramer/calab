@@ -32,6 +32,7 @@ import { enCanvas } from './canvas';
 import { enCanvasBoard } from './canvasBoard';
 import { enCanvasPhone } from './canvasPhone';
 import { enCanvasComments } from './canvasComments';
+import { enWikiComments } from './wikiComments';
 import { enCanvasShare } from './canvasShare';
 import { enBoards } from './boards';
 import { enBoards2 } from './boards2';
@@ -62,6 +63,7 @@ import { enAi } from './ai';
 import { enSmartTask } from './smartTask';
 import { enTaskSearch } from './taskSearch';
 import { enWebApps } from './webapps';
+import { enThreads } from './threads';
 
 /** English UI strings (ADR-0022): same keys and placeholders as `ru`; glossary docs/i18n-glossary.md. */
 export const en: Dict = {
@@ -87,6 +89,7 @@ export const en: Dict = {
   ...enSmartTask,
   ...enTaskSearch,
   ...enWebApps,
+  ...enThreads,
   ...enDm,
   ...enNotes,
   ...enSearch,
@@ -120,6 +123,8 @@ export const en: Dict = {
   ...enCanvasBoard,
   ...enCanvasPhone,
   ...enCanvasComments,
+
+  ...enWikiComments,
   ...enCanvasShare,
   ...enBoards,
   ...enBoards2,
@@ -324,6 +329,13 @@ export const en: Dict = {
   'roomMenu.settings': 'Settings',
   'room.settingsTitle': 'Room: {name}',
   'room.tabPerms': 'Permissions',
+  'room.access.whoPublic': 'The workspace owner, admins and anyone with the “Manage room” permission can change access',
+  'room.access.whoPrivate': 'Only those given the “Manage room” permission in this room can change access — usually its creator',
+  'room.access.privateRead': 'Only the creator and the people on the list see the room — not even admins',
+  'room.access.noRules': 'No special rules — the workspace roles’ rights apply',
+  'room.access.restFooter': 'Other rights follow the workspace role',
+  'room.accessOpen': 'Room access',
+  'roomMenu.access': 'Access',
   'room.mediaText': '“Workspace default” uses the workspace setting.',
   'room.markRead': 'Mark as read',
   'room.swipeRead': 'Read',
@@ -406,6 +418,7 @@ export const en: Dict = {
   'chat.replyingTo': 'Replying to',
   'chat.replyMissing': 'original message not loaded',
   'chat.copy': 'Copy text',
+  'chat.quote': 'Quote',
   'chat.copied': 'Copied',
   'chat.edit': 'Edit',
   'chat.deleteTitle': 'Delete message',

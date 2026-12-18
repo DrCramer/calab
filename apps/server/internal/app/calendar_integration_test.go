@@ -800,3 +800,69 @@ func TestEventWorkdays(t *testing.T) {
 		t.Fatal("global market series follows the Russian calendar")
 	}
 }
+
+// A meeting made from a mail invitation is found by its iCalendar UID (CBF-310): by its
+// organizer across workspaces, not by others, not once cancelled; duplicates are all returned.
+func TestEventByICalUID(t *testing.T) {
+	c := calSetup(t)
+	start := time.Now().Add(48 * time.Hour).Truncate(time.Minute)
+	mk := func(u *user, ws, uid string) *v1.CalendarEvent {
+		return createEvent(t, u, ws, &v1.CreateCalendarEventRequest{Title: "Invite", StartsAt: ts(start), EndsAt: ts(start.Add(time.Hour)), Tz: "UTC", IcalUid: uid})
+	}
+	byUID := func(u *user, uid string, status int) []*v1.CalendarEvent {
+		var r v1.CalendarEventsByUidResponse
+		u.must(status, "GET", "/api/me/events/by-uid?uid="+url.QueryEscape(uid), nil, &r)
+		return r.GetEvents()
+	}
+	const uid = "abc-123@example.com"
+	ev := mk(c.bob, c.ws.GetId(), uid)
+	if ev.GetIcalUid() != uid {
+		t.Fatalf("ical uid not stored: %q", ev.GetIcalUid())
+	}
+	mk(c.bob, c.ws.GetId(), "other@example.com")
+	if l := byUID(c.bob, uid, 200); len(l) != 1 || l[0].GetId() != ev.GetId() || l[0].GetIcalUid() != uid {
+		t.Fatalf("organizer lookup: %v", l)
+	}
+	if l := byUID(c.carol, uid, 200); len(l) != 0 {
+		t.Fatalf("a stranger found the meeting: %v", l)
+	}
+	// Another workspace of the same user, and a duplicate in the first one.
+	ws2 := createWorkspace(t, c.bob, v1.WorkspaceVisibility_WORKSPACE_VISIBILITY_PRIVATE)
+	ev2 := mk(c.bob, ws2.GetId(), uid)
+	dup := mk(c.bob, c.ws.GetId(), uid)
+	if l := byUID(c.bob, uid, 200); len(l) != 3 {
+		t.Fatalf("want 3 (two workspaces, one duplicate), got %v", l)
+	}
+	c.bob.must(204, "DELETE", "/api/events/"+ev.GetId(), nil, nil)
+	c.bob.must(204, "DELETE", "/api/events/"+dup.GetId(), nil, nil)
+	if l := byUID(c.bob, uid, 200); len(l) != 1 || l[0].GetId() != ev2.GetId() {
+		t.Fatalf("after cancel: %v", l)
+	}
+	// A colleague's meeting with the same UID (made earlier, bob invited): carol finds hers, bob finds
+	// both with his own first; it cannot be changed by bob, and once he declines it is gone from his list.
+	const shared = "shared-777@example.com"
+	theirs := createEvent(t, c.carol, c.ws.GetId(), &v1.CreateCalendarEventRequest{Title: "Theirs", StartsAt: ts(start), EndsAt: ts(start.Add(time.Hour)),
+		Tz: "UTC", IcalUid: shared, Attendees: []*v1.CalendarEventAttendeeInput{att(c.bob.id, true)}})
+	if l := byUID(c.bob, shared, 200); len(l) != 1 || l[0].GetId() != theirs.GetId() || l[0].GetCanEdit() {
+		t.Fatalf("attendee lookup: %v", l)
+	}
+	if l := byUID(c.gus, shared, 200); len(l) != 0 {
+		t.Fatalf("a guest found the meeting: %v", l)
+	}
+	mine := mk(c.bob, c.ws.GetId(), shared)
+	if l := byUID(c.bob, shared, 200); len(l) != 2 || l[0].GetId() != mine.GetId() {
+		t.Fatalf("own meeting must come first: %v", l)
+	}
+	title := "Hijacked"
+	c.bob.must(403, "PATCH", "/api/events/"+theirs.GetId(), &v1.UpdateCalendarEventRequest{Title: &title}, nil)
+	c.bob.must(200, "PUT", "/api/events/"+theirs.GetId()+"/rsvp", &v1.RsvpCalendarEventRequest{Status: v1.AttendeeStatus_ATTENDEE_STATUS_DECLINED}, nil)
+	if l := byUID(c.bob, shared, 200); len(l) != 1 || l[0].GetId() != mine.GetId() {
+		t.Fatalf("a declined meeting is not in my calendar: %v", l)
+	}
+	if l := byUID(c.carol, shared, 200); len(l) != 1 || l[0].GetId() != theirs.GetId() {
+		t.Fatalf("the other organizer sees only hers: %v", l)
+	}
+	byUID(c.bob, "", 422)
+	byUID(c.bob, strings.Repeat("x", 256), 422)
+	c.bob.must(422, "POST", "/api/workspaces/"+c.ws.GetId()+"/events", &v1.CreateCalendarEventRequest{Title: "x", StartsAt: ts(start), EndsAt: ts(start.Add(time.Hour)), IcalUid: "a\nb"}, nil)
+}

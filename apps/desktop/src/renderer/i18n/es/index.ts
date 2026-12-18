@@ -32,6 +32,7 @@ import { esCanvas } from './canvas';
 import { esCanvasBoard } from './canvasBoard';
 import { esCanvasPhone } from './canvasPhone';
 import { esCanvasComments } from './canvasComments';
+import { esWikiComments } from './wikiComments';
 import { esCanvasShare } from './canvasShare';
 import { esBoards } from './boards';
 import { esBoards2 } from './boards2';
@@ -62,6 +63,7 @@ import { esAi } from './ai';
 import { esSmartTask } from './smartTask';
 import { esTaskSearch } from './taskSearch';
 import { esWebApps } from './webapps';
+import { esThreads } from './threads';
 
 /** Spanish UI strings (ADR-0022): same keys and placeholders as `ru`/`en`; glossary docs/i18n-glossary.md. */
 export const es: Dict = {
@@ -87,6 +89,7 @@ export const es: Dict = {
   ...esSmartTask,
   ...esTaskSearch,
   ...esWebApps,
+  ...esThreads,
   ...esDm,
   ...esNotes,
   ...esSearch,
@@ -120,6 +123,8 @@ export const es: Dict = {
   ...esCanvasBoard,
   ...esCanvasPhone,
   ...esCanvasComments,
+
+  ...esWikiComments,
   ...esCanvasShare,
   ...esBoards,
   ...esBoards2,
@@ -324,6 +329,13 @@ export const es: Dict = {
   'roomMenu.settings': 'Ajustes',
   'room.settingsTitle': 'Sala: {name}',
   'room.tabPerms': 'Permisos',
+  'room.access.whoPublic': 'Pueden cambiar el acceso el propietario del espacio, los administradores y quienes tengan el permiso «Gestionar sala»',
+  'room.access.whoPrivate': 'Solo pueden cambiar el acceso quienes tengan en esta sala el permiso «Gestionar sala», normalmente su autor',
+  'room.access.privateRead': 'Solo el autor y las personas de la lista ven la sala, ni siquiera los administradores',
+  'room.access.noRules': 'Sin reglas especiales: se aplican los derechos de los roles del espacio',
+  'room.access.restFooter': 'Los demás derechos siguen el rol del espacio',
+  'room.accessOpen': 'Acceso a la sala',
+  'roomMenu.access': 'Acceso',
   'room.mediaText': '«Predeterminado del espacio» usa el ajuste del espacio.',
   'room.markRead': 'Marcar como leído',
   'room.swipeRead': 'Leído',
@@ -406,6 +418,7 @@ export const es: Dict = {
   'chat.replyingTo': 'Respondiendo a',
   'chat.replyMissing': 'mensaje original no cargado',
   'chat.copy': 'Copiar texto',
+  'chat.quote': 'Citar',
   'chat.copied': 'Copiado',
   'chat.edit': 'Editar',
   'chat.deleteTitle': 'Eliminar mensaje',

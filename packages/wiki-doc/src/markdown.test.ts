@@ -83,6 +83,19 @@ describe('toMarkdown', () => {
       ].join('\n'),
     );
   });
+
+  it('writes audio: a voice note keeps its duration and waveform, a file its name (CBF-301)', () => {
+    const md = toMarkdown(
+      doc(
+        { type: 'audio', attrs: { fileId: 'f2', title: '', durationMs: 5010, waveform: 'AAEC' } },
+        { type: 'audio', attrs: { fileId: 'f3', title: 'Джингл' } },
+        { type: 'audio', attrs: { fileId: 'f4' } },
+      ),
+    );
+    expect(md).toBe('![audio](calaba-audio:f2 "=5010 AAEC")\n\n![Джингл](calaba-audio:f3)\n\n![audio](calaba-audio:f4)\n');
+    // A caller may point the URL somewhere real (export); the rest of the line is the same.
+    expect(toMarkdown(doc({ type: 'audio', attrs: { fileId: 'f3', title: 'Джингл' } }), { audioUrl: (id) => `/api/files/${id}` })).toBe('![Джингл](/api/files/f3)\n');
+  });
 });
 
 describe('fromMarkdown', () => {
@@ -128,6 +141,29 @@ describe('fromMarkdown', () => {
     expect(JSON.stringify(d)).not.toContain('"image"');
   });
 
+  it('parses tables with any GFM delimiter row (one dash, colons) and setext `=` headings', () => {
+    // Bots write `|:-|`, `|:-:|` and single-dash rows as often as `|---|` (CBF-300).
+    for (const sep of ['|:-|:-|', '|:-:|:-:|', '| - | - |', '| --- | --- |']) {
+      const d = fromMarkdown(`Текст:\n| А | Б |\n${sep}\n| 1 | 2 |`);
+      expect(d.content?.[0]?.type, sep).toBe('paragraph');
+      expect(d.content?.[1]?.type, sep).toBe('table');
+    }
+    // A dash line with text after it is a list item, not a delimiter row.
+    expect(fromMarkdown('Цена | количество\n- подробнее').content?.map((n) => n.type)).toEqual(['paragraph', 'bulletList']);
+    // Setext: the last paragraph line becomes an H1, the rest of the paragraph stays.
+    const s = fromMarkdown('первая\nЗаголовок\n=====\nтекст');
+    expect(s.content?.map((n) => n.type)).toEqual(['paragraph', 'heading', 'paragraph']);
+    expect(s.content?.[1]).toEqual({ type: 'heading', attrs: { level: 1 }, content: [t('Заголовок')] });
+  });
+
+  it('parses a table inside a list item (an indented row after the text)', () => {
+    const d = fromMarkdown('- пункт\n  | А | Б |\n  | - | - |\n  | 1 | 2 |');
+    const item = d.content?.[0]?.content?.[0];
+    expect(d.content?.[0]?.type).toBe('bulletList');
+    expect(item?.content?.[0]).toEqual(p(t('пункт')));
+    expect(item?.content?.[1]?.type).toBe('table');
+  });
+
   it('round-trips the serializer output', () => {
     const src = doc(
       { type: 'heading', attrs: { level: 2 }, content: [t('H')] },
@@ -136,6 +172,24 @@ describe('fromMarkdown', () => {
       { type: 'codeBlock', attrs: { language: 'js' }, content: [t('x()')] },
     );
     expect(fromMarkdown(toMarkdown(src))).toEqual(src);
+  });
+
+  it('parses audio lines of our scheme and round-trips audio nodes (CBF-301)', () => {
+    const d = fromMarkdown('Before\n\n![audio](calaba-audio:f2 "=5010 AAEC")\n\n![Джингл](calaba-audio:f3)\n\nAfter');
+    expect(d.content).toEqual([
+      p(t('Before')),
+      { type: 'audio', attrs: { fileId: 'f2', title: '', durationMs: 5010, waveform: 'AAEC' } },
+      { type: 'audio', attrs: { fileId: 'f3', title: 'Джингл' } },
+      p(t('After')),
+    ]);
+    // The whole node survives export → import unchanged (defaults; no options needed).
+    expect(fromMarkdown(toMarkdown(d))).toEqual(d);
+    // Not ours: any other scheme stays out of the doc (old documents never grow audio).
+    expect(JSON.stringify(fromMarkdown('![a](https://x.io/note.mp3)'))).not.toContain('"audio"');
+    // An audio line inside a list item opens the schema's paragraph first (like images).
+    const list = fromMarkdown('- ![audio](calaba-audio:f9)');
+    expect(list.content?.[0]).toMatchObject({ type: 'bulletList' });
+    expect(JSON.stringify(list)).toContain('"audio"');
   });
 
   it('returns one empty paragraph for empty input', () => {

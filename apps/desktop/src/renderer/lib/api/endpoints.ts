@@ -61,6 +61,7 @@ import {
   ListCalendarEventsResponseSchema,
   RsvpCalendarEventRequestSchema,
   TodayCalendarEventsResponseSchema,
+  CalendarEventsByUidResponseSchema,
   UpdateCalendarEventRequestSchema,
   type AttendeeStatus,
   CreateSoundRequestSchema,
@@ -136,7 +137,13 @@ import {
   ListMembersResponseSchema,
   ListMessageReadersResponseSchema,
   ListMessagesResponseSchema,
+  GetThreadResponseSchema,
+  ListThreadsResponseSchema,
+  ThreadStateSchema,
+  UpdateThreadReadRequestSchema,
+  UpdateThreadSubscriptionRequestSchema,
   ListTaskNoticesResponseSchema,
+  ListWikiNoticesResponseSchema,
   InboxDismissSchema,
   InboxReadSchema,
   ListReactionUsersResponseSchema,
@@ -338,11 +345,15 @@ export const api = {
     setVoiceMute: (init: { muted: boolean; deafened: boolean }) =>
       call('PUT', '/api/me/voice-mute', VoiceMuteSchema, body(VoiceMuteSchema, init)),
     /** Messages mentioning me in rooms I can view, newest first (cursor `before`, limit ≤ 100). */
-    mentions: (p: { limit?: number; before?: string; workspace_id?: string }, signal?: AbortSignal) =>
+    /** `threads: 1` (ADR-0192, only with READY.threads_enabled): mentions in replies outside the feed too. */
+    mentions: (p: { limit?: number; before?: string; workspace_id?: string; threads?: 1 }, signal?: AbortSignal) =>
       call('GET', `/api/me/mentions${qs(p)}`, ListMessagesResponseSchema, undefined, signal),
     /** My task notices (ADR-0141), newest first, of tasks I see now (cursor `before`, limit ≤ 100). */
     taskNotices: (p: { limit?: number; before?: string; unread?: 1 }, signal?: AbortSignal) =>
       call('GET', `/api/me/task-notices${qs(p)}`, ListTaskNoticesResponseSchema, undefined, signal),
+    /** My wiki notices (CBF-303), newest first (cursor `before`, limit ≤ 100). */
+    wikiNotices: (p: { limit?: number; before?: string; unread?: 1 }, signal?: AbortSignal) =>
+      call('GET', `/api/me/wiki-notices${qs(p)}`, ListWikiNoticesResponseSchema, undefined, signal),
     /** CBF-155: the ✕ on «Упоминания» cards (≤ 100 ids of each kind) → 204; INBOX_DISMISS to my sessions. */
     dismissInbox: (init: MessageInitShape<typeof InboxDismissSchema>) => callEmpty('POST', '/api/me/inbox/dismiss', body(InboxDismissSchema, init)),
     /** ADR-0176: my unread tasks among `taskIds` (≤ 100), or all of them, become read → the ones that were unread; INBOX_READ to my sessions. */
@@ -557,6 +568,8 @@ export const api = {
     deleteComment: (id: string, commentId: string) => callEmpty('DELETE', `/api/events/${id}/comments/${commentId}`),
     /** My upcoming meetings of today in `tz`, across workspaces (the calendar icon's number). */
     today: (tz: string) => call('GET', `/api/me/events/today${qs({ tz })}`, TodayCalendarEventsResponseSchema),
+    /** My live meetings made from the mail invitation with this iCalendar UID, in all my workspaces (CBF-310). */
+    byUid: (uid: string, signal?: AbortSignal) => call('GET', `/api/me/events/by-uid${qs({ uid })}`, CalendarEventsByUidResponseSchema, undefined, signal),
     /** External attendee's answer page (public, no login): preview and answer by the signed token. */
     rsvpPreview: (token: string) => call('GET', `/api/event-rsvp${qs({ t: token })}`, EventRsvpTokenResponseSchema),
     rsvpAnswer: (token: string) => call('POST', '/api/event-rsvp', EventRsvpTokenResponseSchema, body(EventRsvpTokenRequestSchema, { token })),
@@ -736,7 +749,8 @@ export const api = {
     /** Confirms a REQUEST_CONTACT button (ADR-0100): the server sends my contact from the profile. */
     shareContact: (id: string, buttonId: string) =>
       call('POST', `/api/messages/${id}/buttons/${encodeURIComponent(buttonId)}/contact`, ShareContactResponseSchema),
-    list: (roomId: string, p: { before?: string; after?: string; limit?: number }, signal?: AbortSignal) =>
+    /** `threads: 1` (ADR-0192): the page also holds placeholders of deleted roots whose thread lives on. */
+    list: (roomId: string, p: { before?: string; after?: string; limit?: number; threads?: 1 }, signal?: AbortSignal) =>
       call('GET', `/api/rooms/${roomId}/messages${qs(p)}`, ListMessagesResponseSchema, undefined, signal),
     create: (roomId: string, init: MessageInitShape<typeof CreateMessageRequestSchema>) =>
       call('POST', `/api/rooms/${roomId}/messages`, CreateMessageResponseSchema, body(CreateMessageRequestSchema, init)),
@@ -752,13 +766,13 @@ export const api = {
     /** «Прочитали» (ADR-0140): who saw my message and when — the author only. */
     readers: (roomId: string, id: string, signal?: AbortSignal) =>
       call('GET', `/api/rooms/${roomId}/messages/${id}/readers`, ListMessageReadersResponseSchema, undefined, signal),
-    /** Full-text search in one room (newest first, cursor `before`). */
-    searchRoom: (roomId: string, p: { q: string; before?: string; limit?: number }, signal?: AbortSignal) =>
+    /** Full-text search in one room (newest first, cursor `before`); `threads: 1` — thread replies too (ADR-0192). */
+    searchRoom: (roomId: string, p: { q: string; before?: string; limit?: number; threads?: 1 }, signal?: AbortSignal) =>
       call('GET', `/api/rooms/${roomId}/messages${qs(p)}`, ListMessagesResponseSchema, undefined, signal),
     /** Full-text search over every room of a workspace the caller can view. */
     searchWorkspace: (
       workspaceId: string,
-      p: { q: string; room_id?: string; author_id?: string; before?: string; limit?: number },
+      p: { q: string; room_id?: string; author_id?: string; before?: string; limit?: number; threads?: 1 },
       signal?: AbortSignal,
     ) => call('GET', `/api/workspaces/${workspaceId}/messages/search${qs(p)}`, ListMessagesResponseSchema, undefined, signal),
     /** Who reacted with `emoji` (the chip tooltip), paged by `after` = the last user id. */
@@ -772,6 +786,24 @@ export const api = {
     setEmbedsHidden: (id: string, hidden: boolean) =>
       call('PUT', `/api/messages/${id}/embeds-hidden`, UpdateMessageResponseSchema, body(SetEmbedsHiddenRequestSchema, { hidden })),
     pins: (roomId: string) => call('GET', `/api/rooms/${roomId}/pins`, ListMessagesResponseSchema),
+  },
+  /** Message threads (ADR-0192 §3); replies are sent by messages.create with `threadRootId`. */
+  threads: {
+    /** The root (a placeholder when deleted) and a page of replies: newest first without a cursor / with `before`, ascending with `after`. */
+    get: (roomId: string, rootId: string, p: { before?: string; after?: string; limit?: number }, signal?: AbortSignal) =>
+      call('GET', `/api/rooms/${roomId}/threads/${rootId}${qs(p)}`, GetThreadResponseSchema, undefined, signal),
+    /** Moves my thread read marker forward (a no-op without a subscription); 204. */
+    read: (roomId: string, rootId: string, replyId: string) =>
+      callEmpty('PUT', `/api/rooms/${roomId}/threads/${rootId}/read`, body(UpdateThreadReadRequestSchema, { replyId })),
+    /** «Включить / выключить уведомления об ответах» → my ThreadState; 404 when the thread is gone. */
+    subscribe: (roomId: string, rootId: string, subscribed: boolean) =>
+      call('PUT', `/api/rooms/${roomId}/threads/${rootId}/subscription`, ThreadStateSchema, body(UpdateThreadSubscriptionRequestSchema, { subscribed })),
+    /**
+     * «Треды»: the threads I follow in a workspace (`workspaceId`) or in my DMs (`dm`), the latest reply
+     * first; `before` = the last item's last reply id.
+     */
+    mine: (scope: { workspaceId: string } | { dm: true }, p: { before?: string; limit?: number }, signal?: AbortSignal) =>
+      call('GET', `/api/me/threads${qs({ ...('dm' in scope ? { dm: 1 } : { workspace_id: scope.workspaceId }), ...p })}`, ListThreadsResponseSchema, undefined, signal),
   },
   /** Direct messages (ADR-0020); their messages use the room endpoints above. */
   dms: {
@@ -836,13 +868,13 @@ export const api = {
     /**
      * «Телефония → Недавние» (ADR-0137 §1): a page of the journal, newest first — my calls
      * (scope mine) or the workspace's (scope all, VIEW_JOURNALS; `user` = one employee's); `filter`
-     * missed / in / out; `q` digits of a number (names with T2); `from`/`to` RFC 3339; 403 for all
+     * missed / in / out / recorded (a recording I may play, `hasRecording`); `q` digits of a number (names with T2); `from`/`to` RFC 3339; 403 for all
      * without VIEW_JOURNALS. The detail adds the call's events and its recording (if I may hear it);
      * `seen` zeroes my missed badge (SIP_MISSED_CHANGED to my other devices).
      */
     journalList: (
       workspaceId: string,
-      p: { scope: 'mine' | 'all'; filter?: 'missed' | 'in' | 'out'; user?: string; q?: string; from?: string; to?: string; cursor?: string; limit?: number },
+      p: { scope: 'mine' | 'all'; filter?: 'missed' | 'recorded' | 'in' | 'out'; user?: string; q?: string; from?: string; to?: string; cursor?: string; limit?: number },
       signal?: AbortSignal,
     ) => call('GET', `/api/workspaces/${workspaceId}/sip/journal${qs(p)}`, ListSipJournalResponseSchema, undefined, signal),
     journalEntry: (workspaceId: string, callId: string, signal?: AbortSignal) =>
@@ -986,6 +1018,14 @@ export const api = {
       call('POST', `/api/rooms/${roomId}/recordings/${recordingId}/recheck`, RetryRecordingResponseSchema),
     reupload: (roomId: string, recordingId: string) =>
       call('POST', `/api/rooms/${roomId}/recordings/${recordingId}/reupload`, RetryRecordingResponseSchema),
+    /**
+     * «Перезапустить транскрибацию и саммари» (CBF-280): the starter, the owner, MANAGE_MESSAGES
+     * or MANAGE_RECORDINGS; the audio is sent to GPTunneL again as a new recording, the new result
+     * replaces the stored one once it arrives. 409 CONFLICT (still processing / changed) |
+     * FILE_GONE (no audio left) | NOT_PAIRED; the card follows by MESSAGE_UPDATE.
+     */
+    retranscribe: (roomId: string, recordingId: string) =>
+      call('POST', `/api/rooms/${roomId}/recordings/${recordingId}/retranscribe`, RetryRecordingResponseSchema),
     /** The transcript kept on the server (docs/09 #47): VIEW_ROOM; 404 when there is none / deleted. */
     transcript: (roomId: string, recordingId: string, signal?: AbortSignal) =>
       call('GET', `/api/rooms/${roomId}/recordings/${recordingId}/transcript`, GetRecordingTranscriptResponseSchema, undefined, signal),

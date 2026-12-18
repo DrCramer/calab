@@ -27,7 +27,9 @@ import { installFileViewLeave } from '../disk/office/fileTabs';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useMobile } from '../../lib/mobile';
 import { MobileShell } from './MobileShell';
-import { MEMBERS_COLUMN_MIN, useUi } from '../../stores/ui';
+import { MEMBERS_COLUMN_MIN, THREAD_COLUMN_MIN, useUi } from '../../stores/ui';
+import { ThreadPanel } from '../chat/thread/ThreadPanel';
+import { ThreadsList } from '../chat/thread/ThreadsList';
 import { useMemberRoles, useWorkspaces } from '../../stores/workspaces';
 import { ChatPane } from '../chat/ChatPane';
 import { DmPick, useActiveDm } from '../dm/DmHome';
@@ -127,7 +129,13 @@ function ShellLayout(): ReactNode {
   const appId = useOpenApp(home ? null : wsId);
   // «Результаты поиска» (ADR-0062 §4): the right panel in place of the members list.
   const searchOpen = useSearchPanel((s) => s.open);
+  // The open thread (ADR-0192 §8): the right slot, `thread ?? search ?? members`, for the room on screen.
+  const threadRoom = useUi((s) => s.thread?.roomId ?? '');
+  const threadWide = useMediaQuery(`(min-width: ${THREAD_COLUMN_MIN}px)`);
+  const threadVariant = threadWide ? 'column' : 'floating';
   const searchSeq = useSearchPanel((s) => s.seq);
+  // «Треды» (ADR-0192 §8) in the content slot instead of the room / DM of its scope.
+  const threadsList = useUi((s) => s.threadsList);
   // «Почта» (ADR-0088 §8): personal and local — it covers the column and the centre whatever the
   // workspace, and does not wait for the Calab server (the mail engine is on this computer).
   const mailOn = useMailUi((s) => s.active) && MAIL_ENABLED;
@@ -225,8 +233,17 @@ function ShellLayout(): ReactNode {
             <DmSidebar />
             <SidebarResize />
             <div className="mat-content relative flex min-w-0 flex-1">
-              {dmId ? <ChatPane key={dmId} workspaceId="" roomId={dmId} /> : <DmPick />}
-              {searchOpen ? <SearchResultsPanel key={searchSeq} floating={!wide} /> : null}
+              {threadsList === HOME ? (
+                <>
+                  <ThreadsList scope={HOME} />
+                  {searchOpen ? <SearchResultsPanel key={searchSeq} floating={!wide} /> : null}
+                </>
+              ) : (
+                <>
+                  {dmId ? <ChatPane key={dmId} workspaceId="" roomId={dmId} /> : <DmPick />}
+                  {dmId && threadRoom === dmId ? <ThreadPanel workspaceId="" variant={threadVariant} /> : searchOpen ? <SearchResultsPanel key={searchSeq} floating={!wide} /> : null}
+                </>
+              )}
             </div>
           </div>
         ) : hasWs && wsId && appId ? (
@@ -276,12 +293,22 @@ function ShellLayout(): ReactNode {
                     <MembersPanel workspaceId={wsId} />
                   ) : null}
                 </>
+              ) : threadsList === wsId ? (
+                <>
+                  <ThreadsList scope={wsId} />
+                  {searchOpen ? <SearchResultsPanel key={searchSeq} floating={!wide} /> : null}
+                </>
               ) : archived ? (
-                <ArchivedChat key={archived.id} workspaceId={wsId} room={archived} />
+                <>
+                  <ArchivedChat key={archived.id} workspaceId={wsId} room={archived} />
+                  {threadRoom === archived.id ? <ThreadPanel workspaceId={wsId} variant={threadVariant} /> : null}
+                </>
               ) : (
                 <>
                   {roomId ? <ChatPane key={roomId} workspaceId={wsId} roomId={roomId} /> : <NoRoom workspaceId={wsId} />}
-                  {searchOpen ? (
+                  {roomId && threadRoom === roomId ? (
+                    <ThreadPanel workspaceId={wsId} variant={threadVariant} />
+                  ) : searchOpen ? (
                     <SearchResultsPanel key={searchSeq} floating={!wide} />
                   ) : (
                     <>

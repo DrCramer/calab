@@ -7,7 +7,7 @@ import {
 } from '@calaba/protocol';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { PttBinding } from '../../shared/ipc';
+import type { PttBinding, SoundHotkeyBinding } from '../../shared/ipc';
 import { PTT_RELEASE_DEFAULT_MS } from '../lib/pttRelease';
 import { AUTO_MUTE_DEFAULT, normalizeAutoMute, type AutoMuteSec } from '../lib/autoMute';
 import type { EchoMode } from '../lib/media/echo';
@@ -18,8 +18,11 @@ import { DEFAULT_CAMERA_EFFECTS, type CameraEffects } from '../lib/media/backgro
 import type { LocalePref } from '../i18n/types';
 import { DEFAULT_PINNED, migratePinned, normalizeOrder, normalizePinned, type PhoneTab } from '../lib/phoneNav';
 import { isDiskSort, isDiskView, type DiskSort, type DiskView } from '../lib/disk';
+import { normalizeRate, type PlaybackRate } from '../lib/chatMedia';
+import { normalizeVolume } from '../lib/audioVolume';
 import type { OpenChatSound } from '../lib/chatSound';
 import type { SoundName } from '../lib/sounds';
+import { normalizeHotkeys } from '../lib/soundHotkeys';
 import type { Combo, HotkeyAction } from '../lib/shortcuts';
 import type { StatusChoice } from '../services/customStatus';
 import type { UpdateNag } from '../features/shell/updateBarModel';
@@ -62,6 +65,12 @@ export interface Prefs {
   hideNoVideo: boolean;
   /** Volume of everyone in voice, 0..1 (headphones ▾); multiplies the per-user volume, element.volume only. */
   outputVolume: number;
+  /** Chat audio player (files, voice messages): volume 0..1 of the one media element, not of calls. */
+  audioVolume: number;
+  /** The speaker icon's mute; `audioVolume` is kept, so unmuting restores the level. */
+  audioMuted: boolean;
+  /** Chat audio player speed (pitch preserved), shared by every player. */
+  audioRate: PlaybackRate;
   /** Push-to-talk or voice activation: per device (owner, CBF-180), see services/profile.ts. */
   micMode: MicMode;
   /**
@@ -88,6 +97,8 @@ export interface Prefs {
   contentHint: ScreenShareContentHint;
   /** «Кодек стрима» (ADR-0032): auto = by hardware (H.264 unless AV1/VP9 is the hardware encoder). */
   streamCodec: CodecPref;
+  /** «Рамка при демонстрации» (CBF-275): a frame around the shared screen, out of the capture. */
+  streamFrame: boolean;
   notifyMentions: boolean;
   notifyAll: boolean;
   /** Master switch for event sounds (docs/09 #29, «Звуки»). */
@@ -137,6 +148,11 @@ export interface Prefs {
   soundboardFavorites: string[];
   /** Presses per sound id on this device («Часто используемые»). */
   soundboardUsage: Record<string, number>;
+  /**
+   * Sound hotkeys (CBF-317), device-local: sound id → its key (`key` = uiohook code on the
+   * desktop, `dom` = KeyboardEvent.code on the web; at most SOUND_HOTKEY_MAX of them).
+   */
+  soundboardHotkeys: Record<string, SoundHotkeyBinding>;
   /** The update bar's «Позже» / «×» (features/shell/updateBarModel.ts, docs/09 #125); null = never pressed. */
   updateNag: UpdateNag | null;
   /**
@@ -146,6 +162,8 @@ export interface Prefs {
   billingMarket: Record<string, 'global' | 'ru'>;
   /** «Гости — N» in the members column, per workspace: the viewer's choice; unset = open up to 5 guests (ADR-0098 §3). */
   guestsOpen: Record<string, boolean>;
+  /** «Осталось настроить» of «Телефония» hidden with «×», per workspace (CBF-314 C7). */
+  telSetupHidden: Record<string, true>;
   /** «Виброотклик» (phone only, lib/haptics.ts): ticks on taps, toggles, swipe thresholds, long-press menus. */
   haptics: boolean;
   /** «Островок: сворачивать в аватар вне раздела Команда» (ADR-0146, desktop): off = the full island on every screen. */
@@ -178,6 +196,9 @@ const DEFAULTS: Prefs = {
   hideSelf: false,
   hideNoVideo: false,
   outputVolume: 1,
+  audioVolume: 1,
+  audioMuted: false,
+  audioRate: 1,
   micMode: 'voice',
   micModeLocal: false,
   thresholdDb: -50,
@@ -191,6 +212,7 @@ const DEFAULTS: Prefs = {
   streamPreset: ScreenSharePreset.H1080,
   contentHint: 'detail',
   streamCodec: 'auto',
+  streamFrame: true,
   notifyMentions: true,
   notifyAll: false,
   voiceSounds: true,
@@ -217,9 +239,11 @@ const DEFAULTS: Prefs = {
   soundboardMuteOthers: false,
   soundboardFavorites: [],
   soundboardUsage: {},
+  soundboardHotkeys: {},
   updateNag: null,
   billingMarket: {},
   guestsOpen: {},
+  telSetupHidden: {},
   haptics: true,
   islandCollapse: true,
   phonePinnedTabs: [...DEFAULT_PINNED],
@@ -264,6 +288,10 @@ export const usePrefs = create<PrefsState>()(
         diskView: isDiskView(p.diskView) ? p.diskView : current.diskView,
         diskSort: isDiskSort(p.diskSort) ? p.diskSort : current.diskSort,
         weekStartsOn: p.weekStartsOn === 0 ? 0 : 1,
+        audioVolume: normalizeVolume(p.audioVolume),
+        audioMuted: p.audioMuted === true,
+        audioRate: normalizeRate(p.audioRate),
+        soundboardHotkeys: normalizeHotkeys(p.soundboardHotkeys, p.pttBinding ?? null),
       };
     },
     // Musician mode is never stored on (ADR-0052: it lasts until I leave voice).

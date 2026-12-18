@@ -374,4 +374,7 @@ export const zhCalendar: DictShape<typeof ruCalendar> = {
   'ext.rsvpReadOnly': "日历为只读——无法回复",
   'ext.create': "在 Calab 创建会议",
   'ext.outside': "不在本空间：{list}",
+  'cal.fromMessage': '安排会议',
+  'cal.fromFragment': '就所选内容安排会议',
+  'cal.fromMessage.title': '会议：{title}',
 };

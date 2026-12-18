@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { nextRate, type PlaybackRate } from '../lib/chatMedia';
+import { usePrefs } from './prefs';
 
 /**
  * The chat audio player (docs/09 #41, docs/08 «Медиа в чате»): one track at a time, app-wide.
@@ -21,12 +22,17 @@ export interface Track {
   /** Shown instead of the file name's title / performer (a voice message: author, «Голосовое сообщение»). */
   title?: string;
   subtitle?: string;
+  /**
+   * Resolves the playable URL of this track where the default app file path is wrong (a public
+   * wiki page: its own unauthenticated files route); the driver uses it instead of mediaUrl.
+   */
+  src?: () => Promise<string>;
 }
 
 /** What the store asks of the media element (a fake in unit tests). */
 export interface MediaDriver {
-  /** Point the element at a file (the URL may resolve asynchronously). */
-  load(fileId: string, startAt: number, rate: PlaybackRate): void;
+  /** Point the element at a file (the URL may resolve asynchronously; `src` overrides the path). */
+  load(fileId: string, startAt: number, rate: PlaybackRate, src?: (() => Promise<string>) | null): void;
   play(): Promise<void>;
   pause(): void;
   seek(sec: number): void;
@@ -129,7 +135,7 @@ export const usePlayer = create<PlayerState>()((set, get) => {
     pauseVideo();
     visible.clear();
     set({ track, playing: true, position: at, duration: get().durations[track.fileId] ?? 0, error: false, inView: false });
-    d?.load(track.fileId, at, get().rate);
+    d?.load(track.fileId, at, get().rate, track.src);
     void d?.play().catch(() => {
       if (same(get().track, track)) set({ playing: false });
     });
@@ -139,7 +145,7 @@ export const usePlayer = create<PlayerState>()((set, get) => {
     playing: false,
     position: 0,
     duration: 0,
-    rate: 1,
+    rate: usePrefs.getState().audioRate,
     error: false,
     inView: false,
     durations: {},
@@ -178,6 +184,7 @@ export const usePlayer = create<PlayerState>()((set, get) => {
     cycleRate: () => {
       const rate = nextRate(get().rate);
       getDriver()?.setRate(rate);
+      usePrefs.getState().setPrefs({ audioRate: rate });
       set({ rate });
     },
     close: () => {

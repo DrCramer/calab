@@ -2,11 +2,11 @@ import { BoardFeature, type Board } from '@calaba/protocol';
 import type { MatchCtx } from '../../lib/boards/filter';
 import type { BoardsData } from '../../lib/boards/reducers';
 import { GROUP_ROW, timelineRows } from '../../lib/boards/timeline';
-import { subtasksShown, type BoardPrefs, type ViewKind } from '../../stores/boardsUi';
+import { type BoardPrefs, type ViewKind } from '../../stores/boardsUi';
 import { featureOn, sortOn } from '../../lib/boards/features';
 import { sortColumnIds } from './columnSort';
 import { boardPool, listItems, navIds } from './ListView';
-import { columnsOf, visibleColumn, visibleTasks } from './model';
+import { columnsOf, matchingParents, visibleColumn, visibleTasks } from './model';
 
 /**
  * The full-screen task's «3 / 24» and ↑/↓ (J/K) (docs/08 «Доски задач», owner 14.10, Linear):
@@ -17,8 +17,11 @@ import { columnsOf, visibleColumn, visibleTasks } from './model';
 export function boardOrder(s: BoardsData, b: Board, prefs: BoardPrefs, kind: ViewKind, ctx: MatchCtx, workspaceId: string): string[] {
   if (kind === 'kanban') {
     const sort = sortOn(prefs.sort, b.disabledFeatures) ? prefs.sort : 'manual';
-    const noSubs = featureOn(b.disabledFeatures, BoardFeature.SUBTASKS) && !subtasksShown(prefs);
-    return columnsOf(b, prefs).shown.flatMap((st) => [...sortColumnIds(visibleColumn(s, b.id, st.id, prefs.filter, ctx, noSubs), s.tasks, sort)]);
+    // CBF-277: subtask cards are not drawn (they live in the parent's card); a parent kept by a
+    // matching subtask stays in the order the same way the column shows it. SUBTASKS off: plain cards.
+    const noSubs = featureOn(b.disabledFeatures, BoardFeature.SUBTASKS);
+    const parents = matchingParents(s, b.id, prefs.filter, ctx);
+    return columnsOf(b, prefs).shown.flatMap((st) => [...sortColumnIds(visibleColumn(s, b.id, st.id, prefs.filter, ctx, noSubs, parents), s.tasks, sort)]);
   }
   const tasks = visibleTasks(s, b, prefs, ctx);
   if (kind === 'list') return navIds(listItems(tasks, b, prefs, workspaceId, boardPool(s, b)));
@@ -50,13 +53,15 @@ export function stepTask(order: readonly string[], taskId: string, dir: -1 | 1):
 }
 
 /** What Esc does in boards mode, first match wins (owner 14.10: Esc closes the task). */
-export type EscStep = 'none' | 'blur' | 'closeTask' | 'clearSelection' | 'unfocus' | 'leave';
+export type EscStep = 'none' | 'blur' | 'clearMessages' | 'closeTask' | 'clearSelection' | 'unfocus' | 'leave';
 
-export function escStep(o: { inField: boolean; layer: boolean; taskOpen: boolean; fieldInTask: boolean; selected: boolean; focused: boolean }): EscStep {
+export function escStep(o: { inField: boolean; layer: boolean; taskOpen: boolean; fieldInTask: boolean; messagesSelected: boolean; selected: boolean; focused: boolean }): EscStep {
   // A menu / dialog closes itself; a field's own Esc (title, description) never gets here.
   if (o.layer) return 'none';
   // First Esc leaves the field of the open task, the second closes the task.
   if (o.inField) return o.taskOpen && o.fieldInTask ? 'blur' : 'none';
+  // The comments' selection mode (CBF-199) ends before the task closes.
+  if (o.messagesSelected) return 'clearMessages';
   if (o.taskOpen) return 'closeTask';
   if (o.selected) return 'clearSelection';
   if (o.focused) return 'unfocus';

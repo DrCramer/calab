@@ -13,7 +13,7 @@ import (
 )
 
 const bumpEventSequence = `-- name: BumpEventSequence :one
-UPDATE events SET sequence = sequence + 1, updated_at = now() WHERE id = $1 RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+UPDATE events SET sequence = sequence + 1, updated_at = now() WHERE id = $1 RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 func (q *Queries) BumpEventSequence(ctx context.Context, id uuid.UUID) (Event, error) {
@@ -41,6 +41,7 @@ func (q *Queries) BumpEventSequence(ctx context.Context, id uuid.UUID) (Event, e
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
@@ -48,7 +49,7 @@ func (q *Queries) BumpEventSequence(ctx context.Context, id uuid.UUID) (Event, e
 const cancelEvent = `-- name: CancelEvent :one
 UPDATE events SET cancelled_at = now(), sequence = sequence + 1, updated_at = now()
 WHERE id = $1 AND cancelled_at IS NULL
-RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 func (q *Queries) CancelEvent(ctx context.Context, id uuid.UUID) (Event, error) {
@@ -76,6 +77,7 @@ func (q *Queries) CancelEvent(ctx context.Context, id uuid.UUID) (Event, error) 
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
@@ -84,7 +86,7 @@ const cancelSeriesOverrides = `-- name: CancelSeriesOverrides :many
 UPDATE events SET cancelled_at = now(), sequence = sequence + 1, updated_at = now()
 WHERE series_id = $1 AND cancelled_at IS NULL
   AND ($2::timestamptz IS NULL OR recurrence_at >= $2)
-RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 type CancelSeriesOverridesParams struct {
@@ -124,6 +126,7 @@ func (q *Queries) CancelSeriesOverrides(ctx context.Context, arg CancelSeriesOve
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -180,7 +183,7 @@ func (q *Queries) ClaimEventRoomSignal(ctx context.Context, arg ClaimEventRoomSi
 }
 
 const claimEventTempRoom = `-- name: ClaimEventTempRoom :one
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events
 WHERE temp_room AND room_id IS NULL AND cancelled_at IS NULL
   AND starts_at <= $1 AND ends_at > $2
   AND (temp_room_retry_at IS NULL OR temp_room_retry_at <= $2)
@@ -224,6 +227,7 @@ func (q *Queries) ClaimEventTempRoom(ctx context.Context, arg ClaimEventTempRoom
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
@@ -387,7 +391,7 @@ func (q *Queries) DeleteOldEventSignals(ctx context.Context, before time.Time) e
 const endEventAt = `-- name: EndEventAt :one
 UPDATE events SET ends_at = $1, sequence = sequence + 1, updated_at = now()
 WHERE id = $2 AND cancelled_at IS NULL AND starts_at < $1 AND ends_at > $1
-RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 type EndEventAtParams struct {
@@ -421,6 +425,7 @@ func (q *Queries) EndEventAt(ctx context.Context, arg EndEventAtParams) (Event, 
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
@@ -429,7 +434,7 @@ const followRoomExpiryEvents = `-- name: FollowRoomExpiryEvents :many
 UPDATE events SET ends_at = $1, sequence = sequence + 1, updated_at = now()
 WHERE room_id = $2 AND cancelled_at IS NULL AND rrule IS NULL
   AND ends_at = $3 AND starts_at < $1
-RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 type FollowRoomExpiryEventsParams struct {
@@ -471,6 +476,7 @@ func (q *Queries) FollowRoomExpiryEvents(ctx context.Context, arg FollowRoomExpi
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -483,7 +489,7 @@ func (q *Queries) FollowRoomExpiryEvents(ctx context.Context, arg FollowRoomExpi
 }
 
 const getEvent = `-- name: GetEvent :one
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events WHERE id = $1
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events WHERE id = $1
 `
 
 func (q *Queries) GetEvent(ctx context.Context, id uuid.UUID) (Event, error) {
@@ -511,12 +517,13 @@ func (q *Queries) GetEvent(ctx context.Context, id uuid.UUID) (Event, error) {
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
 
 const getEventForUpdate = `-- name: GetEventForUpdate :one
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events WHERE id = $1 AND cancelled_at IS NULL FOR UPDATE
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events WHERE id = $1 AND cancelled_at IS NULL FOR UPDATE
 `
 
 func (q *Queries) GetEventForUpdate(ctx context.Context, id uuid.UUID) (Event, error) {
@@ -544,6 +551,7 @@ func (q *Queries) GetEventForUpdate(ctx context.Context, id uuid.UUID) (Event, e
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
@@ -594,9 +602,9 @@ func (q *Queries) GetUserEventReminders(ctx context.Context, id uuid.UUID) (GetU
 
 const insertEvent = `-- name: InsertEvent :one
 
-INSERT INTO events (workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, temp_room)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+INSERT INTO events (workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, temp_room, ical_uid)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 type InsertEventParams struct {
@@ -613,6 +621,7 @@ type InsertEventParams struct {
 	Rrule       *string
 	UntilAt     *time.Time
 	TempRoom    bool
+	IcalUid     *string
 }
 
 // Workspace calendar (ADR-0038).
@@ -631,6 +640,7 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 		arg.Rrule,
 		arg.UntilAt,
 		arg.TempRoom,
+		arg.IcalUid,
 	)
 	var i Event
 	err := row.Scan(
@@ -655,6 +665,7 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
@@ -706,7 +717,7 @@ const insertEventOverride = `-- name: InsertEventOverride :one
 INSERT INTO events (workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record,
                     until_at, sequence, series_id, recurrence_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 type InsertEventOverrideParams struct {
@@ -768,6 +779,7 @@ func (q *Queries) InsertEventOverride(ctx context.Context, arg InsertEventOverri
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
@@ -792,7 +804,7 @@ func (q *Queries) InsertEventRecording(ctx context.Context, arg InsertEventRecor
 }
 
 const listDueEvents = `-- name: ListDueEvents :many
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events
 WHERE cancelled_at IS NULL AND starts_at < $1 AND (until_at IS NULL OR until_at > $2)
 ORDER BY starts_at, id
 LIMIT 5000
@@ -835,6 +847,7 @@ func (q *Queries) ListDueEvents(ctx context.Context, arg ListDueEventsParams) ([
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -904,7 +917,7 @@ func (q *Queries) ListEventExceptions(ctx context.Context, eventIds []uuid.UUID)
 }
 
 const listEventOverrides = `-- name: ListEventOverrides :many
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events
 WHERE series_id = ANY($1::uuid[]) AND cancelled_at IS NULL
 ORDER BY series_id, recurrence_at
 `
@@ -941,6 +954,7 @@ func (q *Queries) ListEventOverrides(ctx context.Context, seriesIds []uuid.UUID)
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -1023,7 +1037,7 @@ func (q *Queries) ListEventUsers(ctx context.Context, ids []uuid.UUID) ([]ListEv
 }
 
 const listEventsByIDs = `-- name: ListEventsByIDs :many
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events WHERE id = ANY($1::uuid[])
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events WHERE id = ANY($1::uuid[])
 `
 
 // Events of a search page (unified search, ADR-0062); the caller keeps its own order.
@@ -1058,6 +1072,7 @@ func (q *Queries) ListEventsByIDs(ctx context.Context, ids []uuid.UUID) ([]Event
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -1070,7 +1085,7 @@ func (q *Queries) ListEventsByIDs(ctx context.Context, ids []uuid.UUID) ([]Event
 }
 
 const listEventsForRecording = `-- name: ListEventsForRecording :many
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events
 WHERE room_id = $1 AND organizer_id = $2 AND cancelled_at IS NULL
   AND starts_at < $3 AND (until_at IS NULL OR until_at > $4)
 `
@@ -1119,6 +1134,7 @@ func (q *Queries) ListEventsForRecording(ctx context.Context, arg ListEventsForR
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -1132,12 +1148,16 @@ func (q *Queries) ListEventsForRecording(ctx context.Context, arg ListEventsForR
 
 const listReminderTargets = `-- name: ListReminderTargets :many
 SELECT e.id AS event_id, u.id AS user_id, u.event_reminders, u.event_reminders_dnd,
-       coalesce(a.status, 'accepted')::text AS status
+       p.status::text AS status
 FROM events e
-JOIN users u ON (u.id = e.organizer_id
-                 OR u.id IN (SELECT ea.user_id FROM event_attendees ea WHERE ea.event_id = e.id AND ea.user_id IS NOT NULL))
+CROSS JOIN LATERAL (
+    SELECT ea.user_id, ea.status FROM event_attendees ea WHERE ea.event_id = e.id AND ea.user_id IS NOT NULL
+    UNION ALL
+    SELECT e.organizer_id, 'accepted'
+    WHERE NOT EXISTS (SELECT 1 FROM event_attendees o WHERE o.event_id = e.id AND o.user_id = e.organizer_id)
+) p
+JOIN users u ON u.id = p.user_id
 JOIN workspace_members m ON m.workspace_id = e.workspace_id AND m.user_id = u.id AND m.role <> 'guest'
-LEFT JOIN event_attendees a ON a.event_id = e.id AND a.user_id = u.id
 WHERE e.id = ANY($1::uuid[]) AND u.disabled_at IS NULL AND NOT u.is_bot
 `
 
@@ -1151,6 +1171,8 @@ type ListReminderTargetsRow struct {
 
 // Attendees and organizers of the events who are still non-guest members of the event's
 // workspace, with their reminder settings and answer (an organizer not on the list: accepted).
+// The people of an event come from its own rows: an OR in the join to users ran the attendee
+// subquery once per (event, member) pair.
 func (q *Queries) ListReminderTargets(ctx context.Context, eventIds []uuid.UUID) ([]ListReminderTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listReminderTargets, eventIds)
 	if err != nil {
@@ -1178,7 +1200,7 @@ func (q *Queries) ListReminderTargets(ctx context.Context, eventIds []uuid.UUID)
 }
 
 const listRoomEventsNear = `-- name: ListRoomEventsNear :many
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events
 WHERE workspace_id = ANY($1::uuid[]) AND cancelled_at IS NULL AND room_id IS NOT NULL
   AND starts_at < $2 AND (until_at IS NULL OR until_at > $3)
 ORDER BY starts_at, id
@@ -1223,6 +1245,7 @@ func (q *Queries) ListRoomEventsNear(ctx context.Context, arg ListRoomEventsNear
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -1235,7 +1258,7 @@ func (q *Queries) ListRoomEventsNear(ctx context.Context, arg ListRoomEventsNear
 }
 
 const listRoomLiveEvents = `-- name: ListRoomLiveEvents :many
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events
 WHERE room_id = $1 AND cancelled_at IS NULL AND rrule IS NULL AND ends_at > $2
 ORDER BY starts_at
 FOR UPDATE
@@ -1279,6 +1302,7 @@ func (q *Queries) ListRoomLiveEvents(ctx context.Context, arg ListRoomLiveEvents
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -1291,7 +1315,7 @@ func (q *Queries) ListRoomLiveEvents(ctx context.Context, arg ListRoomLiveEvents
 }
 
 const listUserEvents = `-- name: ListUserEvents :many
-SELECT e.id, e.workspace_id, e.room_id, e.title, e.description, e.starts_at, e.ends_at, e.all_day, e.tz, e.organizer_id, e.record, e.rrule, e.until_at, e.sequence, e.created_at, e.updated_at, e.cancelled_at, e.temp_room, e.temp_room_retry_at, e.series_id, e.recurrence_at FROM events e
+SELECT e.id, e.workspace_id, e.room_id, e.title, e.description, e.starts_at, e.ends_at, e.all_day, e.tz, e.organizer_id, e.record, e.rrule, e.until_at, e.sequence, e.created_at, e.updated_at, e.cancelled_at, e.temp_room, e.temp_room_retry_at, e.series_id, e.recurrence_at, e.ical_uid FROM events e
 JOIN workspace_members m ON m.workspace_id = e.workspace_id AND m.user_id = $1 AND m.role <> 'guest'
 WHERE e.cancelled_at IS NULL
   AND e.starts_at < $2 AND (e.until_at IS NULL OR e.until_at > $3)
@@ -1339,6 +1363,68 @@ func (q *Queries) ListUserEvents(ctx context.Context, arg ListUserEventsParams) 
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserEventsByICalUID = `-- name: ListUserEventsByICalUID :many
+SELECT e.id, e.workspace_id, e.room_id, e.title, e.description, e.starts_at, e.ends_at, e.all_day, e.tz, e.organizer_id, e.record, e.rrule, e.until_at, e.sequence, e.created_at, e.updated_at, e.cancelled_at, e.temp_room, e.temp_room_retry_at, e.series_id, e.recurrence_at, e.ical_uid FROM events e
+JOIN workspace_members m ON m.workspace_id = e.workspace_id AND m.user_id = $1 AND m.role <> 'guest'
+WHERE e.ical_uid = $2 AND e.cancelled_at IS NULL
+  AND (e.organizer_id = $1
+       OR EXISTS (SELECT 1 FROM event_attendees a WHERE a.event_id = e.id AND a.user_id = $1 AND a.status <> 'declined'))
+ORDER BY (e.organizer_id = $1) DESC, e.created_at, e.id
+LIMIT 20
+`
+
+type ListUserEventsByICalUIDParams struct {
+	UserID  uuid.UUID
+	IcalUid *string
+}
+
+// Live series the user organizes or attends (not declined) in workspaces where they are a member
+// (not a guest) with this iCalendar UID (CBF-310; overrides are one-off rows without it). The
+// user's own meetings come first: a colleague's meeting with the same UID never hides them.
+func (q *Queries) ListUserEventsByICalUID(ctx context.Context, arg ListUserEventsByICalUIDParams) ([]Event, error) {
+	rows, err := q.db.Query(ctx, listUserEventsByICalUID, arg.UserID, arg.IcalUid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Event{}
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RoomID,
+			&i.Title,
+			&i.Description,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.AllDay,
+			&i.Tz,
+			&i.OrganizerID,
+			&i.Record,
+			&i.Rrule,
+			&i.UntilAt,
+			&i.Sequence,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CancelledAt,
+			&i.TempRoom,
+			&i.TempRoomRetryAt,
+			&i.SeriesID,
+			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -1351,7 +1437,7 @@ func (q *Queries) ListUserEvents(ctx context.Context, arg ListUserEventsParams) 
 }
 
 const listWidgetEvents = `-- name: ListWidgetEvents :many
-SELECT e.id, e.workspace_id, e.room_id, e.title, e.description, e.starts_at, e.ends_at, e.all_day, e.tz, e.organizer_id, e.record, e.rrule, e.until_at, e.sequence, e.created_at, e.updated_at, e.cancelled_at, e.temp_room, e.temp_room_retry_at, e.series_id, e.recurrence_at FROM events e
+SELECT e.id, e.workspace_id, e.room_id, e.title, e.description, e.starts_at, e.ends_at, e.all_day, e.tz, e.organizer_id, e.record, e.rrule, e.until_at, e.sequence, e.created_at, e.updated_at, e.cancelled_at, e.temp_room, e.temp_room_retry_at, e.series_id, e.recurrence_at, e.ical_uid FROM events e
 JOIN workspace_members m ON m.workspace_id = e.workspace_id AND m.user_id = $1 AND m.role <> 'guest'
 WHERE e.cancelled_at IS NULL
   AND e.starts_at < $2
@@ -1402,6 +1488,7 @@ func (q *Queries) ListWidgetEvents(ctx context.Context, arg ListWidgetEventsPara
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -1414,7 +1501,7 @@ func (q *Queries) ListWidgetEvents(ctx context.Context, arg ListWidgetEventsPara
 }
 
 const listWorkspaceEvents = `-- name: ListWorkspaceEvents :many
-SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at FROM events
+SELECT id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid FROM events
 WHERE workspace_id = $1 AND cancelled_at IS NULL
   AND starts_at < $2 AND (until_at IS NULL OR until_at > $3)
 ORDER BY starts_at, id
@@ -1458,6 +1545,7 @@ func (q *Queries) ListWorkspaceEvents(ctx context.Context, arg ListWorkspaceEven
 			&i.TempRoomRetryAt,
 			&i.SeriesID,
 			&i.RecurrenceAt,
+			&i.IcalUid,
 		); err != nil {
 			return nil, err
 		}
@@ -1565,7 +1653,7 @@ func (q *Queries) SetEventOverrideOf(ctx context.Context, arg SetEventOverrideOf
 const setEventTempRoom = `-- name: SetEventTempRoom :one
 UPDATE events SET room_id = $1, updated_at = now()
 WHERE id = $2 AND temp_room AND room_id IS NULL AND cancelled_at IS NULL
-RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 type SetEventTempRoomParams struct {
@@ -1599,6 +1687,7 @@ func (q *Queries) SetEventTempRoom(ctx context.Context, arg SetEventTempRoomPara
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
@@ -1697,7 +1786,7 @@ UPDATE events SET room_id = $2, title = $3, description = $4, starts_at = $5, en
     tz = $8, record = $9, rrule = $10, until_at = $11, temp_room = $12,
     sequence = sequence + $13::integer, updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at
+RETURNING id, workspace_id, room_id, title, description, starts_at, ends_at, all_day, tz, organizer_id, record, rrule, until_at, sequence, created_at, updated_at, cancelled_at, temp_room, temp_room_retry_at, series_id, recurrence_at, ical_uid
 `
 
 type UpdateEventParams struct {
@@ -1755,6 +1844,7 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (Event
 		&i.TempRoomRetryAt,
 		&i.SeriesID,
 		&i.RecurrenceAt,
+		&i.IcalUid,
 	)
 	return i, err
 }
