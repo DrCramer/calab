@@ -1,0 +1,112 @@
+name: self-hosted Linux build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag_version:
+        description: 'Existing fork release to package (X.Y.Z), artifact only'
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/linux-selfhost-build.yml
+      - .github/workflows/windows-selfhost-release.yml
+      - infra/ci/check-linux-release.sh
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      MAIN_VITE_UPDATE_GITHUB: DrCramer/calab
+      MAIN_VITE_UPDATE_FEED: https://github.com/DrCramer/calab/releases/latest/download/
+      MAIN_VITE_DEFAULT_SERVER_URL: https://calab.cramerstation.ru
+      MAIN_VITE_UPDATES_SIGNED: ''
+    steps:
+      - name: Select the release source
+        id: source
+        env:
+          TAG_VERSION: ${{ inputs.tag_version }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          version="${TAG_VERSION:-$RELEASE_VERSION}"
+          ref="$GITHUB_SHA"
+          if [[ -n "$TAG_VERSION" ]]; then ref="refs/tags/v$TAG_VERSION"; fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then version=0.1.0; fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.source.outputs.ref }}
+          persist-credentials: false
+
+      # Historical tags may predate the package checks. Use the workflow's own copy.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: release-tools
+          sparse-checkout: infra/ci
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install native build and X11 smoke dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libx11-dev libxtst-dev libxt-dev libxinerama-dev libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxkbfile-dev libxrandr-dev xvfb xauth x11-utils \
+            libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libnotify4 libsecret-1-0 python3-yaml
+
+      - name: Build the fork's desktop client
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          echo "Building $VERSION from $(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          (cd apps/desktop && npm version "$VERSION" --no-git-tag-version --allow-same-version)
+          pnpm install --frozen-lockfile
+          pnpm -F @calaba/desktop run build:app
+
+      - name: Package Linux x64
+        working-directory: apps/desktop
+        run: |
+          rm -rf ../../node_modules/uiohook-napi/bin
+          # shellcheck disable=SC2016 # electron-builder expands these macros
+          pnpm exec electron-builder --linux AppImage deb --x64 --publish never \
+            -c.publish.provider=generic "-c.publish.url=$MAIN_VITE_UPDATE_FEED" \
+            '-c.appImage.artifactName=Calab-${version}-${arch}.${ext}' \
+            '-c.deb.artifactName=calab_${version}_${arch}.${ext}' \
+            "-c.extraMetadata.homepage=https://github.com/$MAIN_VITE_UPDATE_GITHUB" \
+            -c.directories.output=dist-release
+
+      - name: Check packages, first launch and update feed
+        run: |
+          node apps/desktop/scripts/check-native.mjs apps/desktop/dist-release
+          xvfb-run -a bash release-tools/infra/ci/check-linux-release.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selfhost-linux-${{ steps.source.outputs.version }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            apps/desktop/dist-release/*.AppImage
+            apps/desktop/dist-release/*.deb
+            apps/desktop/dist-release/latest-linux.yml
+            apps/desktop/dist-release/SHA256SUMS-linux.txt

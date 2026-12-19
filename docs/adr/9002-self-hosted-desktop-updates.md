@@ -26,7 +26,22 @@ sources into the app at build time; `settings.json` cannot redirect automatic in
 
 - Existing installations need one manual install of the fork build; subsequent updates use the
   fork's published GitHub Releases.
-- GitHub Actions builds Windows only. API/container releases remain a separate operation.
+- GitHub Actions builds Windows and Linux x64. API/container releases remain a separate operation.
 - Builds without a Windows code-signing certificate are unsigned and can show SmartScreen warnings.
 - The generic fallback is also hosted under the fork's public release assets; no additional update
   web server or DNS record is needed.
+
+## Linux x64 extension (2026-12-19)
+
+The release workflow also builds an x86_64 AppImage and an amd64 Debian package
+on Ubuntu. Both use the same source commit, version, application identity, server
+and pinned update sources as Windows. AppImage supports automatic installation
+from `latest-linux.yml`. Debian package users install new versions manually.
+
+The read-only Linux job checks the native module, package metadata, checksums
+and first launch in isolated profiles. The existing draft job waits for both
+platforms. Publish after Windows smoke and confirmation of both update feeds.
+For a release that predates Linux support, dispatch `linux-selfhost-build.yml`
+on main with the existing version. It builds the original tag and only returns
+an artifact. Verify the source SHA and checksums before adding missing assets
+to the same release. Preserve the tag and all existing assets.
