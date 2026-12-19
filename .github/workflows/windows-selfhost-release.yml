@@ -1,4 +1,4 @@
-name: self-hosted Windows release
+name: self-hosted Windows and Linux release
 
 on:
   push:
@@ -114,8 +114,14 @@ jobs:
             apps/desktop/dist-release/*.blockmap
             apps/desktop/dist-release/latest.yml
 
-  draft-release:
+  linux:
     needs: build
+    uses: ./.github/workflows/linux-selfhost-build.yml
+    with:
+      version: ${{ needs.build.outputs.version }}
+
+  draft-release:
+    needs: [build, linux]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -132,17 +138,22 @@ jobs:
         with:
           name: selfhost-windows-${{ needs.build.outputs.version }}
           path: dist-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selfhost-linux-${{ needs.build.outputs.version }}
+          path: dist-release
       - name: Create draft release for smoke check
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          (cd dist-release && sha256sum --check SHA256SUMS-linux.txt)
           tag="v$VERSION"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::release $tag already exists; published releases are immutable"
             exit 1
           fi
-          if grep -EHn '^\s*(- url|path): *\S*/' dist-release/latest.yml; then
+          if grep -EHn '^\s*(- url|path): *\S*/' dist-release/latest*.yml; then
             echo '::error::latest.yml must refer to assets by file name'
             exit 1
           fi
