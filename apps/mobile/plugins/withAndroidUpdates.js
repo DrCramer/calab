@@ -13,7 +13,7 @@ module.exports = (config, { repo }) => {
     for (const file of ['java/io/calab/host/CalabUpdates.kt', 'res/xml/calab_updates.xml']) {
       const destination = path.join(main, file);
       await fs.mkdir(path.dirname(destination), { recursive: true });
-      await fs.copyFile(path.join(__dirname, 'selfhost', path.basename(file)), destination);
+      await fs.copyFile(path.join(mod.modRequest.projectRoot, 'plugins', 'selfhost', path.basename(file)), destination);
     }
     return mod;
   }]);

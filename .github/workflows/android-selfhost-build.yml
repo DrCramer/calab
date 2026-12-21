@@ -49,7 +49,9 @@ jobs:
           export CALAB_APP_VERSION="$VERSION"
           CALAB_ANDROID_VERSION_CODE=$(node infra/ci/android-version.js "$VERSION")
           export CALAB_ANDROID_VERSION_CODE
-          echo "CODE=$CALAB_ANDROID_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "CALAB_ANDROID_VERSION_CODE=$CALAB_ANDROID_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "CALAB_APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "CALAB_ANDROID_UPDATE_REPO=$CALAB_ANDROID_UPDATE_REPO" >> "$GITHUB_ENV"
           pnpm install --frozen-lockfile --ignore-scripts
           cd apps/mobile
           pnpm exec expo prebuild --platform android --no-install
@@ -69,7 +71,7 @@ jobs:
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           test -s "$apk"
           cp "$apk" "$RUNNER_TEMP/unsigned.apk"
-          echo "$CODE" > "$RUNNER_TEMP/version-code"
+          echo "$CALAB_ANDROID_VERSION_CODE" > "$RUNNER_TEMP/version-code"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: android-unsigned
@@ -102,6 +104,9 @@ jobs:
           "$tools/aapt" dump badging unsigned.apk > badging
           grep -F "package: name='$CALAB_ANDROID_APPLICATION_ID' versionCode='$code' versionName='$VERSION'" badging
           grep -F android.permission.REQUEST_INSTALL_PACKAGES badging
+          "$tools/aapt" dump xmltree unsigned.apk AndroidManifest.xml > manifest
+          grep -F 'https://calab.cramerstation.ru' manifest
+          grep -F 'io.calab.host.CalabUpdateProvider' manifest
           grep -E "^native-code:.*'arm64-v8a'.*'x86_64'" badging
           if grep -q '^application-debuggable' badging; then exit 1; fi
           key="$RUNNER_TEMP/calab.p12"

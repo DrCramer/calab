@@ -37,6 +37,7 @@ class CalabUpdates(private val activity: Activity, repo: String) {
   private var busy = false
   private var next = 0L
   private var pending: Release? = null
+  private var verifiedRelease: Release? = null
   private var awaitingPermission = false
   private var dialog: AlertDialog? = null
   private val apk get() = File(activity.cacheDir, "calab-updates/update.apk")
@@ -56,7 +57,7 @@ class CalabUpdates(private val activity: Activity, repo: String) {
       if (canInstall()) pending?.let { download(it, true) }
       else failure()
     } else if (!busy && dialog == null) {
-      pending?.let { offer(it, apk.exists()) }
+      pending?.let { offer(it, it == verifiedRelease && apk.isFile) }
     }
     schedule()
   }
@@ -167,7 +168,7 @@ class CalabUpdates(private val activity: Activity, repo: String) {
       update.signatures?.singleOrNull() == signer
   }
 
-  private fun download(release: Release, install: Boolean) {
+  private fun download(release: Release, installAfter: Boolean) {
     if (busy) return
     busy = true
     worker.execute {
@@ -186,9 +187,10 @@ class CalabUpdates(private val activity: Activity, repo: String) {
       }
       handler.post {
         busy = false
+        verifiedRelease = if (result.isSuccess) release else null
         if (result.isFailure) failure()
         else if (active) {
-          if (install) install(release) else offer(release, true)
+          if (installAfter) install(release) else offer(release, true)
         }
       }
     }
