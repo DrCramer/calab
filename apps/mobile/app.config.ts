@@ -30,6 +30,7 @@ const linkHosts = parseLinkHosts(process.env.EXPO_PUBLIC_CALAB_LINK_HOSTS, webOr
 const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
 const iosBundleId = env('CALAB_IOS_BUNDLE_ID');
 const androidPackage = env('CALAB_ANDROID_APPLICATION_ID');
+const androidUpdateRepo = env('CALAB_ANDROID_UPDATE_REPO');
 const pushEnvironment = env('CALAB_IOS_PUSH_ENVIRONMENT');
 if (pushEnvironment && !['development', 'production'].includes(pushEnvironment)) throw new Error('CALAB_IOS_PUSH_ENVIRONMENT must be development or production');
 const incomingCalls = env('CALAB_IOS_INCOMING_CALLS') === '1';
@@ -140,6 +141,7 @@ const config: ExpoConfig = {
     // that is not replayed when the activity is recreated (ADR-0142).
     ['./plugins/withAndroidWebOrigin', { origin: webOrigin }],
     './plugins/withAndroidIntentReset',
+    ...(androidUpdateRepo ? [['./plugins/withAndroidUpdates', { repo: androidUpdateRepo }] as [string, { repo: string }]] : []),
   ],
   ...(projectId ? { extra: { eas: { projectId } } } : {}),
 };

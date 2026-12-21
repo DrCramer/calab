@@ -1,0 +1,154 @@
+name: self-hosted Android APK
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable release X.Y.Z at this ref (artifact only)'
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/android-selfhost-build.yml
+      - apps/mobile/**
+      - infra/ci/android-*
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.event_name == 'pull_request' && '0.1.0' || inputs.version }}
+  CALAB_ANDROID_APPLICATION_ID: ru.cramerstation.calab
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Prebuild pinned self-host web origin and update repository
+        env:
+          EXPO_PUBLIC_CALAB_URL: https://calab.cramerstation.ru
+          EXPO_PUBLIC_CALAB_LINK_HOSTS: calab.cramerstation.ru
+          CALAB_ANDROID_UPDATE_REPO: DrCramer/calab
+          EXPO_NO_DOTENV: '1'
+        run: |
+          echo "Building $VERSION from $GITHUB_SHA"
+          export CALAB_APP_VERSION="$VERSION"
+          CALAB_ANDROID_VERSION_CODE=$(node infra/ci/android-version.js "$VERSION")
+          export CALAB_ANDROID_VERSION_CODE
+          echo "CODE=$CALAB_ANDROID_VERSION_CODE" >> "$GITHUB_ENV"
+          pnpm install --frozen-lockfile --ignore-scripts
+          cd apps/mobile
+          pnpm exec expo prebuild --platform android --no-install
+          grep -Fq "android:value=\"$EXPO_PUBLIC_CALAB_URL\"" android/app/src/main/AndroidManifest.xml
+          grep -Fq "CalabUpdates(this, \"$CALAB_ANDROID_UPDATE_REPO\")" android/app/src/main/java/ru/cramerstation/calab/MainActivity.kt
+          sed -i '/^        release {/,/^        }/ { /signingConfig signingConfigs.debug/d; }' android/app/build.gradle
+      - name: Compile universal release without signing credentials
+        working-directory: apps/mobile/android
+        env:
+          NODE_ENV: production
+          EXPO_NO_DOTENV: '1'
+          EXPO_PUBLIC_CALAB_URL: https://calab.cramerstation.ru
+          EXPO_PUBLIC_CALAB_LINK_HOSTS: calab.cramerstation.ru
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew --no-daemon --max-workers=3 -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g" :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          cp "$apk" "$RUNNER_TEMP/unsigned.apk"
+          echo "$CODE" > "$RUNNER_TEMP/version-code"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-unsigned
+          retention-days: 1
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/unsigned.apk
+            ${{ runner.temp }}/version-code
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # PRs use an empty environment and a disposable key. No source checkout here.
+    environment: ${{ github.event_name == 'pull_request' && 'android-test' || 'android-signing' }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-unsigned
+      - name: Check identity and sign APK
+        env:
+          P12: ${{ secrets.CALAB_ANDROID_P12 }}
+          PASSWORD: ${{ secrets.CALAB_ANDROID_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          code=$(cat version-code)
+          [[ "$code" =~ ^[0-9]+$ && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          "$tools/aapt" dump badging unsigned.apk > badging
+          grep -F "package: name='$CALAB_ANDROID_APPLICATION_ID' versionCode='$code' versionName='$VERSION'" badging
+          grep -F android.permission.REQUEST_INSTALL_PACKAGES badging
+          grep -E "^native-code:.*'arm64-v8a'.*'x86_64'" badging
+          if grep -q '^application-debuggable' badging; then exit 1; fi
+          key="$RUNNER_TEMP/calab.p12"
+          trap 'rm -f "$key"' EXIT
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            export PASSWORD="$(openssl rand -hex 32)"
+            keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass:env PASSWORD -alias calab -keyalg RSA -keysize 2048 -dname CN=Test
+          else
+            test "$GITHUB_REPOSITORY" = DrCramer/calab
+            test -n "$P12" && test -n "$PASSWORD"
+            printf '%s' "$P12" | base64 -d > "$key"
+          fi
+          unset P12
+          mkdir release
+          apk="Calab-$VERSION.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias calab --ks-pass env:PASSWORD --v4-signing-enabled false --out "release/$apk" unsigned.apk
+          unset PASSWORD
+          cd release
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee ../signature
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            grep -Fi 'certificate SHA-256 digest: 7afe4520e4cfffa32d878c2be0865b4e219b5e9b0079e2b3c5e07eb883275703' ../signature
+          fi
+          jq -n --arg package "$CALAB_ANDROID_APPLICATION_ID" --arg version "$VERSION" --argjson versionCode "$code" \
+            --arg sha256 "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c%s "$apk")" \
+            --arg commit "$GITHUB_SHA" '{package:$package,version:$version,versionCode:$versionCode,sha256:$sha256,size:$size,commit:$commit}' > latest-android.json
+          sha256sum "$apk" latest-android.json > SHA256SUMS-android.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: selfhost-android-${{ env.VERSION }}
+          compression-level: 0
+          if-no-files-found: error
+          path: release/*
+
+  smoke:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: infra/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: selfhost-android-${{ env.VERSION }}
+          path: release
+      - name: Verify install, launch and reinstall on Android
+        run: |
+          (cd release && sha256sum -c SHA256SUMS-android.txt)
+          bash infra/ci/android-smoke.sh "release/Calab-$VERSION.apk"
