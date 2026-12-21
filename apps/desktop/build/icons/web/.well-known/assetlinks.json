@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "ru.cramerstation.calab",
+    "sha256_cert_fingerprints": ["7A:FE:45:20:E4:CF:FF:A3:2D:87:8C:2B:E0:86:5B:4E:21:9B:5E:9B:00:79:E2:B3:C5:E0:7E:B8:83:27:57:03"]
+  }
+}]
