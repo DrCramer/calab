@@ -66,11 +66,26 @@ func TestExternalEventReminders(t *testing.T) {
 	defer func() { _ = bg.ws.CloseNow() }()
 	bg.identify(c.bob.token)
 
+	// Sweep covers every workspace in this shard. Check the claims for this test's
+	// user only. The first sweep must claim "meet" once and no later sweep may
+	// add a claim for a duplicate, a declined or all-day event, or while disabled.
+	sweep := func(now time.Time) {
+		t.Helper()
+		if _, err := testApp.Calendar.Sweep(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		var claims int
+		if err := testDB.Pool.QueryRow(ctx, "SELECT count(*) FROM external_reminders_sent WHERE user_id=$1", c.bob.id).Scan(&claims); err != nil {
+			t.Fatal(err)
+		}
+		if claims != 1 {
+			t.Fatalf("after sweep at %v: got %d external reminder claims for Bob, want 1", now, claims)
+		}
+	}
+
 	// 60 minutes before: one reminder (not the declined event).
 	at := start.Add(-time.Hour + 20*time.Second)
-	if n, err := testApp.Calendar.Sweep(ctx, at); err != nil || n != 1 {
-		t.Fatalf("sweep: %d %v", n, err)
-	}
+	sweep(at)
 	e := bg.wait("EVENT_REMINDER of the external event", func(e *v1.DispatchEvent) bool { return e.GetEventReminder().GetExternalEvent() != nil })
 	rem := e.GetEventReminder()
 	ev := rem.GetExternalEvent()
@@ -82,9 +97,7 @@ func TestExternalEventReminders(t *testing.T) {
 	if _, err := testApp.CalDAV.Import(ctx, uuid.MustParse(c.bob.id)); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := testApp.Calendar.Sweep(ctx, at.Add(30*time.Second)); n != 0 {
-		t.Fatalf("second sweep sent %d", n)
-	}
+	sweep(at.Add(30 * time.Second))
 	bg.quiet("duplicate", 400*time.Millisecond, func(e *v1.DispatchEvent) bool { return e.GetEventReminder() != nil })
 
 	// All-day events are not reminded of.
@@ -100,17 +113,14 @@ func TestExternalEventReminders(t *testing.T) {
 	if allDay.IsZero() {
 		t.Fatalf("no all-day event imported: %v", list.GetEvents())
 	}
-	if n, _ := testApp.Calendar.Sweep(ctx, allDay.Add(-5*time.Minute+10*time.Second)); n != 0 {
-		t.Fatalf("all-day reminded: %d", n)
-	}
+	sweep(allDay.Add(-5*time.Minute + 10*time.Second))
+	bg.quiet("all-day reminder", 400*time.Millisecond, func(e *v1.DispatchEvent) bool { return e.GetEventReminder() != nil })
 
 	// Turned off: no reminder 5 minutes before.
 	c.bob.must(200, "PATCH", "/api/me/caldav", &v1.SetCalDavShareRequest{Remind: &off}, &resp)
 	if resp.GetAccount().GetRemind() {
 		t.Fatal("remind still on")
 	}
-	if n, _ := testApp.Calendar.Sweep(ctx, start.Add(-5*time.Minute+10*time.Second)); n != 0 {
-		t.Fatalf("reminded while off: %d", n)
-	}
+	sweep(start.Add(-5*time.Minute + 10*time.Second))
 	bg.quiet("reminder while off", 400*time.Millisecond, func(e *v1.DispatchEvent) bool { return e.GetEventReminder() != nil })
 }
